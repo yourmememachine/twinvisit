@@ -9,7 +9,16 @@ Home on the web (not yet purchased): clonemelive.com — see DEPLOY.md.
 ## What it does
 
 - **Accounts** — local sign-up / sign-in for adults (registration
-  requires an 18+ confirmation). Passwords are salted PBKDF2-SHA256
+  requires an 18+ confirmation). Sign-up is two steps: the form
+  creates a pending registration and emails a 6-digit code, and the
+  account — and its first session — only exists once that code is
+  typed back in. A forgotten password is reset the same way: an
+  emailed code plus a new password, and a successful reset signs
+  the account out on every device. Codes are stored only as hashes,
+  live 10 minutes, allow 5 tries, and are delivered only by email
+  (see "Email delivery" in DEPLOY.md — a test deployment without a
+  configured mailbox writes them to the server log instead).
+  Passwords are salted PBKDF2-SHA256
   hashes at 600,000 iterations. Sessions are hashed bearer tokens
   that expire after 7 days; the token is kept only in page memory in
   the browser, never in web storage, so a page reload means signing
@@ -135,6 +144,22 @@ Home on the web (not yet purchased): clonemelive.com — see DEPLOY.md.
   followed by a WAL checkpoint that truncates the write-ahead log —
   deleted data does not linger in the database file or its log, as
   far as SQLite allows.
+- **One-time codes (sign-up verification and password reset).**
+  Both flows use 6-digit codes with the same rules: only a SHA-256
+  hash of the code is stored (tied to its request row), a code
+  lives 10 minutes and allows at most 5 tries before its request
+  is dead, a fresh code cancels the previous one, and resends are
+  cooled down for 60 seconds and rate limited per source address,
+  per email and globally. Before verification, a pending sign-up
+  holds the password only as its PBKDF2 hash and gives no account
+  and no session. The forgot-password path never reveals whether
+  an email is registered: the request always answers "if that
+  email has an account, a code is on its way", byte for byte the
+  same either way, and its rate limits are applied before any
+  account lookup. A code never appears in an API response — it is
+  only ever sent by email (or, in a test deployment with no
+  mailbox configured, written to the server's own log; see
+  DEPLOY.md).
 
 ## Run it
 
@@ -200,12 +225,18 @@ no-store caching on account data, hidden API schema pages, and
 consent-phrase replay across clones — plus checks that the
 one-worker startup guard fires when a multi-worker count is
 configured, and that a deleted account's data is no longer present
-in the raw database or write-ahead-log files after deletion.
+in the raw database or write-ahead-log files after deletion — plus
+the one-time-code suite: no account and no session exist before a
+sign-up code is verified, wrong and expired codes and the 5-try
+limit on both the sign-up and reset flows, resend cooldown with
+old-code invalidation, the forgot-password answer byte-identical
+for known and unknown emails, and a successful reset invalidating
+every session and the old password while the new one works.
 
 ## Layout
 
 ```
-app/        FastAPI server: main.py (routes), auth.py, db.py, phrases.py, ratelimit.py
+app/        FastAPI server: main.py (routes), auth.py, db.py, phrases.py, ratelimit.py, otp.py (one-time codes), mailer.py (code email delivery)
 static/     Frontend served by the backend: index.html, app.js, style.css (no build step)
 tests/      Backend API, hardening, and frontend smoke tests
 DEPLOY.md   How clonemelive.com would be pointed at this app, and what going live costs

@@ -137,9 +137,11 @@ def test_frontend_reads_no_query_or_storage_flags():
 
 def test_api_has_no_watermark_field(tmp_path, monkeypatch):
     monkeypatch.setenv("CLONEMELIVE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("CLONEMELIVE_MAIL_MODE", "capture")
     from fastapi.testclient import TestClient
-    from app import db, ratelimit
+    from app import db, mailer, ratelimit
     ratelimit.reset()
+    mailer.outbox.clear()
     db.init_db()
     from app.main import app
     with TestClient(app) as client:
@@ -148,9 +150,15 @@ def test_api_has_no_watermark_field(tmp_path, monkeypatch):
         # back, no watermark field may appear in them either.
         if schema.status_code == 200:
             assert "watermark" not in schema.text.lower()
-        token = client.post("/api/auth/register", json={
+        started = client.post("/api/auth/register", json={
             "email": "wm@example.com", "password": "password123",
             "display_name": "Wm", "age_confirmed": True,
+        })
+        assert started.status_code == 201, started.text
+        code = [m for m in mailer.outbox
+                if m["to"] == "wm@example.com" and m["purpose"] == "signup"][-1]["code"]
+        token = client.post("/api/auth/register/verify", json={
+            "pending_id": started.json()["pending_id"], "code": code,
         }).json()["token"]
         headers = {"Authorization": f"Bearer {token}"}
         # Mass-assignment attempt: watermark fields are ignored, and

@@ -104,3 +104,33 @@ checking time whether or not the account exists.
 Sign-in tokens expire after 7 days by default. The token is kept
 only in the page's memory while you use the app — it is not written
 to browser storage — so a page reload means signing in again.
+
+## Account codes (sign-up and password reset)
+
+Creating an account is a two-step process: after the sign-up form,
+the app emails a 6-digit code, and the account only exists once
+that code is typed back in. A forgotten password is reset the same
+way: ask for a code, then type the code together with a new
+password.
+
+- Only a hash of each code is stored (SHA-256, tied to its request)
+  — never the code itself, and a code never appears inside the app
+  or in any response from the server. It only ever travels by
+  email. Until a real mailbox is configured for the live site (see
+  DEPLOY.md), a test deployment writes codes to the server's own
+  log instead — readable only by whoever runs that server.
+- Each code expires after 10 minutes and allows at most 5 tries;
+  asking for a new code cancels the previous one, and unfinished
+  sign-ups are discarded after 24 hours.
+- While a sign-up is unfinished, the details you entered (email,
+  display name, and a salted hash of the password — never the
+  password itself) are held in that pending record and nowhere
+  else; verifying the code turns them into your account, and
+  letting the pending record expire deletes them.
+- Asking for a password-reset code always gets the same answer —
+  "if that email has an account, a code is on its way" — whether
+  or not the email is registered, so that form cannot be used to
+  check who has an account. (Sign-up's "already exists" answer is
+  the one accepted exception, described under "Consent and age".)
+- A successful password reset replaces the password and signs the
+  account out everywhere: every existing session is invalidated.

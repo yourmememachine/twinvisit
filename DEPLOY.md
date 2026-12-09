@@ -66,7 +66,12 @@ because the app is storage-minimal by design:
 4. **Environment.** On the server host set:
    - `CLONEMELIVE_DATA_DIR` to a persistent folder (database + uploads
      live there; back this folder up — it is the whole dataset).
-   - Nothing else is required; there are no third-party keys.
+   - The SMTP variables for account-code email (see "Email delivery
+     for account codes" below): `SMTP_HOST`, `SMTP_PORT`,
+     `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`. These are the one
+     setting a live launch cannot skip — without them the server
+     runs in log mode and nobody can finish signing up. There are
+     no other third-party keys.
    - Run the server with **one worker** (`uvicorn app.main:app
      --workers 1 --no-proxy-headers`): the SQLite database runs in
      WAL mode with a 5-second busy timeout, and the rate-limit
@@ -99,11 +104,41 @@ because the app is storage-minimal by design:
    the hosted database, keeping the same per-user folder layout
    (`user_<id>/clone_<id>/`). The 5 MB audio cap keeps this move small.
 6. **Verify after pointing DNS.** Open https://clonemelive.com and
-   https://www.clonemelive.com, create a test account, create and
+   https://www.clonemelive.com, create a test account (including
+   typing in the emailed sign-up code — if no code arrives, email
+   is not configured; see below), create and
    activate a clone with its consent phrase, run Mirror Mode with the
    camera allowed, record and download a session, and say a line in
    Talk Mode. Only call it live once all of that passes on the real
    domain.
+
+## Email delivery for account codes
+
+Sign-up verification and password reset both work by emailing a
+6-digit code. The mailer (`app/mailer.py`) has two modes, chosen by
+environment — no paid email service and no third-party account is
+involved either way:
+
+- **SMTP mode (the production path).** When `SMTP_HOST` is set, the
+  server sends codes itself over TLS using `SMTP_HOST`,
+  `SMTP_PORT` (default 587), `SMTP_USER`, `SMTP_PASSWORD` and
+  `SMTP_FROM`. At launch the owner plugs in any mailbox they
+  control — a mailbox on the domain itself, or any existing email
+  account that allows SMTP sign-in. **Real email delivery at
+  launch needs this configured: until it is, nobody off the server
+  can receive a code.**
+- **Log mode (default, for test deployments).** With no `SMTP_HOST`
+  set, each code is written to the server log on a line marked
+  `[EMAIL-OTP LOG MODE]`, readable only by whoever runs the
+  server. That is how a private test copy is exercised end to end
+  before launch. Log mode is not a delivery channel and must not
+  be the live configuration.
+
+In both modes a code is never returned by the API or shown in the
+app; it only ever travels by email (or into the server's own log
+in log mode). `CLONEMELIVE_MAIL_MODE=smtp|log|capture` can force a
+mode (`capture` exists only for the automated tests, which never
+touch the network).
 
 ## Security notes for the live deployment
 
@@ -111,7 +146,11 @@ because the app is storage-minimal by design:
   an already-registered email returns HTTP 409, so the sign-up form
   can reveal whether an email has an account. Accepted for this
   version; the login path is generic ("email or password is wrong")
-  and timing-equalised, so sign-in reveals nothing.
+  and timing-equalised, so sign-in reveals nothing. The
+  forgot-password path does NOT share this leak: it answers "if
+  that email has an account, a code is on its way" identically for
+  every email, and its rate limits are applied before any account
+  lookup.
 - **Login CPU bound.** Each login attempt costs one PBKDF2
   verification at 600,000 rounds (~0.25 s CPU), paid for unknown
   emails too. Login is limited per account (10 / 15 min) and per

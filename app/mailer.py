@@ -1,0 +1,99 @@
+"""Email delivery for CloneMe Live's one-time codes.
+
+Two real modes, chosen by environment — no paid service, no
+third-party account, nothing but the standard library:
+
+- SMTP mode (the production path): when SMTP_HOST is set, codes are
+  sent with smtplib over TLS using SMTP_HOST / SMTP_PORT /
+  SMTP_USER / SMTP_PASSWORD / SMTP_FROM. At launch the owner points
+  these at any mailbox they control (see DEPLOY.md).
+- LOG mode (the default when no SMTP_HOST is set): the code is
+  written to the server log on one clearly marked line, so a local
+  or test deployment can be completed by whoever runs the server.
+  This is a development convenience, not a delivery channel.
+
+A third mode, "capture", exists only for the test suite: codes are
+appended to the in-process `outbox` list instead of being sent.
+Select a mode explicitly with CLONEMELIVE_MAIL_MODE=smtp|log|capture.
+
+A code is NEVER returned in an API response, an error message, or
+any frontend state, in any mode — it only ever travels by email
+(or, in log mode, into the server's own log).
+"""
+import logging
+import os
+import smtplib
+import ssl
+from email.message import EmailMessage
+
+_log = logging.getLogger("clonemelive")
+
+# Capture-mode deliveries (tests only). Entries are dicts with
+# "to", "code" and "purpose" keys. Never populated in smtp/log mode.
+outbox: list = []
+
+
+class MailDeliveryError(Exception):
+    """Raised when a code email cannot be sent in SMTP mode."""
+
+
+def mode() -> str:
+    forced = os.environ.get("CLONEMELIVE_MAIL_MODE", "").strip().lower()
+    if forced in ("smtp", "log", "capture"):
+        return forced
+    return "smtp" if os.environ.get("SMTP_HOST") else "log"
+
+
+def _message(to_email: str, code: str, purpose: str) -> EmailMessage:
+    if purpose == "signup":
+        subject = "Your CloneMe Live sign-up code"
+        action = "finish creating your account"
+    else:
+        subject = "Your CloneMe Live password reset code"
+        action = "reset your password"
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = os.environ.get("SMTP_FROM", "CloneMe Live <no-reply@localhost>")
+    msg["To"] = to_email
+    msg.set_content(
+        f"Your code is: {code}\n\n"
+        f"Type it into CloneMe Live to {action}. "
+        "The code expires in 10 minutes and can be tried only a few times.\n\n"
+        "If you did not ask for this code, you can ignore this email — "
+        "nothing changes on any account without the code.\n"
+    )
+    return msg
+
+
+def _send_smtp(to_email: str, code: str, purpose: str) -> None:
+    host = os.environ["SMTP_HOST"]
+    port = int(os.environ.get("SMTP_PORT", "587"))
+    user = os.environ.get("SMTP_USER", "")
+    password = os.environ.get("SMTP_PASSWORD", "")
+    try:
+        with smtplib.SMTP(host, port, timeout=15) as smtp:
+            smtp.starttls(context=ssl.create_default_context())
+            if user:
+                smtp.login(user, password)
+            smtp.send_message(_message(to_email, code, purpose))
+    except Exception as exc:  # never log the code itself on this path
+        _log.error("Email delivery to %s failed: %s", to_email, exc)
+        raise MailDeliveryError("Email could not be sent") from exc
+
+
+def send_code(to_email: str, code: str, purpose: str) -> None:
+    """Deliver a one-time code. `purpose` is "signup" or "reset"."""
+    current = mode()
+    if current == "capture":
+        outbox.append({"to": to_email, "code": code, "purpose": purpose})
+        return
+    if current == "smtp":
+        _send_smtp(to_email, code, purpose)
+        return
+    # Log mode: clearly marked single line, readable by the operator
+    # of this server only. This is the documented test-copy path.
+    _log.warning(
+        "[EMAIL-OTP LOG MODE] to=%s purpose=%s code=%s "
+        "(no SMTP configured; see DEPLOY.md)",
+        to_email, purpose, code,
+    )

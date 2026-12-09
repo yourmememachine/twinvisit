@@ -20,8 +20,10 @@ SQLI = ["' OR '1'='1", "' OR 1=1 --", "'; DROP TABLE users; --", "' UNION SELECT
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("CLONEMELIVE_DATA_DIR", str(tmp_path / "data"))
-    from app import db, ratelimit
+    monkeypatch.setenv("CLONEMELIVE_MAIL_MODE", "capture")
+    from app import db, mailer, ratelimit
     ratelimit.reset()
+    mailer.outbox.clear()
     db.init_db()
     from app.main import app
     with TestClient(app) as c:
@@ -33,7 +35,11 @@ def _register(client, email="sam@example.com", password="password123", **extra):
     body.update(extra)
     res = client.post("/api/auth/register", json=body)
     assert res.status_code == 201, res.text
-    return res.json()["token"]
+    from app import mailer
+    code = [m for m in mailer.outbox if m["to"] == email and m["purpose"] == "signup"][-1]["code"]
+    done = client.post("/api/auth/register/verify", json={"pending_id": res.json()["pending_id"], "code": code})
+    assert done.status_code == 201, done.text
+    return done.json()["token"]
 
 
 def _headers(token):

@@ -14,12 +14,17 @@ Storage-minimal by design:
   recording and does not verify that the voice in it is the owner's,
   or that the words spoken match the phrase. There is no general
   file-upload path.
+- Sign-up is verified by an emailed one-time code, and passwords
+  can be reset the same way (see app/otp.py and app/mailer.py). A
+  code is only ever stored as a hash and only ever sent by email;
+  it never appears in an API response.
 """
 import logging
 import re
 import os
 import shutil
 import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -28,7 +33,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from . import auth, db, phrases, ratelimit
+from . import auth, db, mailer, otp, phrases, ratelimit
 
 MAX_VOICE_SAMPLE_BYTES = 5 * 1024 * 1024  # 5 MB cap per sample, enforced while streaming
 
@@ -250,6 +255,62 @@ class LoginBody(BaseModel):
         return _clean_text(v, strip=True)
 
 
+def _clean_code(value):
+    value = _clean_text(value, strip=True)
+    if not (isinstance(value, str) and len(value) == 6 and value.isdigit()):
+        raise ValueError("Code must be 6 digits")
+    return value
+
+
+class RegisterVerifyBody(BaseModel):
+    pending_id: str = Field(max_length=200)
+    code: str = Field(max_length=6)
+
+    @field_validator("pending_id")
+    @classmethod
+    def _clean_handle(cls, v):
+        return _clean_text(v, strip=True)
+
+    @field_validator("code")
+    @classmethod
+    def _clean(cls, v):
+        return _clean_code(v)
+
+
+class RegisterResendBody(BaseModel):
+    pending_id: str = Field(max_length=200)
+
+    @field_validator("pending_id")
+    @classmethod
+    def _clean_handle(cls, v):
+        return _clean_text(v, strip=True)
+
+
+class ResetRequestBody(BaseModel):
+    email: str = Field(max_length=254)
+
+    @field_validator("email")
+    @classmethod
+    def _clean(cls, v):
+        return _clean_text(v, strip=True)
+
+
+class ResetVerifyBody(BaseModel):
+    email: str = Field(max_length=254)
+    code: str = Field(max_length=6)
+    new_password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def _clean(cls, v):
+        return _clean_text(v, strip=True)
+
+    @field_validator("code")
+    @classmethod
+    def _clean_code_field(cls, v):
+        return _clean_code(v)
+
+
 class CloneBody(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     look: str = Field(default="Violet Beam", max_length=60)
@@ -322,14 +383,47 @@ def _own_clone(clone_id: int, user: dict) -> dict:
 
 # ---------- auth ----------
 
+# ---------- email one-time codes (sign-up + password reset) ----------
+#
+# Both flows share the shape in app/otp.py: 6-digit codes, only a
+# hash stored, 10-minute life, 5 tries, a fresh code kills the old
+# one, resends cooled down and rate limited. A code never appears in
+# any response — it travels only through app/mailer.py.
+
+_CODE_WRONG = "That code is wrong or has expired. Check the code, or ask for a new one."
+_RESET_GENERIC = "If that email has an account, a code is on its way."
+_RESET_FAILED = "That code is wrong or has expired."
+
+
+def _cleanup_otp_rows(conn, now: float) -> None:
+    conn.execute("DELETE FROM pending_registrations WHERE expires_at < ?", (now,))
+    conn.execute("DELETE FROM password_resets WHERE code_expires_at < ?", (now,))
+
+
+def _issue_code(conn, table: str, row_id: int, now: float) -> str:
+    """Generate a code for a row, replacing any previous code."""
+    code = otp.new_code()
+    conn.execute(
+        f"UPDATE {table} SET code_hash = ?, attempts = 0, code_sent_at = ?, "
+        "code_expires_at = ? WHERE id = ?",
+        (otp.hash_code(table, row_id, code), now, now + otp.code_ttl_seconds(), row_id),
+    )
+    return code
+
+
 @app.post("/api/auth/register", status_code=201)
 def register(body: RegisterBody, request: Request):
+    """Sign-up step 1: validate, hold a PENDING registration, and
+    email a 6-digit code. No account and no session exist until the
+    code is verified — the password is held only as its PBKDF2 hash,
+    exactly as it would be for a live account."""
     _rate("register", _client_key(request), 10, 3600)
     # Global backstop: per-IP keys can be multiplied by forged
     # forwarding headers in some proxy setups, so total account
     # creation per hour is capped across all sources too.
     _rate("register_global", "all", 200, 3600)
     email = body.email.strip().lower()
+    _rate("register_email", email, 5, 3600)
     if "@" not in email or "." not in email:
         raise HTTPException(status_code=422, detail="Enter a valid email")
     if not body.age_confirmed:
@@ -337,21 +431,256 @@ def register(body: RegisterBody, request: Request):
             status_code=422,
             detail="You must confirm that you are 18 or older to create an account",
         )
+    now = time.time()
+    handle = otp.new_handle()
     conn = db.connect()
     try:
+        _cleanup_otp_rows(conn, now)
+        active = conn.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
+        if active is not None:
+            # Documented v1 trade-off: an already-registered email is
+            # told so at sign-up (see "Security notes" in README.md).
+            raise HTTPException(status_code=409, detail="An account with that email already exists")
+        # A pending sign-up for this email is silently replaced: the
+        # response is identical whether or not one existed, so this
+        # step never reveals a pending registration.
+        conn.execute("DELETE FROM pending_registrations WHERE email = ?", (email,))
+        cur = conn.execute(
+            "INSERT INTO pending_registrations "
+            "(handle_hash, email, display_name, password_hash, code_hash, code_sent_at, "
+            "code_expires_at, expires_at) VALUES (?, ?, ?, ?, '', ?, ?, ?)",
+            (
+                otp.hash_handle(handle),
+                email,
+                body.display_name.strip(),
+                auth.hash_password(body.password),
+                now,
+                now,
+                now + otp.pending_ttl_seconds(),
+            ),
+        )
+        code = _issue_code(conn, "pending_registrations", cur.lastrowid, now)
+        conn.commit()
+    finally:
+        conn.close()
+    try:
+        mailer.send_code(email, code, "signup")
+    except mailer.MailDeliveryError:
+        conn = db.connect()
         try:
-            cur = conn.execute(
-                "INSERT INTO users (email, display_name, password_hash, age_confirmed) VALUES (?, ?, ?, 1)",
-                (email, body.display_name.strip(), auth.hash_password(body.password)),
+            conn.execute(
+                "DELETE FROM pending_registrations WHERE handle_hash = ?",
+                (otp.hash_handle(handle),),
             )
             conn.commit()
+        finally:
+            conn.close()
+        raise HTTPException(
+            status_code=502, detail="We could not send the sign-up email. Please try again."
+        )
+    return {"status": "otp_sent", "pending_id": handle, "email": email}
+
+
+@app.post("/api/auth/register/verify", status_code=201)
+def register_verify(body: RegisterVerifyBody, request: Request):
+    """Sign-up step 2: the code turns the pending registration into
+    a live account and issues the first session."""
+    _rate("otp_verify_ip", _client_key(request), 30, 900)
+    _rate("otp_verify_global", "all", 300, 900)
+    now = time.time()
+    conn = db.connect()
+    try:
+        row = conn.execute(
+            "SELECT * FROM pending_registrations WHERE handle_hash = ?",
+            (otp.hash_handle(body.pending_id),),
+        ).fetchone()
+        if row is None or row["expires_at"] < now:
+            if row is not None:
+                conn.execute("DELETE FROM pending_registrations WHERE id = ?", (row["id"],))
+                conn.commit()
+            raise HTTPException(status_code=400, detail=_CODE_WRONG)
+        if row["code_expires_at"] < now:
+            raise HTTPException(
+                status_code=400,
+                detail="That code has expired. Ask for a new code and try again.",
+            )
+        if not otp.code_matches("pending_registrations", row["id"], body.code, row["code_hash"]):
+            attempts = row["attempts"] + 1
+            if attempts >= otp.max_attempts():
+                # Fifth wrong try: the pending registration is dead.
+                conn.execute("DELETE FROM pending_registrations WHERE id = ?", (row["id"],))
+            else:
+                conn.execute(
+                    "UPDATE pending_registrations SET attempts = ? WHERE id = ?",
+                    (attempts, row["id"]),
+                )
+            conn.commit()
+            raise HTTPException(status_code=400, detail=_CODE_WRONG)
+        try:
+            cur = conn.execute(
+                "INSERT INTO users (email, display_name, password_hash, age_confirmed) "
+                "VALUES (?, ?, ?, 1)",
+                (row["email"], row["display_name"], row["password_hash"]),
+            )
         except Exception:
+            conn.execute("DELETE FROM pending_registrations WHERE id = ?", (row["id"],))
+            conn.commit()
             raise HTTPException(status_code=409, detail="An account with that email already exists")
         user_id = cur.lastrowid
+        conn.execute("DELETE FROM pending_registrations WHERE id = ?", (row["id"],))
+        conn.commit()
     finally:
         conn.close()
     token = auth.create_session(user_id)
-    return {"token": token, "user": {"id": user_id, "email": email, "display_name": body.display_name.strip()}}
+    return {
+        "token": token,
+        "user": {"id": user_id, "email": row["email"], "display_name": row["display_name"]},
+    }
+
+
+@app.post("/api/auth/register/resend")
+def register_resend(body: RegisterResendBody, request: Request):
+    """Send a fresh sign-up code for a pending registration. The new
+    code invalidates the old one; resends are cooled down."""
+    _rate("otp_resend_ip", _client_key(request), 10, 3600)
+    _rate("otp_resend_global", "all", 200, 3600)
+    now = time.time()
+    conn = db.connect()
+    try:
+        row = conn.execute(
+            "SELECT * FROM pending_registrations WHERE handle_hash = ?",
+            (otp.hash_handle(body.pending_id),),
+        ).fetchone()
+        if row is None or row["expires_at"] < now:
+            if row is not None:
+                conn.execute("DELETE FROM pending_registrations WHERE id = ?", (row["id"],))
+                conn.commit()
+            raise HTTPException(
+                status_code=404,
+                detail="That sign-up is no longer available. Please start again.",
+            )
+        if now - row["code_sent_at"] < otp.resend_cooldown_seconds():
+            raise HTTPException(
+                status_code=429,
+                detail="Please wait a moment before asking for a new code.",
+            )
+        code = _issue_code(conn, "pending_registrations", row["id"], now)
+        conn.commit()
+        email = row["email"]
+    finally:
+        conn.close()
+    try:
+        mailer.send_code(email, code, "signup")
+    except mailer.MailDeliveryError:
+        raise HTTPException(
+            status_code=502, detail="We could not send the sign-up email. Please try again."
+        )
+    return {"ok": True, "status": "otp_sent"}
+
+
+@app.post("/api/auth/password-reset/request")
+def password_reset_request(body: ResetRequestBody, request: Request):
+    """Forgot-password step 1. The answer is ALWAYS the same generic
+    message, whether or not the email has an account — this path
+    must never reveal registered emails (unlike sign-up's documented
+    409). Rate limits are keyed by source address and by the
+    submitted email string, applied before any account lookup, so a
+    429 reveals nothing either."""
+    email = body.email.strip().lower()
+    _rate("reset_ip", _client_key(request), 10, 3600)
+    _rate("reset_global", "all", 200, 3600)
+    _rate("reset_email", email, 5, 3600)
+    now = time.time()
+    code = None
+    conn = db.connect()
+    try:
+        _cleanup_otp_rows(conn, now)
+        user = None
+        if "@" in email and "." in email:
+            user = conn.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
+        if user is not None:
+            existing = conn.execute(
+                "SELECT * FROM password_resets WHERE email = ?", (email,)
+            ).fetchone()
+            cooled = (
+                existing is not None
+                and now - existing["code_sent_at"] < otp.resend_cooldown_seconds()
+            )
+            if not cooled:
+                conn.execute("DELETE FROM password_resets WHERE email = ?", (email,))
+                cur = conn.execute(
+                    "INSERT INTO password_resets "
+                    "(user_id, email, code_hash, code_sent_at, code_expires_at) "
+                    "VALUES (?, ?, '', ?, ?)",
+                    (user["id"], email, now, now),
+                )
+                code = _issue_code(conn, "password_resets", cur.lastrowid, now)
+        conn.commit()
+    finally:
+        conn.close()
+    if code is not None:
+        try:
+            mailer.send_code(email, code, "reset")
+        except mailer.MailDeliveryError:
+            # Swallowed on purpose: an error here would tell the
+            # caller the account exists. The failure is in the
+            # server log (see mailer) for the operator.
+            conn = db.connect()
+            try:
+                conn.execute("DELETE FROM password_resets WHERE email = ?", (email,))
+                conn.commit()
+            finally:
+                conn.close()
+    return {"detail": _RESET_GENERIC}
+
+
+@app.post("/api/auth/password-reset/verify")
+def password_reset_verify(body: ResetVerifyBody, request: Request):
+    """Forgot-password step 2: code + new password. On success the
+    password hash is replaced and EVERY existing session for the
+    account is invalidated. Every failure gets one generic message."""
+    _rate("reset_verify_ip", _client_key(request), 30, 900)
+    _rate("reset_verify_global", "all", 300, 900)
+    email = body.email.strip().lower()
+    now = time.time()
+    conn = db.connect()
+    try:
+        user = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+        row = conn.execute(
+            "SELECT * FROM password_resets WHERE email = ?", (email,)
+        ).fetchone()
+        ok = (
+            user is not None
+            and row is not None
+            and row["user_id"] == user["id"]
+            and row["code_expires_at"] >= now
+            and row["attempts"] < otp.max_attempts()
+        )
+        if ok and not otp.code_matches("password_resets", row["id"], body.code, row["code_hash"]):
+            ok = False
+            attempts = row["attempts"] + 1
+            if attempts >= otp.max_attempts():
+                conn.execute("DELETE FROM password_resets WHERE id = ?", (row["id"],))
+            else:
+                conn.execute(
+                    "UPDATE password_resets SET attempts = ? WHERE id = ?",
+                    (attempts, row["id"]),
+                )
+            conn.commit()
+        if not ok:
+            raise HTTPException(status_code=400, detail=_RESET_FAILED)
+        conn.execute(
+            "UPDATE users SET password_hash = ? WHERE id = ?",
+            (auth.hash_password(body.new_password), user["id"]),
+        )
+        conn.execute("DELETE FROM password_resets WHERE id = ?", (row["id"],))
+        # A reset signs the account out everywhere: any session an
+        # attacker (or a lost device) holds stops working now.
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (user["id"],))
+        conn.commit()
+    finally:
+        conn.close()
+    return {"ok": True}
 
 
 @app.post("/api/auth/login")
@@ -403,6 +732,8 @@ def delete_account(user: dict = Depends(auth.current_user)):
         conn.execute("DELETE FROM talks WHERE user_id = ?", (user["id"],))
         conn.execute("DELETE FROM clones WHERE user_id = ?", (user["id"],))
         conn.execute("DELETE FROM sessions WHERE user_id = ?", (user["id"],))
+        conn.execute("DELETE FROM password_resets WHERE user_id = ?", (user["id"],))
+        conn.execute("DELETE FROM pending_registrations WHERE email = ?", (user["email"],))
         conn.execute("DELETE FROM users WHERE id = ?", (user["id"],))
         conn.commit()
     finally:

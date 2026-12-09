@@ -12,8 +12,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("CLONEMELIVE_DATA_DIR", str(tmp_path / "data"))
-    from app import db, ratelimit
+    monkeypatch.setenv("CLONEMELIVE_MAIL_MODE", "capture")
+    from app import db, mailer, ratelimit
     ratelimit.reset()
+    mailer.outbox.clear()
     db.init_db()
     from app.main import app
     with TestClient(app) as c:
@@ -23,7 +25,11 @@ def client(tmp_path, monkeypatch):
 def _register(client, email="sam@example.com", password="password123"):
     res = client.post("/api/auth/register", json={"email": email, "password": password, "display_name": "Sam", "age_confirmed": True})
     assert res.status_code == 201, res.text
-    return res.json()["token"]
+    from app import mailer
+    code = [m for m in mailer.outbox if m["to"] == email and m["purpose"] == "signup"][-1]["code"]
+    done = client.post("/api/auth/register/verify", json={"pending_id": res.json()["pending_id"], "code": code})
+    assert done.status_code == 201, done.text
+    return done.json()["token"]
 
 
 # A minimal WAV header: enough for the server's byte sniffing to

@@ -13,6 +13,8 @@ const state = {
   clones: [],
   draft: null, // clone being created
   authMode: "login",
+  pendingId: "", // sign-up awaiting its emailed code (page memory only)
+  pendingEmail: "",
   mirrorStream: null,
   recorder: null,
   recordedChunks: [],
@@ -87,12 +89,20 @@ function makeRecorder(stream, kind) {
 }
 
 /* ---------- auth ---------- */
+function showAuthPanel(panel) {
+  $("auth-main").classList.toggle("hidden", panel !== "main");
+  $("auth-otp").classList.toggle("hidden", panel !== "otp");
+  $("auth-reset").classList.toggle("hidden", panel !== "reset");
+}
+
 function setAuthMode(mode) {
   state.authMode = mode;
+  showAuthPanel("main");
   $("tab-login").classList.toggle("active", mode === "login");
   $("tab-register").classList.toggle("active", mode === "register");
   $("auth-name-row").classList.toggle("hidden", mode === "login");
   $("auth-age-row").classList.toggle("hidden", mode === "login");
+  $("forgot-btn").classList.toggle("hidden", mode !== "login");
   $("auth-submit").textContent = mode === "login" ? "Sign in" : "Create account";
 }
 $("tab-login").addEventListener("click", () => setAuthMode("login"));
@@ -107,11 +117,97 @@ $("auth-submit").addEventListener("click", async () => {
       display_name: $("auth-name").value,
       age_confirmed: $("auth-age").checked,
     };
-    const out = await api(state.authMode === "login" ? "/api/auth/login" : "/api/auth/register", { method: "POST", body });
-    state.token = out.token; state.user = out.user;
-    onSignedIn();
+    if (state.authMode === "login") {
+      const out = await api("/api/auth/login", { method: "POST", body });
+      state.token = out.token; state.user = out.user;
+      onSignedIn();
+      return;
+    }
+    // Registering is two steps: the server emails a 6-digit code,
+    // and the account only exists once that code is typed back in.
+    const out = await api("/api/auth/register", { method: "POST", body });
+    state.pendingId = out.pending_id;
+    state.pendingEmail = out.email;
+    $("otp-email").textContent = out.email;
+    $("otp-code").value = "";
+    $("otp-error").textContent = "";
+    $("otp-note").textContent = "";
+    showAuthPanel("otp");
   } catch (e) { $("auth-error").textContent = e.message; }
 });
+
+$("otp-verify").addEventListener("click", async () => {
+  $("otp-error").textContent = "";
+  try {
+    const out = await api("/api/auth/register/verify", {
+      method: "POST",
+      body: { pending_id: state.pendingId, code: $("otp-code").value },
+    });
+    state.token = out.token; state.user = out.user;
+    state.pendingId = ""; state.pendingEmail = "";
+    onSignedIn();
+  } catch (e) { $("otp-error").textContent = e.message; }
+});
+
+$("otp-resend").addEventListener("click", async () => {
+  $("otp-error").textContent = "";
+  try {
+    await api("/api/auth/register/resend", {
+      method: "POST",
+      body: { pending_id: state.pendingId },
+    });
+    $("otp-note").textContent = "A new code is on its way. The old code no longer works.";
+  } catch (e) { $("otp-error").textContent = e.message; }
+});
+
+$("otp-back").addEventListener("click", () => {
+  state.pendingId = ""; state.pendingEmail = "";
+  showAuthPanel("main");
+});
+
+/* ---------- forgot password ---------- */
+$("forgot-btn").addEventListener("click", () => {
+  $("reset-error").textContent = "";
+  $("reset-email").value = $("auth-email").value;
+  $("reset-step-1").classList.remove("hidden");
+  $("reset-step-2").classList.add("hidden");
+  showAuthPanel("reset");
+});
+
+$("reset-request").addEventListener("click", async () => {
+  $("reset-error").textContent = "";
+  try {
+    // The answer is the same whether or not the email has an
+    // account — that is deliberate, and the message says so.
+    const out = await api("/api/auth/password-reset/request", {
+      method: "POST",
+      body: { email: $("reset-email").value },
+    });
+    $("reset-note").textContent = out.detail + " Type the code and choose a new password.";
+    $("reset-step-1").classList.add("hidden");
+    $("reset-step-2").classList.remove("hidden");
+  } catch (e) { $("reset-error").textContent = e.message; }
+});
+
+$("reset-verify").addEventListener("click", async () => {
+  $("reset-error").textContent = "";
+  try {
+    await api("/api/auth/password-reset/verify", {
+      method: "POST",
+      body: {
+        email: $("reset-email").value,
+        code: $("reset-code").value,
+        new_password: $("reset-password").value,
+      },
+    });
+    setAuthMode("login");
+    $("auth-email").value = $("reset-email").value;
+    $("auth-password").value = "";
+    alert("Your password has been changed. Sign in with your new password.");
+  } catch (e) { $("reset-error").textContent = e.message; }
+});
+
+$("reset-back").addEventListener("click", () => setAuthMode(state.authMode));
 
 $("logout-btn").addEventListener("click", async () => {
   try { await api("/api/auth/logout", { method: "POST" }); } catch (e) { /* already out */ }

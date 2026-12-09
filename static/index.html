@@ -21,17 +21,49 @@
     <h1>Your clone, like a mirror</h1>
     <p class="lede">Create your own body and voice clone. It mirrors you live, and it can say anything you type — spoken with a device voice adjusted to your saved pitch and speed settings, not your own cloned voice yet.</p>
     <div class="card">
-      <div class="tabs">
-        <button id="tab-login" class="tab active">Sign in</button>
-        <button id="tab-register" class="tab">Create account</button>
+      <div id="auth-main">
+        <div class="tabs">
+          <button id="tab-login" class="tab active">Sign in</button>
+          <button id="tab-register" class="tab">Create account</button>
+        </div>
+        <label>Email <input id="auth-email" type="email" autocomplete="email"></label>
+        <label id="auth-name-row" class="hidden">Display name <input id="auth-name" type="text" autocomplete="name"></label>
+        <label id="auth-age-row" class="hidden checkbox"><input id="auth-age" type="checkbox"> I confirm I am 18 or older</label>
+        <label>Password <input id="auth-password" type="password" autocomplete="current-password"></label>
+        <button id="auth-submit" class="btn primary wide">Sign in</button>
+        <p id="auth-error" class="error"></p>
+        <button id="forgot-btn" class="btn small ghost">Forgot password?</button>
+        <p class="fine">Creating an account takes one extra step: we email you a 6-digit code and you type it in here to finish. Your recordings stay on your device. The only file stored on this server is the short voice sample you record in the browser while reading your clone's consent phrase, in your account only. Accounts are for adults (18+).</p>
       </div>
-      <label>Email <input id="auth-email" type="email" autocomplete="email"></label>
-      <label id="auth-name-row" class="hidden">Display name <input id="auth-name" type="text" autocomplete="name"></label>
-      <label id="auth-age-row" class="hidden checkbox"><input id="auth-age" type="checkbox"> I confirm I am 18 or older</label>
-      <label>Password <input id="auth-password" type="password" autocomplete="current-password"></label>
-      <button id="auth-submit" class="btn primary wide">Sign in</button>
-      <p id="auth-error" class="error"></p>
-      <p class="fine">Your recordings stay on your device. The only file stored on this server is the short voice sample you record in the browser while reading your clone's consent phrase, in your account only. Accounts are for adults (18+).</p>
+      <div id="auth-otp" class="hidden">
+        <h2>Check your email</h2>
+        <p>We sent a 6-digit code to <span id="otp-email"></span>. Type it here to finish creating your account. The code expires in 10 minutes.</p>
+        <label>Code <input id="otp-code" type="text" inputmode="numeric" maxlength="6" placeholder="6-digit code"></label>
+        <button id="otp-verify" class="btn primary wide">Verify and create my account</button>
+        <p id="otp-error" class="error"></p>
+        <p id="otp-note" class="fine"></p>
+        <div class="row">
+          <button id="otp-resend" class="btn small">Send a new code</button>
+          <button id="otp-back" class="btn small ghost">Start over</button>
+        </div>
+      </div>
+      <div id="auth-reset" class="hidden">
+        <h2>Reset your password</h2>
+        <div id="reset-step-1">
+          <p>Type your account email and we will send a 6-digit reset code if that email has an account.</p>
+          <label>Email <input id="reset-email" type="email" autocomplete="email"></label>
+          <button id="reset-request" class="btn primary wide">Send reset code</button>
+        </div>
+        <div id="reset-step-2" class="hidden">
+          <p id="reset-note" class="fine"></p>
+          <label>Code <input id="reset-code" type="text" inputmode="numeric" maxlength="6" placeholder="6-digit code"></label>
+          <label>New password <input id="reset-password" type="password" autocomplete="new-password"></label>
+          <button id="reset-verify" class="btn primary wide">Set new password</button>
+          <p class="fine">Setting a new password signs your account out on every device.</p>
+        </div>
+        <p id="reset-error" class="error"></p>
+        <button id="reset-back" class="btn small ghost">Back to sign in</button>
+      </div>
       <button class="btn small" data-go="privacy">Privacy notice</button>
     </div>
   </section>
@@ -216,6 +248,8 @@
       <p>Only you, signed in to your account. Clones, samples and talk lines are checked against your account on every request; another account gets a refusal, not your data. Nothing is sold or shared, and your voice sample is used only for your own clone.</p>
       <h2>Consent and age</h2>
       <p>Consent is a recorded attestation, not a voice verification. You record yourself in the browser speaking the clone's consent phrase and confirm that recording is you; the server checks that an in-browser recording arrived with the exact phrase text and that its bytes are real audio. The server cannot listen to the recording: it does not verify that the voice is yours or that the words spoken match the phrase, and a clone activates on that attestation. Server-side voice verification is a hard gate that must be built and passing before any future voice-cloning step may use stored samples — until then, samples are only stored, never used to build a voice. Accounts are for adults — you must confirm you are 18 or older to register. One trade-off, stated plainly: registering with an email that already has an account says so (HTTP 409), so sign-up can reveal whether an email is registered; that is accepted for this version, while sign-in returns one generic message and spends the same checking time either way.</p>
+      <h2>Account codes</h2>
+      <p>Sign-up is finished with a 6-digit code emailed to you, and a forgotten password is reset the same way. Only a hash of each code is stored, each code expires in 10 minutes and allows only a few tries, and a code is never shown inside the app — it only ever travels by email. Asking for a reset code always gets the same answer whether or not the email has an account, so that form cannot be used to check who is registered. A successful password reset replaces your password and signs your account out on every device.</p>
       <button class="btn" data-go="home">Back</button>
     </div>
   </section>
