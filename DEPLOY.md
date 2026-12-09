@@ -68,9 +68,18 @@ because the app is storage-minimal by design:
      live there; back this folder up — it is the whole dataset).
    - Nothing else is required; there are no third-party keys.
    - Run the server with **one worker** (`uvicorn app.main:app
-     --workers 1`): the SQLite database runs in WAL mode with a
-     5-second busy timeout, and the rate-limit counters live in the
-     server process. Optional tuning variables are documented in the
+     --workers 1 --no-proxy-headers`): the SQLite database runs in
+     WAL mode with a 5-second busy timeout, and the rate-limit
+     counters live in the server process. Keep proxy headers off
+     unless the only thing in front of the server is a proxy you
+     control (then set `--forwarded-allow-ips` to it): rate limits
+     are keyed by the real peer address, and trusting forwarding
+     headers from anyone lets callers forge that address. Global
+     rate caps on sign-up, sign-in and uploads backstop the
+     per-address ones either way. Authenticated API responses are
+     served with `Cache-Control: no-store`, request bodies are
+     capped (small for JSON calls, about 6 MB on the sample route),
+     and the interactive API schema pages are disabled. Optional tuning variables are documented in the
      code: `CLONEMELIVE_SESSION_TTL_DAYS` (default 7),
      `CLONEMELIVE_MAX_CLONES_PER_USER` (default 5),
      `CLONEMELIVE_MAX_SAMPLE_BYTES_PER_USER` (default 25 MB), and

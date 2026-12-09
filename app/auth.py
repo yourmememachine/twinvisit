@@ -35,6 +35,13 @@ def hash_password(password: str) -> str:
     return f"{_PBKDF2_ROUNDS}${salt.hex()}${digest.hex()}"
 
 
+# A real-format hash of a throwaway password. Login verifies against
+# this when the email is unknown, so a failed sign-in costs the same
+# work whether or not the account exists and response timing cannot
+# be used to enumerate registered emails.
+DUMMY_HASH = hash_password("throwaway-timing-equaliser")
+
+
 def verify_password(password: str, stored: str) -> bool:
     parts = stored.split("$")
     try:

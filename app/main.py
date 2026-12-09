@@ -10,19 +10,24 @@ Storage-minimal by design:
   audio bytes, and only then stores the sample and activates the
   clone. There is no general file-upload path.
 """
+import re
 import os
 import shutil
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from . import auth, db, phrases, ratelimit
 
 MAX_VOICE_SAMPLE_BYTES = 5 * 1024 * 1024  # 5 MB cap per sample, enforced while streaming
+
+# Serialises the voice-sample quota check + write (see upload path).
+_sample_quota_lock = threading.Lock()
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
@@ -82,12 +87,71 @@ async def _lifespan(_app):
     yield
 
 
-app = FastAPI(title="CloneMe Live", lifespan=_lifespan)
+# The interactive API schema pages are disabled: the public surface
+# is the app itself, and an open schema map only helps probing.
+app = FastAPI(title="CloneMe Live", lifespan=_lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+# Request body ceilings. JSON calls are tiny by design; the voice
+# sample route gets room for its own 5 MB streaming cap plus the
+# multipart framing around it. Anything larger is refused before
+# the body is parsed or spooled anywhere.
+_JSON_BODY_LIMIT = 64 * 1024
+_SAMPLE_BODY_LIMIT = 6 * 1024 * 1024
+
+
+class _RequestSizeLimitMiddleware:
+    """Pure ASGI guard: refuse oversized request bodies early."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not scope.get("path", "").startswith("/api/"):
+            return await self.app(scope, receive, send)
+        limit = (
+            _SAMPLE_BODY_LIMIT
+            if scope["method"] == "POST" and scope["path"].endswith("/voice-sample")
+            else _JSON_BODY_LIMIT
+        )
+        headers = dict(scope.get("headers") or [])
+        declared = headers.get(b"content-length", b"")
+        if declared.isdigit() and int(declared) > limit:
+            body = b'{"detail":"Request body too large"}'
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 413,
+                    "headers": [
+                        (b"content-type", b"application/json"),
+                        (b"content-length", str(len(body)).encode()),
+                    ],
+                }
+            )
+            await send({"type": "http.response.body", "body": body})
+            return
+        counted = 0
+
+        async def counting_receive():
+            nonlocal counted
+            message = await receive()
+            if message["type"] == "http.request":
+                counted += len(message.get("body", b""))
+                if counted > limit:
+                    raise RuntimeError("request body too large")
+            return message
+
+        return await self.app(scope, counting_receive, send)
+
+
+app.add_middleware(_RequestSizeLimitMiddleware)
 
 
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        # Account data must never sit in a browser or shared cache.
+        response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -106,36 +170,91 @@ async def security_headers(request: Request, call_next):
 
 # ---------- request bodies ----------
 
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _clean_text(value, strip=False):
+    """Reject control characters (NUL, CR/LF, escapes) in user text.
+
+    Stored values flow into pages, downloads and the talk-line
+    export; a newline in a talk line could forge export entries and
+    a NUL byte corrupts downstream handling, so C0/DEL characters
+    are refused at the door instead of stored.
+    """
+    if isinstance(value, str):
+        if _CONTROL_CHARS.search(value):
+            raise ValueError("Text contains control characters")
+        if strip:
+            value = value.strip()
+    return value
+
+
+def _require_non_blank(value):
+    if isinstance(value, str) and not value.strip():
+        raise ValueError("Text must not be blank")
+    return value
+
+
 class RegisterBody(BaseModel):
-    email: str
-    password: str = Field(min_length=8)
-    display_name: str = ""
+    email: str = Field(max_length=254)
+    password: str = Field(min_length=8, max_length=128)
+    display_name: str = Field(default="", max_length=80)
     age_confirmed: bool = False
+
+    @field_validator("email", "display_name")
+    @classmethod
+    def _clean(cls, v):
+        return _clean_text(v, strip=True)
 
 
 class LoginBody(BaseModel):
-    email: str
-    password: str
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def _clean(cls, v):
+        return _clean_text(v, strip=True)
 
 
 class CloneBody(BaseModel):
     name: str = Field(min_length=1, max_length=80)
-    look: str = "Violet Beam"
+    look: str = Field(default="Violet Beam", max_length=60)
+
+    @field_validator("name", "look")
+    @classmethod
+    def _clean(cls, v):
+        return _require_non_blank(_clean_text(v, strip=True))
 
 
 class ClonePatch(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=80)
-    look: str | None = None
+    look: str | None = Field(default=None, max_length=60)
     pitch: float | None = Field(default=None, ge=0.5, le=2.0)
     speed: float | None = Field(default=None, ge=0.5, le=2.0)
 
+    @field_validator("name", "look")
+    @classmethod
+    def _clean(cls, v):
+        return _require_non_blank(_clean_text(v, strip=True)) if v is not None else v
+
 
 class ConsentBody(BaseModel):
-    phrase: str
+    phrase: str = Field(max_length=200)
+
+    @field_validator("phrase")
+    @classmethod
+    def _clean(cls, v):
+        return _clean_text(v)
 
 
 class TalkBody(BaseModel):
     text: str = Field(min_length=1, max_length=500)
+
+    @field_validator("text")
+    @classmethod
+    def _clean(cls, v):
+        return _require_non_blank(_clean_text(v, strip=True))
 
 
 # ---------- helpers ----------
@@ -173,6 +292,10 @@ def _own_clone(clone_id: int, user: dict) -> dict:
 @app.post("/api/auth/register", status_code=201)
 def register(body: RegisterBody, request: Request):
     _rate("register", _client_key(request), 10, 3600)
+    # Global backstop: per-IP keys can be multiplied by forged
+    # forwarding headers in some proxy setups, so total account
+    # creation per hour is capped across all sources too.
+    _rate("register_global", "all", 200, 3600)
     email = body.email.strip().lower()
     if "@" not in email or "." not in email:
         raise HTTPException(status_code=422, detail="Enter a valid email")
@@ -202,13 +325,18 @@ def register(body: RegisterBody, request: Request):
 def login(body: LoginBody, request: Request):
     email = body.email.strip().lower()
     _rate("login_ip", _client_key(request), 20, 900)
+    _rate("login_global", "all", 300, 900)  # backstop if IP keys are forged via proxy headers
     _rate("login_account", email, 10, 900)
     conn = db.connect()
     try:
         row = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
     finally:
         conn.close()
-    if row is None or not auth.verify_password(body.password, row["password_hash"]):
+    if row is None:
+        # Equalise timing with the wrong-password path (see auth).
+        auth.verify_password(body.password, auth.DUMMY_HASH)
+        raise HTTPException(status_code=401, detail="Email or password is wrong")
+    if not auth.verify_password(body.password, row["password_hash"]):
         raise HTTPException(status_code=401, detail="Email or password is wrong")
     token = auth.create_session(row["id"])
     return {"token": token, "user": {"id": row["id"], "email": row["email"], "display_name": row["display_name"]}}
@@ -248,21 +376,30 @@ def delete_account(user: dict = Depends(auth.current_user)):
 
 @app.post("/api/clones", status_code=201)
 def create_clone(body: CloneBody, user: dict = Depends(auth.current_user)):
+    limit = max_clones_per_user()
+    phrase = phrases.new_phrase()
     conn = db.connect()
     try:
-        count = conn.execute(
-            "SELECT COUNT(*) AS n FROM clones WHERE user_id = ?", (user["id"],)
-        ).fetchone()["n"]
-        if count >= max_clones_per_user():
+        # The quota check and the insert are one statement: a
+        # count-then-insert pair raced under parallel requests and
+        # let the per-account clone cap be exceeded.
+        cur = conn.execute(
+            "INSERT INTO clones (user_id, name, look, consent_phrase) "
+            "SELECT ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM clones WHERE user_id = ?) < ?",
+            (
+                user["id"],
+                body.name.strip(),
+                body.look.strip() or "Violet Beam",
+                phrase,
+                user["id"],
+                limit,
+            ),
+        )
+        if cur.rowcount == 0:
             raise HTTPException(
                 status_code=409,
-                detail=f"Clone limit reached ({max_clones_per_user()} per account). Delete a clone first.",
+                detail=f"Clone limit reached ({limit} per account). Delete a clone first.",
             )
-        phrase = phrases.new_phrase()
-        cur = conn.execute(
-            "INSERT INTO clones (user_id, name, look, consent_phrase) VALUES (?, ?, ?, ?)",
-            (user["id"], body.name.strip(), body.look.strip() or "Violet Beam", phrase),
-        )
         conn.commit()
         row = conn.execute("SELECT * FROM clones WHERE id = ?", (cur.lastrowid,)).fetchone()
     finally:
@@ -359,6 +496,7 @@ async def upload_voice_sample(
     """
     _rate("upload_user", str(user["id"]), 20, 3600)
     _rate("upload_ip", _client_key(request), 30, 3600)
+    _rate("upload_global", "all", 300, 3600)  # backstop if IP keys are forged via proxy headers
     clone = _own_clone(clone_id, user)
     if not recorded_in_browser:
         raise HTTPException(
@@ -385,29 +523,33 @@ async def upload_voice_sample(
         raise HTTPException(status_code=422, detail="That recording is not recognisable audio")
     suffix, _media = sniffed
     # Per-user storage quota: replacing this clone's sample does not
-    # count its current bytes against the user twice.
-    existing = 0
-    if clone.get("voice_sample_path") and Path(clone["voice_sample_path"]).exists():
-        existing = Path(clone["voice_sample_path"]).stat().st_size
-    projected = db.user_upload_bytes(user["id"]) - existing + len(data)
-    if projected > max_sample_bytes_per_user():
-        raise HTTPException(status_code=413, detail="Voice sample storage limit for this account reached")
-    folder = db.uploads_dir(user["id"], clone_id)
-    for old in folder.iterdir():
-        old.unlink()
-    target = folder / f"sample{suffix}"  # server-generated name only
-    target.write_bytes(bytes(data))
-    conn = db.connect()
-    try:
-        conn.execute(
-            "UPDATE clones SET voice_sample_path = ?, voice_sample_name = ?, "
-            "status = 'active', consent_confirmed_at = datetime('now') WHERE id = ?",
-            (str(target), target.name, clone_id),
-        )
-        conn.commit()
-        row = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
-    finally:
-        conn.close()
+    # count its current bytes against the user twice. The quota
+    # check, the file write and the row update run under one lock so
+    # parallel uploads cannot each pass the check against the same
+    # pre-write total (the supported deployment is one process).
+    with _sample_quota_lock:
+        existing = 0
+        if clone.get("voice_sample_path") and Path(clone["voice_sample_path"]).exists():
+            existing = Path(clone["voice_sample_path"]).stat().st_size
+        projected = db.user_upload_bytes(user["id"]) - existing + len(data)
+        if projected > max_sample_bytes_per_user():
+            raise HTTPException(status_code=413, detail="Voice sample storage limit for this account reached")
+        folder = db.uploads_dir(user["id"], clone_id)
+        for old in folder.iterdir():
+            old.unlink()
+        target = folder / f"sample{suffix}"  # server-generated name only
+        target.write_bytes(bytes(data))
+        conn = db.connect()
+        try:
+            conn.execute(
+                "UPDATE clones SET voice_sample_path = ?, voice_sample_name = ?, "
+                "status = 'active', consent_confirmed_at = datetime('now') WHERE id = ?",
+                (str(target), target.name, clone_id),
+            )
+            conn.commit()
+            row = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
+        finally:
+            conn.close()
     return _clone_dict(row)
 
 

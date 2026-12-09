@@ -81,12 +81,20 @@ Home on the web (not yet purchased): clonemelive.com — see DEPLOY.md.
 cd clonemelive
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
+.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --no-proxy-headers
 ```
 
 Run **one worker**: sessions' rate-limit counters live in the server
 process, and the SQLite database (WAL mode, 5-second busy timeout)
 is written by that one process.
+
+Run with **`--no-proxy-headers`** (as above) unless the server sits
+behind a proxy you control: rate limits are keyed by the real peer
+address, and a server that trusts forwarding headers from anyone
+lets callers forge that address and multiply their per-address
+limits. As a backstop, sign-up, sign-in and sample uploads also
+carry global rate caps that no header can multiply. If you do put a
+proxy in front, keep `--forwarded-allow-ips` set to that proxy only.
 
 Open http://localhost:8000 in a browser (phone or computer on the
 same network: use the machine's local address instead of localhost).
@@ -114,7 +122,17 @@ when not recorded in the browser or read with the wrong phrase,
 spoofed file types rejected by byte sniffing, the streaming 5 MB
 cap, rate limits, clone and sample-byte quotas, account deletion
 removing rows and files, user text proven to render as plain text,
-and the security headers.
+and the security headers — plus a security battery of attack tests
+that must all fail: sign-in timing that cannot enumerate accounts,
+token tampering and fixation, forwarding-header rotation against
+the rate limits, SQL injection in every input, control characters
+and export forgery, access-control probes on every clone surface,
+mass assignment, method tampering, forced browsing and path
+traversal, polyglot samples served as inert attachments, oversized
+bodies refused before parsing, field length caps, the clone quota
+held under parallel requests, cross-origin and form-post probes,
+no-store caching on account data, hidden API schema pages, and
+consent-phrase replay across clones.
 
 ## Layout
 
