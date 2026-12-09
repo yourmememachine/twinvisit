@@ -220,12 +220,54 @@ $("consent-cam-btn").addEventListener("click", async () => {
     $("consent-rec-btn").disabled = false;
   } catch (e) { $("create-error-2").textContent = "Camera permission is needed for the consent recording."; }
 });
+/* The consent recording follows the same watermark rule as Mirror
+   Mode: it is drawn onto a canvas, painted by the same
+   paintWatermark() painter (defined with the mirror recorder below;
+   function declarations hoist, so it is available here), and the
+   canvas is what gets recorded — never the raw camera stream. */
+const consentCanvas = document.createElement("canvas");
+consentCanvas.width = 960; consentCanvas.height = 720;
+let consentDrawing = false;
+
+function drawConsentFrame() {
+  if (!consentDrawing) return;
+  const ctx = consentCanvas.getContext("2d");
+  const W = consentCanvas.width, H = consentCanvas.height;
+  ctx.fillStyle = "#14101d"; ctx.fillRect(0, 0, W, H);
+  const video = $("consent-video");
+  if (video && video.readyState >= 2 && video.videoWidth) {
+    const scale = Math.max(W / video.videoWidth, H / video.videoHeight);
+    const dw = video.videoWidth * scale, dh = video.videoHeight * scale;
+    ctx.drawImage(video, (W - dw) / 2, (H - dh) / 2, dw, dh);
+  }
+  paintWatermark(ctx, W, H); // every frame, unconditionally — see rule above
+  requestAnimationFrame(drawConsentFrame);
+}
+
 $("consent-rec-btn").addEventListener("click", () => {
   if (!consentStream) return;
-  const { rec, mime } = makeRecorder(consentStream, "video");
+  /* The recorder only ever gets the painted consent canvas. There
+     is no raw-feed fallback: if this browser cannot record the
+     canvas, recording is refused outright (with the reason shown
+     below) rather than producing a consent file without the
+     burned-in watermark. */
+  let stream = null;
+  if (typeof consentCanvas.captureStream === "function" && typeof MediaRecorder !== "undefined") {
+    try {
+      stream = consentCanvas.captureStream(30);
+      const audio = consentStream.getAudioTracks();
+      if (audio.length) stream.addTrack(audio[0]); // the user's own voice, live
+    } catch (e) { stream = null; }
+  }
+  if (!stream) {
+    $("create-error-2").textContent = "Recording is off in this browser: it cannot record the marked consent view, and CloneMe Live never records without the watermark burned in. Try a current Safari or Chrome.";
+    return;
+  }
+  const { rec, mime } = makeRecorder(stream, "video");
   const chunks = [];
   rec.ondataavailable = (ev) => chunks.push(ev.data);
   rec.onstop = () => {
+    consentDrawing = false;
     // Kept on this device only; offer a download so the user keeps it.
     const ext = extForMime(mime, "webm");
     const url = URL.createObjectURL(new Blob(chunks, { type: mime || "video/webm" }));
@@ -235,6 +277,8 @@ $("consent-rec-btn").addEventListener("click", () => {
     $("create-step-2").appendChild(a);
     $("consent-rec-btn").textContent = "Record again";
   };
+  consentDrawing = true;
+  drawConsentFrame();
   rec.start();
   $("consent-rec-btn").textContent = "Recording... tap to stop";
   $("consent-rec-btn").onclick = () => rec.stop();

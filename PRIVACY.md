@@ -41,7 +41,8 @@ database engine allows.
 
 ## The watermark
 
-Every mirror session recording carries the CloneMe Live watermark
+Every recording — mirror sessions and the consent camera recording
+alike — carries the CloneMe Live watermark
 burned into the picture itself: a solid, clearly legible mark in a
 bottom corner, a semi-transparent mark across the centre over the
 clone figure, and the name tiled faintly at an angle across the

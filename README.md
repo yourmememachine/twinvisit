@@ -21,7 +21,12 @@ Home on the web (not yet purchased): clonemelive.com — see DEPLOY.md.
   samples.
 - **Create My Clone** — a four-step flow: name and look; a consent
   phrase the server issues for that clone, recorded on camera (the
-  recording stays on your device); the voice sample — recorded in
+  recording stays on your device, and — like a mirror session — the
+  consent camera recording is also made from a painted canvas, so
+  the consent video carries the watermark burned into every frame;
+  a browser that
+  cannot record the painted canvas is refused rather than handed an
+  unmarked consent file); the voice sample — recorded in
   the browser, reading that same consent phrase out loud, because
   there is no file-upload path — plus sound settings; review and
   save. A clone starts as a draft and activates when a sample is

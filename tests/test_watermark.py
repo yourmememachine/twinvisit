@@ -15,7 +15,11 @@ These tests pin the code so it stays true:
   canvas is refused with the reason shown, never handed an unmarked
   recording;
 - the only downloadable session file is built from the recorded
-  canvas chunks.
+  canvas chunks;
+- the consent camera recording gets exactly the same treatment:
+  painted by the same painter onto its own canvas, recorded only
+  from that canvas, and refused in plain words when a browser
+  cannot record the painted canvas — never an unmarked file.
 
 Run with the rest of the suite: .venv/bin/python -m pytest -q
 """
@@ -176,9 +180,11 @@ def test_recorder_only_ever_records_the_painted_canvas():
 def test_unmarked_recording_is_refused_with_the_reason_shown():
     assert "never records without the watermark burned in" in JS
     assert "Recording is off in this browser" in JS
-    # The refusal returns before any recorder is created.
-    handler = _function_body(JS, "drawRecordFrame")  # painter exists
-    record_at = JS.index('if (!stream) {')
+    # The refusal returns before any recorder is created. (Scoped to
+    # the mirror handler: the consent handler carries the same
+    # refusal, pinned separately below.)
+    handler_at = JS.index('$("mirror-record")')
+    record_at = JS.index('if (!stream) {', handler_at)
     refusal = JS[record_at:JS.index("const made = makeRecorder", record_at)]
     assert "return;" in refusal
     assert "mirror-status" in refusal
@@ -191,6 +197,73 @@ def test_download_is_built_only_from_recorded_canvas_chunks():
     assert "new Blob(state.recordedChunks" in JS
     assert '$("mirror-recording").src = url' in JS
     assert '$("mirror-download")' in JS
+
+
+# ----- the consent recording gets the same treatment -----
+
+def _consent_region():
+    """The consent-recording code: canvas painter + record handler,
+    from the consent canvas declaration up to the step-2 continue."""
+    start = JS.index("const consentCanvas")
+    end = JS.index('$("create-next-2")', start)
+    return JS[start:end]
+
+
+def test_consent_frame_painter_uses_the_same_watermark_painter():
+    body = _function_body(JS, "drawConsentFrame")
+    # A plain top-level statement in the consent frame painter — not
+    # nested inside any if/else — so every painted consent frame
+    # carries all three marks from the one shared painter.
+    assert re.search(r"(?m)^  paintWatermark\(ctx, W, H\);", body)
+    call_at = body.index("paintWatermark(ctx, W, H);")
+    head = body[:call_at]
+    # The camera image may lag; nothing before the watermark call
+    # returns early or branches around it.
+    assert "return" not in head[head.index("const video"):]
+
+
+def test_consent_recorder_never_records_the_raw_stream():
+    region = _consent_region()
+    # The only stream the consent recorder is built from is the
+    # painted consent canvas; the raw camera stream is never handed
+    # to a recorder on this path either.
+    assert "makeRecorder(consentStream" not in JS
+    assert "makeRecorder(consentCanvas" not in JS
+    assert JS.count("consentCanvas.captureStream(30)") == 1
+    assert region.count("captureStream(30)") == 1
+    # The canvas stream is what the recorder is made from, and the
+    # live mic track is mixed into that canvas stream.
+    assert 'const { rec, mime } = makeRecorder(stream, "video");' in region
+    assert "stream.addTrack(audio[0])" in region
+
+
+def test_consent_recording_refused_when_canvas_cannot_be_recorded():
+    region = _consent_region()
+    # Same plain-words refusal as the mirror path, shown in the
+    # consent step's own error line, returning before any recorder
+    # is created.
+    refusal_at = region.index("if (!stream) {")
+    refusal = region[refusal_at:region.index("makeRecorder", refusal_at)]
+    assert "create-error-2" in refusal
+    assert "never records without the watermark burned in" in refusal
+    assert "marked consent view" in refusal
+    assert "return;" in refusal
+
+
+def test_consent_download_built_only_from_painted_canvas_chunks():
+    region = _consent_region()
+    # One consent download name, fed by the chunks recorded from the
+    # painted canvas stream — no second path saves the raw feed.
+    assert JS.count("clonemelive-consent.") == 1
+    assert "new Blob(chunks" in region
+    assert "consentDrawing = true;" in region
+    assert "drawConsentFrame();" in region
+
+
+def test_docs_cover_consent_recordings_under_the_watermark():
+    for rel in ("PRIVACY.md", "README.md", "static/index.html"):
+        text = _flat(rel)
+        assert "consent camera recording" in text, rel
 
 
 # ----- docs state the rule, without overclaiming -----
