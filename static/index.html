@@ -206,7 +206,10 @@
       <p id="talk-caption" class="talk-caption">Your clone is ready.</p>
       <span class="watermark">CloneMe Live</span>
     </div>
-    <p class="fine">Your clone speaks with a device voice adjusted to this clone's pitch and speed settings — not your own cloned voice yet.</p>
+    <p class="fine">Your clone speaks the language you pick below — or, on Auto, the language it detects in what you type — using this device's voice for that language, at this clone's pitch and speed settings — not your own cloned voice yet. Which voices are available depends on your device; if no voice matches the language, the device's default voice is used with the language still set. Speaking in your own cloned voice, in any language, arrives with the voice-cloning step.</p>
+    <label>Language
+      <select id="talk-language"></select>
+    </label>
     <label>Say this
       <input id="talk-text" type="text" placeholder="Type anything, your clone will say it" maxlength="500">
     </label>
@@ -238,7 +241,7 @@
     <h1>Privacy notice</h1>
     <div class="card">
       <h2>What is stored, and why</h2>
-      <p><strong>On this server, in your account only:</strong> your email and display name; a salted hash of your password (never the password itself); your clone profiles (name, look, pitch and speed settings); the consent phrase issued for each clone and whether it was confirmed; one voice sample per clone — the short browser recording you attest is you reading that clone's consent phrase, capped at 5 MB, stored unused for a future voice step; and the talk lines you type in Talk Mode.</p>
+      <p><strong>On this server, in your account only:</strong> your email and display name; a salted hash of your password (never the password itself); your clone profiles (name, look, pitch and speed settings); the consent phrase issued for each clone and whether it was confirmed; one voice sample per clone — the short browser recording you attest is you reading that clone's consent phrase, capped at 5 MB, stored unused for a future voice step; and the talk lines you type in Talk Mode, each with its language (picked by you, or detected from what you typed — on your device, in the browser).</p>
       <p><strong>Never stored on this server:</strong> mirror session recordings and consent camera recordings. Those are made in your browser and stay on your device unless you download them yourself. The server has no video upload at all.</p>
       <h2>How long it is kept</h2>
       <p>Until you delete it. Deleting a clone removes that clone, its talk lines and its voice sample file. Deleting your account removes everything — every row and every file. There is no other retention period and no backup copy is kept by the app itself. Inside the database file, deletion is thorough: secure deletion is on (deleted content is zeroed, not left in free pages) and the write-ahead log is checkpointed after a deletion, so deleted data does not linger there as far as the database engine allows.</p>

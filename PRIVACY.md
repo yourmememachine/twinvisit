@@ -18,8 +18,11 @@ On the server, in your account only:
   make in the browser, attesting that it is you reading that clone's
   consent phrase. It is stored — unused — for a future voice step,
   and only under the gate described under "Consent and age".
-- The talk lines you type in Talk Mode, so your history can be shown,
-  replayed and exported.
+- The talk lines you type in Talk Mode, together with the language
+  of each line (the one you picked, or the one Auto detected in what
+  you typed — detection happens on your device, in the browser, and
+  nothing is sent anywhere for it), so your history can be shown,
+  replayed in its own language, and exported.
 
 Never stored on the server: mirror session recordings and consent
 camera recordings. Those are made in your browser and stay on your

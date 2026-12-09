@@ -33,7 +33,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from . import auth, db, mailer, otp, phrases, ratelimit
+from . import auth, db, languages, mailer, otp, phrases, ratelimit
 
 MAX_VOICE_SAMPLE_BYTES = 5 * 1024 * 1024  # 5 MB cap per sample, enforced while streaming
 
@@ -344,11 +344,23 @@ class ConsentBody(BaseModel):
 
 class TalkBody(BaseModel):
     text: str = Field(min_length=1, max_length=500)
+    # The language the clone speaks this line in, as a BCP-47 code
+    # from app/languages.py. Optional for older clients; anything
+    # outside the allowlist is refused, never stored.
+    language: str = Field(default=languages.DEFAULT_LANGUAGE, max_length=20)
 
     @field_validator("text")
     @classmethod
     def _clean(cls, v):
         return _require_non_blank(_clean_text(v, strip=True))
+
+    @field_validator("language")
+    @classmethod
+    def _clean_language(cls, v):
+        v = _clean_text(v, strip=True)
+        if not languages.is_allowed(v):
+            raise ValueError("Unsupported language")
+        return v
 
 
 # ---------- helpers ----------
@@ -961,8 +973,8 @@ def create_talk(clone_id: int, body: TalkBody, user: dict = Depends(auth.current
     conn = db.connect()
     try:
         cur = conn.execute(
-            "INSERT INTO talks (clone_id, user_id, text) VALUES (?, ?, ?)",
-            (clone_id, user["id"], body.text.strip()),
+            "INSERT INTO talks (clone_id, user_id, text, language) VALUES (?, ?, ?, ?)",
+            (clone_id, user["id"], body.text.strip(), body.language),
         )
         conn.commit()
         row = conn.execute("SELECT * FROM talks WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -990,12 +1002,12 @@ def export_talks(clone_id: int, user: dict = Depends(auth.current_user)):
     conn = db.connect()
     try:
         rows = conn.execute(
-            "SELECT text, created_at FROM talks WHERE clone_id = ? ORDER BY id ASC", (clone_id,)
+            "SELECT text, language, created_at FROM talks WHERE clone_id = ? ORDER BY id ASC", (clone_id,)
         ).fetchall()
     finally:
         conn.close()
     lines = [f"# CloneMe Live - talk lines for {clone['name']}"]
-    lines += [f"[{r['created_at']}] {r['text']}" for r in rows]
+    lines += [f"[{r['created_at']}] ({r['language']}) {r['text']}" for r in rows]
     return PlainTextResponse(
         "\n".join(lines) + "\n",
         headers={

@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS talks (
     clone_id INTEGER NOT NULL REFERENCES clones(id),
     user_id INTEGER NOT NULL REFERENCES users(id),
     text TEXT NOT NULL,
+    language TEXT NOT NULL DEFAULT 'en-US',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS pending_registrations (
@@ -84,6 +85,9 @@ CREATE TABLE IF NOT EXISTS password_resets (
 _MIGRATIONS = {
     "users": {"age_confirmed": "INTEGER NOT NULL DEFAULT 0"},
     "sessions": {"expires_at": "TEXT"},
+    # Talk lines gained a language (BCP-47 code from
+    # app/languages.py); lines saved before that are English.
+    "talks": {"language": "TEXT NOT NULL DEFAULT 'en-US'"},
 }
 
 

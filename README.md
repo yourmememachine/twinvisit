@@ -78,6 +78,22 @@ Home on the web (not yet purchased): clonemelive.com — see DEPLOY.md.
   uses the browser's asynchronously loaded voice list. Lines are
   saved to the clone's history, can be replayed, deleted, and
   exported as a text file.
+- **Talk in any language** — the Talk screen has a language picker
+  (25 languages, BCP-47 codes) with an Auto default: Auto detects
+  the line's language on the device — by script for Devanagari,
+  Telugu, Tamil, Bengali, Gurmukhi, Gujarati, Kannada, Malayalam,
+  Arabic, Han, Kana, Hangul and Cyrillic text, and by common words
+  for Spanish, French, German, Italian and Portuguese — with no
+  external service involved. Speech is spoken with the utterance
+  language set to the chosen language and a matching device voice
+  preferred where the device has one (which voices exist depends
+  on the device). Each saved line stores its language (validated
+  server-side against the allowlist in `app/languages.py`), shows
+  it in the history, includes it in the export, and replays in its
+  own language. Honestly stated, as on the Talk screen itself: this
+  is the device's voice for that language at the clone's settings —
+  speaking in the person's own cloned voice, in any language,
+  arrives with the voice-cloning step.
 - **My Clones** — list your clones, see which are active, delete a
   clone together with its saved voice sample files, or delete your
   whole account: every row and every file is removed.

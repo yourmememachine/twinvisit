@@ -652,13 +652,121 @@ if ("speechSynthesis" in window) {
   speechSynthesis.onvoiceschanged = loadVoices;
 }
 
-function speak(text, clone) {
+/* Talk Mode languages. The codes are BCP-47 tags and mirror the
+   server allowlist in app/languages.py exactly (a test keeps the
+   two in step): the picker offers these, the server accepts only
+   these, and each saved line keeps the language it was spoken in. */
+const TALK_LANGUAGES = [
+  ["en-US", "English"],
+  ["hi-IN", "Hindi"],
+  ["te-IN", "Telugu"],
+  ["ta-IN", "Tamil"],
+  ["pa-IN", "Punjabi"],
+  ["ur-PK", "Urdu"],
+  ["mr-IN", "Marathi"],
+  ["gu-IN", "Gujarati"],
+  ["kn-IN", "Kannada"],
+  ["ml-IN", "Malayalam"],
+  ["bn-IN", "Bengali"],
+  ["es-ES", "Spanish"],
+  ["fr-FR", "French"],
+  ["de-DE", "German"],
+  ["it-IT", "Italian"],
+  ["pt-PT", "Portuguese"],
+  ["nl-NL", "Dutch"],
+  ["pl-PL", "Polish"],
+  ["tr-TR", "Turkish"],
+  ["id-ID", "Indonesian"],
+  ["ar-SA", "Arabic"],
+  ["ru-RU", "Russian"],
+  ["zh-CN", "Mandarin Chinese"],
+  ["ja-JP", "Japanese"],
+  ["ko-KR", "Korean"],
+];
+const TALK_LANGUAGE_NAMES = Object.fromEntries(TALK_LANGUAGES);
+
+function fillLanguagePicker() {
+  const sel = $("talk-language");
+  sel.innerHTML = "";
+  const auto = document.createElement("option");
+  auto.value = "auto";
+  auto.textContent = "Auto — match what I type";
+  sel.appendChild(auto);
+  TALK_LANGUAGES.forEach(([code, name]) => {
+    const opt = document.createElement("option");
+    opt.value = code;
+    opt.textContent = name;
+    sel.appendChild(opt);
+  });
+  sel.value = "auto"; // Auto is the default
+}
+fillLanguagePicker();
+
+/* Language detection for Auto mode, done entirely on this device —
+   no external service, no network call. Scripts are recognised by
+   their Unicode ranges; Latin-script languages by a small set of
+   common words each. When nothing matches, the line is English. */
+const LATIN_WORD_HINTS = [
+  ["es-ES", ["hola", "gracias", "el", "los", "las", "por", "para", "una", "del", "al", "es", "está", "muy", "buenos", "buenas", "señor", "señora", "también", "porque", "fiesta"]],
+  ["fr-FR", ["bonjour", "merci", "les", "des", "est", "je", "vous", "nous", "pour", "avec", "dans", "qui", "sur", "aux", "être", "mon", "mes", "très", "oui", "monsieur", "madame"]],
+  ["de-DE", ["und", "die", "das", "der", "den", "ist", "ich", "nicht", "ein", "eine", "mit", "für", "auf", "sich", "auch", "von", "zu", "haben", "danke", "wie", "wenn", "aber", "schon", "noch"]],
+  ["it-IT", ["il", "lo", "gli", "le", "di", "che", "un", "una", "per", "con", "sono", "del", "della", "questo", "questa", "anche", "come", "più", "grazie", "ciao", "buongiorno", "non", "ma"]],
+  ["pt-PT", ["o", "a", "os", "as", "de", "que", "um", "uma", "para", "com", "por", "do", "da", "dos", "das", "em", "é", "obrigado", "obrigada", "olá", "você", "não", "mais", "muito", "bom", "boa"]],
+];
+
+function detectLanguage(text) {
+  if (/[\u0900-\u097F]/.test(text)) return "hi-IN"; // Devanagari (Hindi; Marathi shares the script)
+  if (/[\u0C00-\u0C7F]/.test(text)) return "te-IN"; // Telugu
+  if (/[\u0B80-\u0BFF]/.test(text)) return "ta-IN"; // Tamil
+  if (/[\u0A00-\u0A7F]/.test(text)) return "pa-IN"; // Gurmukhi (Punjabi)
+  if (/[\u0A80-\u0AFF]/.test(text)) return "gu-IN"; // Gujarati
+  if (/[\u0C80-\u0CFF]/.test(text)) return "kn-IN"; // Kannada
+  if (/[\u0D00-\u0D7F]/.test(text)) return "ml-IN"; // Malayalam
+  if (/[\u0980-\u09FF]/.test(text)) return "bn-IN"; // Bengali
+  if (/[\u0600-\u06FF]/.test(text)) {
+    // Arabic script: Urdu uses a few letters Arabic does not.
+    if (/[\u0679\u0688\u0691\u06BA\u06BE\u06D2]/.test(text)) return "ur-PK";
+    return "ar-SA";
+  }
+  if (/[\u3040-\u30FF]/.test(text)) return "ja-JP"; // Kana first: Japanese text mixes in Han characters
+  if (/[\u4E00-\u9FFF]/.test(text)) return "zh-CN"; // Han (Chinese)
+  if (/[\uAC00-\uD7AF]/.test(text)) return "ko-KR"; // Hangul
+  if (/[\u0400-\u04FF]/.test(text)) return "ru-RU"; // Cyrillic
+  const words = text.toLowerCase().split(/[^a-zà-ÿ]+/).filter(Boolean);
+  let best = "en-US", bestScore = 0;
+  LATIN_WORD_HINTS.forEach(([code, hints]) => {
+    const score = words.filter((w) => hints.includes(w)).length;
+    if (score > bestScore) { best = code; bestScore = score; }
+  });
+  return best;
+}
+
+function talkLanguageFor(text) {
+  const picked = $("talk-language").value;
+  return picked === "auto" ? detectLanguage(text) : picked;
+}
+
+/* Prefer a device voice for the language: exact tag first, then any
+   voice for the same base language. If none matches, the caller
+   falls back to the default voice — the utterance still carries
+   the language, so the speech happens either way. */
+function voiceForLanguage(lang) {
+  if (!deviceVoices.length) return null;
+  const exact = deviceVoices.find((v) => (v.lang || "").toLowerCase() === lang.toLowerCase());
+  if (exact) return exact;
+  const base = lang.split("-")[0].toLowerCase();
+  return deviceVoices.find((v) => (v.lang || "").toLowerCase().split("-")[0] === base) || null;
+}
+
+function speak(text, clone, lang) {
   return new Promise((resolve) => {
     if (!("speechSynthesis" in window)) { resolve(); return; }
     speechSynthesis.cancel();
     if (!deviceVoices.length) loadVoices();
     const utter = new SpeechSynthesisUtterance(text);
-    const voice = deviceVoices.find((v) => v.default) || deviceVoices[0];
+    const useLang = lang || "en-US";
+    utter.lang = useLang; // set even when no matching voice exists
+    const voice = voiceForLanguage(useLang) || deviceVoices.find((v) => v.default) || deviceVoices[0];
     if (voice) utter.voice = voice;
     if (clone) { utter.pitch = clone.pitch; utter.rate = clone.speed; }
     $("talk-stage").classList.add("speaking");
@@ -678,8 +786,13 @@ async function renderTalkHistory() {
     out.talks.forEach((t) => {
       const li = document.createElement("li");
       const span = document.createElement("span"); span.textContent = t.text;
+      const langTag = document.createElement("small");
+      const lineLang = t.language || "en-US";
+      langTag.textContent = " " + (TALK_LANGUAGE_NAMES[lineLang] || lineLang) + " (" + lineLang + ")";
+      span.appendChild(langTag);
       const play = document.createElement("button"); play.className = "btn small"; play.textContent = "Play";
-      play.addEventListener("click", () => speak(t.text, cloneById(sel.value)));
+      // A saved line replays in ITS language, not the picker's.
+      play.addEventListener("click", () => speak(t.text, cloneById(sel.value), lineLang));
       const del = document.createElement("button"); del.className = "btn small"; del.textContent = "Delete";
       del.addEventListener("click", async () => { await api("/api/talks/" + t.id, { method: "DELETE" }); renderTalkHistory(); });
       const actions = document.createElement("span"); actions.append(play, " ", del);
@@ -702,10 +815,11 @@ $("talk-say").addEventListener("click", async () => {
   if (!clone) { $("talk-error").textContent = "Create and activate a clone first."; return; }
   if (!text) { $("talk-error").textContent = "Type a line first."; return; }
   try {
-    await api("/api/clones/" + clone.id + "/talks", { method: "POST", body: { text } });
+    const language = talkLanguageFor(text);
+    await api("/api/clones/" + clone.id + "/talks", { method: "POST", body: { text, language } });
     $("talk-text").value = "";
     await renderTalkHistory();
-    await speak(text, clone);
+    await speak(text, clone, language);
   } catch (e) { $("talk-error").textContent = e.message; }
 });
 
