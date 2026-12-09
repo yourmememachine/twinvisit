@@ -8,34 +8,61 @@ Home on the web (not yet purchased): clonemelive.com — see DEPLOY.md.
 
 ## What it does
 
-- **Accounts** — local sign-up / sign-in. Passwords are salted hashes,
-  sessions are hashed bearer tokens, and every clone belongs to one
-  account only. Users cannot see, open, or delete each other's clones.
+- **Accounts** — local sign-up / sign-in for adults (registration
+  requires an 18+ confirmation). Passwords are salted PBKDF2-SHA256
+  hashes at 600,000 iterations. Sessions are hashed bearer tokens
+  that expire after 7 days; the token is kept only in page memory in
+  the browser, never in web storage, so a page reload means signing
+  in again — a deliberate trade-off so scripts loaded from a CDN
+  cannot read a persisted token. Every clone belongs to one account
+  only; users cannot see, open, or delete each other's clones.
+  Register, sign-in and sample-saving endpoints are rate limited,
+  and each account is capped at 5 clones and 25 MB of stored voice
+  samples.
 - **Create My Clone** — a four-step flow: name and look; a consent
-  phrase the server issues for that clone; a voice sample and sound
-  settings; review and save. A clone starts as a draft and can only be
-  activated when its exact consent phrase is confirmed, so a person
-  can only clone themselves.
+  phrase the server issues for that clone, recorded on camera (the
+  recording stays on your device); the voice sample — recorded in
+  the browser, reading that same consent phrase out loud, because
+  there is no file-upload path — plus sound settings; review and
+  save. A clone starts as a draft and activates only when the saved
+  sample is confirmed against its exact consent phrase, so a person
+  can only clone themselves. The server checks the sample's actual
+  audio bytes (never the client's claimed file type), enforces the
+  5 MB cap while the upload streams in, and stores it under a
+  server-generated filename.
 - **Mirror Mode** — live split screen, You | Your Clone, using the
   device camera. The clone side is a flipped, styled mirror of your
-  feed. When the pose-tracking library loads from its CDN, a skeleton
-  of dots follows you on the clone side; if it does not load, the
-  styled mirror still works. Sessions can be recorded, played back,
-  and downloaded. Recordings never leave the device.
-- **Talk Mode** — type a line and the clone stage speaks it with the
-  device voice at the clone's saved pitch and speed. Lines are saved
-  to the clone's history, can be replayed, deleted, and exported as a
-  text file.
-- **My Clones** — list your clones, see which are active, and delete a
-  clone together with its saved voice sample files.
+  feed. When the pose-tracking library loads from its CDN (pinned
+  version, integrity-checked), a skeleton of dots follows you on the
+  clone side; if it does not load, the styled mirror still works.
+  Session recordings are drawn frame by frame from the clone view —
+  clone feed, pose dots and the "CloneMe Live" watermark are painted
+  onto a canvas and the canvas is recorded — so the downloaded file
+  is the watermarked clone view you saw, in the format your browser
+  actually supports (mp4 on iPhones, webm on most desktop browsers).
+  If a browser cannot record a canvas, the app falls back to
+  recording the camera feed and says so. Recordings never leave
+  the device.
+- **Talk Mode** — type a line and the clone stage speaks it with a
+  device voice adjusted to the clone's saved pitch and speed
+  settings. Speech starts only from a tap, as browsers require, and
+  uses the browser's asynchronously loaded voice list. Lines are
+  saved to the clone's history, can be replayed, deleted, and
+  exported as a text file.
+- **My Clones** — list your clones, see which are active, delete a
+  clone together with its saved voice sample files, or delete your
+  whole account: every row and every file is removed.
+- **Privacy** — the in-app Privacy view and PRIVACY.md state what is
+  stored, why, how long (until you delete it), and how to delete it.
 
 ## Honest scope
 
-- In this version the clone's voice is the **device voice** shaped by
-  the per-clone pitch and speed settings. The saved voice sample is
-  stored so the next step can use it: **server-side voice cloning from
-  the sample is a planned next step and is not in this version.** No
-  page in the app claims otherwise.
+- In this version the clone speaks with a **device voice adjusted to
+  the per-clone pitch and speed settings — not the user's own cloned
+  voice.** The saved voice sample is stored so the next step can use
+  it: **server-side voice cloning from the sample is a planned next
+  step and is not in this version.** No page in the app claims
+  otherwise; the Talk screens say it in plain words.
 - **Storage is minimal by design.** Mirror and Talk recordings are
   made in the browser and stay on the user's device — the server has
   no video upload endpoint at all. The only server-stored files are
@@ -54,13 +81,19 @@ Home on the web (not yet purchased): clonemelive.com — see DEPLOY.md.
 cd clonemelive
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
 ```
+
+Run **one worker**: sessions' rate-limit counters live in the server
+process, and the SQLite database (WAL mode, 5-second busy timeout)
+is written by that one process.
 
 Open http://localhost:8000 in a browser (phone or computer on the
 same network: use the machine's local address instead of localhost).
-Camera and microphone features need a secure context: localhost is
-fine, and a public deployment must use https.
+Camera and microphone features need a secure context: the browser
+APIs behind them (`getUserMedia` and `MediaRecorder`) only run on
+https or on localhost, so a public deployment must use https before
+Mirror Mode, consent recording, or voice samples will work at all.
 
 Data lives in `./data` by default (database + uploads). Set
 `CLONEMELIVE_DATA_DIR` to point it somewhere else.
@@ -73,17 +106,24 @@ Data lives in `./data` by default (database + uploads). Set
 
 The suite covers accounts, sign-in failures, clone create / patch /
 delete, consent activation (wrong phrase rejected, exact phrase
-activates), per-user isolation, voice sample upload rules, talk line
+activates), per-user isolation, voice sample rules, talk line
 create / list / export / delete, and a frontend smoke check that the
-pages and scripts load.
+pages and scripts load — plus a hardening suite: the 18+ age gate,
+password hash strength, expired-session rejection, samples rejected
+when not recorded in the browser or read with the wrong phrase,
+spoofed file types rejected by byte sniffing, the streaming 5 MB
+cap, rate limits, clone and sample-byte quotas, account deletion
+removing rows and files, user text proven to render as plain text,
+and the security headers.
 
 ## Layout
 
 ```
-app/        FastAPI server: main.py (routes), auth.py, db.py, phrases.py
+app/        FastAPI server: main.py (routes), auth.py, db.py, phrases.py, ratelimit.py
 static/     Frontend served by the backend: index.html, app.js, style.css (no build step)
-tests/      Backend API and frontend smoke tests
+tests/      Backend API, hardening, and frontend smoke tests
 DEPLOY.md   How clonemelive.com would be pointed at this app, and what going live costs
+PRIVACY.md  The privacy notice, same text as the in-app Privacy view
 ```
 
 Built by Teneti.

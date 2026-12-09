@@ -53,14 +53,33 @@ because the app is storage-minimal by design:
    Until the split is needed, the simplest live shape is the FastAPI
    server on one small host serving both the frontend and the API,
    with DNS `A`/`AAAA` records pointing the apex and `www` at it.
-3. **HTTPS.** Enable "Always Use HTTPS" in Cloudflare. Camera and
-   microphone access require a secure context, so the site must be
-   https before Mirror Mode or consent recording will work in a
-   visitor's browser. Cloudflare issues the certificate at no cost.
+3. **HTTPS (required, not optional).** Enable "Always Use HTTPS" in
+   Cloudflare. The browser APIs the app is built on — `getUserMedia`
+   for camera and microphone, and `MediaRecorder` for recordings —
+   **only run in a secure context: https, or localhost for local
+   testing.** On plain http they are simply unavailable, so Mirror
+   Mode, consent recording and voice samples cannot work at all
+   until https is on. Cloudflare issues the certificate at no cost.
+   Recording formats follow the visitor's browser: the app asks the
+   browser which recording format it supports, so iPhones record
+   mp4 and most desktop browsers record webm.
 4. **Environment.** On the server host set:
    - `CLONEMELIVE_DATA_DIR` to a persistent folder (database + uploads
      live there; back this folder up — it is the whole dataset).
    - Nothing else is required; there are no third-party keys.
+   - Run the server with **one worker** (`uvicorn app.main:app
+     --workers 1`): the SQLite database runs in WAL mode with a
+     5-second busy timeout, and the rate-limit counters live in the
+     server process. Optional tuning variables are documented in the
+     code: `CLONEMELIVE_SESSION_TTL_DAYS` (default 7),
+     `CLONEMELIVE_MAX_CLONES_PER_USER` (default 5),
+     `CLONEMELIVE_MAX_SAMPLE_BYTES_PER_USER` (default 25 MB), and
+     `CLONEMELIVE_RL_<SCOPE>_MAX` for rate limits.
+   - Security headers are set by the app itself: a Content Security
+     Policy that only allows scripts from the app and the one pinned,
+     integrity-checked pose-tracking library, plus `nosniff` and
+     frame denial on every response. Sign-in tokens are kept only in
+     page memory in the browser, never in web storage.
 5. **Data migration to R2 (only when outgrowing one host).** Move the
    `uploads/` voice samples into an R2 bucket and the SQLite rows into
    the hosted database, keeping the same per-user folder layout

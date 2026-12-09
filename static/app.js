@@ -1,11 +1,14 @@
 "use strict";
 /* CloneMe Live frontend. No build step. Recordings made here stay on
-   this device; the API only stores clone profiles, talk line text, and
-   a small voice sample the user chooses to save. */
+   this device; the API only stores clone profiles, talk line text,
+   and the consent-phrase voice sample recorded in the browser.
+   The session token is kept only in page memory (never in web
+   storage), so scripts loaded from a CDN cannot read a persisted
+   token. The trade-off: a page reload means signing in again. */
 
 const $ = (id) => document.getElementById(id);
 const state = {
-  token: localStorage.getItem("cml_token") || "",
+  token: "",
   user: null,
   clones: [],
   draft: null, // clone being created
@@ -13,6 +16,9 @@ const state = {
   mirrorStream: null,
   recorder: null,
   recordedChunks: [],
+  sampleBlob: null,
+  sampleMime: "",
+  poseLandmarks: null,
 };
 
 async function api(path, options = {}) {
@@ -34,7 +40,7 @@ async function api(path, options = {}) {
 }
 
 function show(view) {
-  ["auth", "home", "create", "mirror", "talk", "clones"].forEach((v) => {
+  ["auth", "home", "create", "mirror", "talk", "clones", "privacy"].forEach((v) => {
     $("view-" + v).classList.toggle("hidden", v !== view);
   });
   window.scrollTo(0, 0);
@@ -47,12 +53,46 @@ document.querySelectorAll("[data-go]").forEach((btn) => {
   btn.addEventListener("click", () => show(btn.dataset.go));
 });
 
+function emptyItem(list, text) {
+  const li = document.createElement("li");
+  li.textContent = text;
+  list.appendChild(li);
+}
+
+/* ---------- recording format negotiation ---------- */
+/* iOS Safari records mp4; desktop browsers usually webm. Always ask
+   the browser what it supports instead of assuming a format, and use
+   the matching file extension for downloads. */
+function pickMime(kind) {
+  const candidates = kind === "audio"
+    ? ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/ogg"]
+    : ["video/mp4;codecs=avc1.640028,mp4a.40.2", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
+  if (typeof MediaRecorder === "undefined") return "";
+  for (const mime of candidates) {
+    try { if (MediaRecorder.isTypeSupported(mime)) return mime; } catch (e) { /* try next */ }
+  }
+  return "";
+}
+function extForMime(mime, fallback) {
+  if (!mime) return fallback;
+  if (mime.includes("mp4")) return "mp4";
+  if (mime.includes("ogg")) return "ogg";
+  if (mime.includes("webm")) return "webm";
+  return fallback;
+}
+function makeRecorder(stream, kind) {
+  const mime = pickMime(kind);
+  const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+  return { rec, mime: rec.mimeType || mime };
+}
+
 /* ---------- auth ---------- */
 function setAuthMode(mode) {
   state.authMode = mode;
   $("tab-login").classList.toggle("active", mode === "login");
   $("tab-register").classList.toggle("active", mode === "register");
   $("auth-name-row").classList.toggle("hidden", mode === "login");
+  $("auth-age-row").classList.toggle("hidden", mode === "login");
   $("auth-submit").textContent = mode === "login" ? "Sign in" : "Create account";
 }
 $("tab-login").addEventListener("click", () => setAuthMode("login"));
@@ -61,10 +101,14 @@ $("tab-register").addEventListener("click", () => setAuthMode("register"));
 $("auth-submit").addEventListener("click", async () => {
   $("auth-error").textContent = "";
   try {
-    const body = { email: $("auth-email").value, password: $("auth-password").value, display_name: $("auth-name").value };
+    const body = {
+      email: $("auth-email").value,
+      password: $("auth-password").value,
+      display_name: $("auth-name").value,
+      age_confirmed: $("auth-age").checked,
+    };
     const out = await api(state.authMode === "login" ? "/api/auth/login" : "/api/auth/register", { method: "POST", body });
     state.token = out.token; state.user = out.user;
-    localStorage.setItem("cml_token", state.token);
     onSignedIn();
   } catch (e) { $("auth-error").textContent = e.message; }
 });
@@ -72,10 +116,21 @@ $("auth-submit").addEventListener("click", async () => {
 $("logout-btn").addEventListener("click", async () => {
   try { await api("/api/auth/logout", { method: "POST" }); } catch (e) { /* already out */ }
   state.token = ""; state.user = null; state.clones = [];
-  localStorage.removeItem("cml_token");
   $("account-bar").classList.add("hidden");
   $("bottom-nav").classList.add("hidden");
   show("auth");
+});
+
+$("delete-account-btn").addEventListener("click", async () => {
+  $("account-error").textContent = "";
+  if (!confirm("Delete your account, all clones, talk lines and voice sample files? This cannot be undone.")) return;
+  try {
+    await api("/api/auth/me", { method: "DELETE" });
+    state.token = ""; state.user = null; state.clones = [];
+    $("account-bar").classList.add("hidden");
+    $("bottom-nav").classList.add("hidden");
+    show("auth");
+  } catch (e) { $("account-error").textContent = e.message; }
 });
 
 function onSignedIn() {
@@ -97,18 +152,17 @@ function cloneById(id) { return state.clones.find((c) => c.id === Number(id)) ||
 function renderCloneList() {
   const list = $("clone-list");
   list.innerHTML = "";
-  if (!state.clones.length) {
-    list.innerHTML = "<li>No clones yet. Create your first one.</li>";
-    return;
-  }
+  if (!state.clones.length) { emptyItem(list, "No clones yet. Create your first one."); return; }
   state.clones.forEach((c) => {
     const li = document.createElement("li");
-    li.innerHTML = "<span><strong></strong> <span class='badge'></span><br><small></small></span>";
-    li.querySelector("strong").textContent = c.name;
-    const badge = li.querySelector(".badge");
+    const wrap = document.createElement("span");
+    const strong = document.createElement("strong"); strong.textContent = c.name;
+    const badge = document.createElement("span");
+    badge.className = "badge" + (c.status === "active" ? " active" : "");
     badge.textContent = c.status;
-    if (c.status === "active") badge.classList.add("active");
-    li.querySelector("small").textContent = c.look + " · pitch " + c.pitch + " · speed " + c.speed + (c.has_voice_sample ? " · voice sample saved" : "");
+    const small = document.createElement("small");
+    small.textContent = c.look + " · pitch " + c.pitch + " · speed " + c.speed + (c.has_voice_sample ? " · voice sample saved" : "");
+    wrap.append(strong, " ", badge, document.createElement("br"), small);
     const del = document.createElement("button");
     del.className = "btn small"; del.textContent = "Delete";
     del.addEventListener("click", async () => {
@@ -116,7 +170,7 @@ function renderCloneList() {
       await api("/api/clones/" + c.id, { method: "DELETE" });
       loadClones().then(renderCloneList);
     });
-    li.appendChild(del);
+    li.append(wrap, del);
     list.appendChild(li);
   });
 }
@@ -141,6 +195,7 @@ function createStep(n) {
   const labels = { 1: "Step 1 of 4: Name and look", 2: "Step 2 of 4: Consent phrase", 3: "Step 3 of 4: Voice sample and settings", 4: "Step 4 of 4: Review and save" };
   $("create-step-label").textContent = labels[n];
 }
+const normalizePhrase = (s) => s.trim().toLowerCase().split(/\s+/).join(" ");
 
 $("create-next-1").addEventListener("click", async () => {
   $("create-error-1").textContent = "";
@@ -149,6 +204,10 @@ $("create-next-1").addEventListener("click", async () => {
   try {
     state.draft = await api("/api/clones", { method: "POST", body: { name, look: $("clone-look").value } });
     $("consent-phrase").textContent = state.draft.consent_phrase;
+    $("sample-phrase").textContent = state.draft.consent_phrase;
+    state.sampleBlob = null; state.sampleMime = "";
+    $("sample-status").textContent = "Not recorded yet.";
+    $("sample-preview").classList.add("hidden");
     createStep(2);
   } catch (e) { $("create-error-1").textContent = e.message; }
 });
@@ -163,14 +222,15 @@ $("consent-cam-btn").addEventListener("click", async () => {
 });
 $("consent-rec-btn").addEventListener("click", () => {
   if (!consentStream) return;
-  const rec = new MediaRecorder(consentStream);
+  const { rec, mime } = makeRecorder(consentStream, "video");
   const chunks = [];
   rec.ondataavailable = (ev) => chunks.push(ev.data);
   rec.onstop = () => {
     // Kept on this device only; offer a download so the user keeps it.
-    const url = URL.createObjectURL(new Blob(chunks, { type: rec.mimeType }));
+    const ext = extForMime(mime, "webm");
+    const url = URL.createObjectURL(new Blob(chunks, { type: mime || "video/webm" }));
     const a = document.createElement("a");
-    a.href = url; a.download = "clonemelive-consent.webm"; a.textContent = "Download your consent recording";
+    a.href = url; a.download = "clonemelive-consent." + ext; a.textContent = "Download your consent recording";
     a.className = "btn small";
     $("create-step-2").appendChild(a);
     $("consent-rec-btn").textContent = "Record again";
@@ -180,26 +240,55 @@ $("consent-rec-btn").addEventListener("click", () => {
   $("consent-rec-btn").onclick = () => rec.stop();
 });
 
-$("create-next-2").addEventListener("click", async () => {
+$("create-next-2").addEventListener("click", () => {
   $("create-error-2").textContent = "";
+  if (!state.draft) return;
+  if (normalizePhrase($("consent-typed").value) !== normalizePhrase(state.draft.consent_phrase)) {
+    $("create-error-2").textContent = "That does not match the phrase shown. Type it exactly as shown.";
+    return;
+  }
+  if (consentStream) { consentStream.getTracks().forEach((t) => t.stop()); consentStream = null; }
+  createStep(3);
+});
+
+/* Voice sample: recorded in the browser, reading the consent phrase.
+   There is deliberately no file picker — a sample can only be made
+   here, live, by the person creating the clone. */
+let sampleStream = null, sampleRecorder = null, sampleChunks = [];
+$("sample-rec-btn").addEventListener("click", async () => {
+  $("create-error-3").textContent = "";
+  if (sampleRecorder && sampleRecorder.state === "recording") { sampleRecorder.stop(); return; }
   try {
-    state.draft = await api("/api/clones/" + state.draft.id + "/consent", {
-      method: "POST", body: { phrase: $("consent-typed").value },
-    });
-    if (consentStream) { consentStream.getTracks().forEach((t) => t.stop()); consentStream = null; }
-    createStep(3);
-  } catch (e) { $("create-error-2").textContent = e.message; }
+    if (!sampleStream) sampleStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    sampleChunks = [];
+    const made = makeRecorder(sampleStream, "audio");
+    sampleRecorder = made.rec; state.sampleMime = made.mime;
+    sampleRecorder.ondataavailable = (ev) => sampleChunks.push(ev.data);
+    sampleRecorder.onstop = () => {
+      state.sampleBlob = new Blob(sampleChunks, { type: state.sampleMime || "audio/webm" });
+      const url = URL.createObjectURL(state.sampleBlob);
+      const preview = $("sample-preview");
+      preview.src = url; preview.classList.remove("hidden");
+      $("sample-status").textContent = "Sample recorded. Play it back, or record again.";
+      $("sample-rec-btn").textContent = "Record again";
+      sampleStream.getTracks().forEach((t) => t.stop()); sampleStream = null;
+    };
+    sampleRecorder.start();
+    $("sample-rec-btn").textContent = "Reading... tap to stop";
+    $("sample-status").textContent = "Recording — read the phrase out loud.";
+  } catch (e) { $("create-error-3").textContent = "Microphone permission is needed for the voice sample."; }
 });
 
 $("create-next-3").addEventListener("click", async () => {
   $("create-error-3").textContent = "";
+  if (!state.draft) return;
+  if (!state.sampleBlob) { $("create-error-3").textContent = "Record your voice sample first — read the consent phrase out loud."; return; }
   try {
-    const file = $("voice-file").files[0];
-    if (file) {
-      const form = new FormData();
-      form.append("file", file);
-      state.draft = await api("/api/clones/" + state.draft.id + "/voice-sample", { method: "POST", body: form });
-    }
+    const form = new FormData();
+    form.append("file", state.sampleBlob, "sample." + extForMime(state.sampleMime, "webm"));
+    form.append("phrase", state.draft.consent_phrase);
+    form.append("recorded_in_browser", "true");
+    state.draft = await api("/api/clones/" + state.draft.id + "/voice-sample", { method: "POST", body: form });
     state.draft = await api("/api/clones/" + state.draft.id, {
       method: "PATCH",
       body: { pitch: Number($("clone-pitch").value), speed: Number($("clone-speed").value) },
@@ -210,9 +299,9 @@ $("create-next-3").addEventListener("click", async () => {
      ["Pitch", state.draft.pitch], ["Speed", state.draft.speed],
      ["Voice sample", state.draft.has_voice_sample ? "Saved to your account" : "Not saved"]].forEach(([k, v]) => {
       const div = document.createElement("div");
-      div.innerHTML = "<dt></dt><dd></dd>";
-      div.querySelector("dt").textContent = k;
-      div.querySelector("dd").textContent = v;
+      const dt = document.createElement("dt"); dt.textContent = k;
+      const dd = document.createElement("dd"); dd.textContent = v;
+      div.append(dt, dd);
       dl.appendChild(div);
     });
     createStep(4);
@@ -221,7 +310,7 @@ $("create-next-3").addEventListener("click", async () => {
 
 $("create-finish").addEventListener("click", async () => {
   await loadClones();
-  state.draft = null;
+  state.draft = null; state.sampleBlob = null;
   $("clone-name").value = ""; $("consent-typed").value = "";
   createStep(1);
   show("clones");
@@ -232,9 +321,10 @@ let pose = null, poseRunning = false;
 function setupPose(videoEl, canvas) {
   if (typeof Pose === "undefined") return; // tracking library did not load: styled mirror fallback
   try {
-    pose = new Pose({ locateFile: (f) => "https://cdn.jsdelivr.net/npm/@mediapipe/pose/" + f });
+    pose = new Pose({ locateFile: (f) => "https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/" + f });
     pose.setOptions({ modelComplexity: 0, smoothLandmarks: true });
     pose.onResults((results) => {
+      state.poseLandmarks = results.poseLandmarks || null;
       const ctx = canvas.getContext("2d");
       canvas.width = videoEl.videoWidth || canvas.clientWidth;
       canvas.height = videoEl.videoHeight || canvas.clientHeight;
@@ -271,30 +361,112 @@ $("mirror-start").addEventListener("click", async () => {
   }
 });
 
+/* The session recording is drawn, not captured raw: every frame of
+   the clone view (mirrored feed, pose dots, watermark) is painted
+   onto a canvas and the canvas is what gets recorded, so the file
+   the user downloads is the watermarked clone view they saw. */
+const recordCanvas = document.createElement("canvas");
+recordCanvas.width = 960; recordCanvas.height = 720;
+let recordDrawing = false;
+function drawRecordFrame() {
+  if (!recordDrawing) return;
+  const ctx = recordCanvas.getContext("2d");
+  const W = recordCanvas.width, H = recordCanvas.height;
+  const grad = ctx.createLinearGradient(0, 0, W, H);
+  grad.addColorStop(0, "#2b1d4d"); grad.addColorStop(1, "#14101d");
+  ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
+  const video = $("mirror-clone");
+  if (video && video.readyState >= 2 && video.videoWidth) {
+    const scale = Math.max(W / video.videoWidth, H / video.videoHeight);
+    const dw = video.videoWidth * scale, dh = video.videoHeight * scale;
+    ctx.save();
+    ctx.translate(W, 0); ctx.scale(-1, 1); // mirrored, like the clone pane
+    ctx.filter = "hue-rotate(18deg) saturate(1.25)";
+    ctx.drawImage(video, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    ctx.restore();
+    ctx.filter = "none";
+  }
+  if (state.poseLandmarks) {
+    ctx.fillStyle = "#ffd98a";
+    state.poseLandmarks.forEach((p) => {
+      ctx.beginPath(); ctx.arc((1 - p.x) * W, p.y * H, 5, 0, Math.PI * 2); ctx.fill();
+    });
+  }
+  ctx.fillStyle = "rgba(0,0,0,.55)";
+  ctx.fillRect(14, 14, 118, 34);
+  ctx.fillStyle = "#fff"; ctx.font = "600 19px system-ui, sans-serif";
+  ctx.fillText("Your Clone", 26, 38);
+  const label = "CloneMe Live";
+  ctx.font = "600 20px system-ui, sans-serif";
+  const tw = ctx.measureText(label).width;
+  ctx.fillStyle = "rgba(0,0,0,.55)";
+  ctx.fillRect(W - tw - 34, H - 48, tw + 20, 34);
+  ctx.fillStyle = "#ffd98a";
+  ctx.fillText(label, W - tw - 24, H - 24);
+  requestAnimationFrame(drawRecordFrame);
+}
+
 $("mirror-record").addEventListener("click", () => {
   if (state.recorder && state.recorder.state === "recording") { state.recorder.stop(); return; }
   if (!state.mirrorStream) return;
   state.recordedChunks = [];
-  state.recorder = new MediaRecorder(state.mirrorStream);
+  let stream = null, fromCanvas = false;
+  if (typeof recordCanvas.captureStream === "function" && typeof MediaRecorder !== "undefined") {
+    try {
+      stream = recordCanvas.captureStream(30);
+      const audio = state.mirrorStream.getAudioTracks();
+      if (audio.length) stream.addTrack(audio[0]); // the user's own voice, live
+      fromCanvas = true;
+    } catch (e) { stream = null; }
+  }
+  if (!stream) stream = state.mirrorStream; // fallback: raw feed, no overlay baked in
+  const made = makeRecorder(stream, "video");
+  state.recorder = made.rec;
+  const mime = made.mime;
   state.recorder.ondataavailable = (ev) => state.recordedChunks.push(ev.data);
   state.recorder.onstop = () => {
-    const blob = new Blob(state.recordedChunks, { type: state.recorder.mimeType || "video/webm" });
+    recordDrawing = false;
+    const ext = extForMime(mime, "webm");
+    const blob = new Blob(state.recordedChunks, { type: mime || "video/webm" });
     const url = URL.createObjectURL(blob);
     $("mirror-recording").src = url;
-    $("mirror-download").href = url;
+    const dl = $("mirror-download");
+    dl.href = url;
+    dl.setAttribute("download", "clonemelive-session." + ext);
     $("mirror-playback").classList.remove("hidden");
     $("mirror-record").textContent = "Record session";
   };
+  recordDrawing = true;
+  drawRecordFrame();
   state.recorder.start();
   $("mirror-record").textContent = "Stop recording";
+  $("mirror-status").textContent = fromCanvas
+    ? "Recording the clone view — watermark and pose dots are in the file."
+    : "Recording the camera feed directly (this browser cannot record the clone view).";
 });
 
 /* ---------- talk ---------- */
+/* Device voices load asynchronously in most browsers: listen for
+   voiceschanged and keep the list fresh. Speech is only ever started
+   from a tap (Say it / Play), which is what browsers require. */
+let deviceVoices = [];
+function loadVoices() {
+  if (!("speechSynthesis" in window)) return;
+  deviceVoices = speechSynthesis.getVoices();
+}
+if ("speechSynthesis" in window) {
+  loadVoices();
+  speechSynthesis.onvoiceschanged = loadVoices;
+}
+
 function speak(text, clone) {
   return new Promise((resolve) => {
     if (!("speechSynthesis" in window)) { resolve(); return; }
     speechSynthesis.cancel();
+    if (!deviceVoices.length) loadVoices();
     const utter = new SpeechSynthesisUtterance(text);
+    const voice = deviceVoices.find((v) => v.default) || deviceVoices[0];
+    if (voice) utter.voice = voice;
     if (clone) { utter.pitch = clone.pitch; utter.rate = clone.speed; }
     $("talk-stage").classList.add("speaking");
     $("talk-caption").textContent = text;
@@ -307,7 +479,7 @@ async function renderTalkHistory() {
   const sel = $("talk-clone-select");
   const list = $("talk-history");
   list.innerHTML = "";
-  if (!sel.value) { list.innerHTML = "<li>No clone selected yet.</li>"; return; }
+  if (!sel.value) { emptyItem(list, "No clone selected yet."); return; }
   try {
     const out = await api("/api/clones/" + sel.value + "/talks");
     out.talks.forEach((t) => {
@@ -321,8 +493,12 @@ async function renderTalkHistory() {
       li.append(span, actions);
       list.appendChild(li);
     });
-    if (!out.talks.length) list.innerHTML = "<li>No lines yet. Say something above.</li>";
-  } catch (e) { list.innerHTML = "<li>" + e.message + "</li>"; }
+    if (!out.talks.length) emptyItem(list, "No lines yet. Say something above.");
+  } catch (e) {
+    const li = document.createElement("li");
+    li.textContent = e.message;
+    list.appendChild(li);
+  }
 }
 $("talk-clone-select").addEventListener("change", renderTalkHistory);
 
@@ -353,15 +529,6 @@ $("talk-export").addEventListener("click", async () => {
 });
 
 /* ---------- boot ---------- */
-(async () => {
-  if (!state.token) { show("auth"); return; }
-  try {
-    const out = await api("/api/auth/me");
-    state.user = out.user;
-    onSignedIn();
-  } catch (e) {
-    localStorage.removeItem("cml_token");
-    state.token = "";
-    show("auth");
-  }
-})();
+/* The token lives only in page memory, so every page load starts
+   signed out. That is the deliberate trade-off documented above. */
+show("auth");

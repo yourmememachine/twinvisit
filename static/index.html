@@ -19,7 +19,7 @@
   <!-- Auth -->
   <section id="view-auth" class="view">
     <h1>Your clone, like a mirror</h1>
-    <p class="lede">Create your own body and voice clone. It mirrors you live, and it can say anything you type, in your saved voice settings.</p>
+    <p class="lede">Create your own body and voice clone. It mirrors you live, and it can say anything you type — spoken with a device voice adjusted to your saved pitch and speed settings, not your own cloned voice yet.</p>
     <div class="card">
       <div class="tabs">
         <button id="tab-login" class="tab active">Sign in</button>
@@ -27,10 +27,12 @@
       </div>
       <label>Email <input id="auth-email" type="email" autocomplete="email"></label>
       <label id="auth-name-row" class="hidden">Display name <input id="auth-name" type="text" autocomplete="name"></label>
+      <label id="auth-age-row" class="hidden checkbox"><input id="auth-age" type="checkbox"> I confirm I am 18 or older</label>
       <label>Password <input id="auth-password" type="password" autocomplete="current-password"></label>
       <button id="auth-submit" class="btn primary wide">Sign in</button>
       <p id="auth-error" class="error"></p>
-      <p class="fine">Your recordings stay on your device. Only a small voice sample you choose to save is stored on this server, in your account only.</p>
+      <p class="fine">Your recordings stay on your device. The only file stored on this server is the short voice sample you record in the browser while reading your clone's consent phrase, in your account only. Accounts are for adults (18+).</p>
+      <button class="btn small" data-go="privacy">Privacy notice</button>
     </div>
   </section>
 
@@ -41,26 +43,27 @@
     <div class="grid">
       <div class="card">
         <h2>Mirror Mode</h2>
-        <p>Camera on. Your clone is beside you on screen, copying your movement live, like a mirror.</p>
+        <p>Camera on. Your clone is beside you on screen, copying your movement live, like a mirror. Session recordings are rendered from the clone view itself — watermark included — and stay on your device.</p>
         <button class="btn primary" data-go="mirror">Open Mirror</button>
       </div>
       <div class="card">
         <h2>Talk Mode</h2>
-        <p>Type anything and your clone says it out loud with your saved pitch and speed.</p>
+        <p>Type anything and your clone says it out loud — with a device voice adjusted to your saved pitch and speed settings. It is not your own cloned voice yet.</p>
         <button class="btn primary" data-go="talk">Open Talk</button>
       </div>
       <div class="card">
         <h2>Create My Clone</h2>
-        <p>Record your consent phrase and a short voice sample. About two minutes.</p>
+        <p>Record your consent phrase on camera, then record the same phrase as your voice sample, right in the browser. About two minutes.</p>
         <button class="btn" data-go="create">Create a clone</button>
       </div>
       <div class="card">
         <h2>My Clones</h2>
-        <p>See your clones, pick the active one, or delete one and its files.</p>
+        <p>See your clones, delete one and its files, or delete your whole account and everything in it.</p>
         <button class="btn" data-go="clones">My Clones</button>
       </div>
     </div>
-    <p class="fine">Honest scope: in this version your clone speaks with your device voice at your saved pitch and speed. Server-side voice cloning from your sample is the next step, not part of this version.</p>
+    <p class="fine">Honest scope: in this version your clone speaks with a device voice adjusted to your saved pitch and speed settings — not your cloned voice. Voice cloning from your saved sample is the next step, not part of this version.</p>
+    <button class="btn small" data-go="privacy">Privacy notice</button>
   </section>
 
   <!-- Create -->
@@ -89,22 +92,28 @@
         <button id="consent-cam-btn" class="btn">Start camera</button>
         <button id="consent-rec-btn" class="btn" disabled>Record</button>
       </div>
-      <label>Type the phrase exactly as shown, to confirm you recorded it
+      <label>Type the phrase exactly as shown, to check it against your recording
         <input id="consent-typed" type="text" placeholder="Type the phrase here">
       </label>
-      <button id="create-next-2" class="btn primary wide">Confirm consent</button>
+      <button id="create-next-2" class="btn primary wide">Next: voice sample</button>
       <p id="create-error-2" class="error"></p>
-      <p class="fine">The recording itself stays on your device. Only your typed confirmation is sent.</p>
+      <p class="fine">The camera recording itself stays on your device. In the next step you will read this same phrase into the microphone — that recording is your voice sample, and it is what activates your clone.</p>
     </div>
 
     <div id="create-step-3" class="card step hidden">
       <h2>Voice sample and settings</h2>
-      <p>Optionally save a short voice sample (audio only, 5 MB max) to your account, and set how your clone sounds in Talk Mode.</p>
-      <label>Voice sample <input id="voice-file" type="file" accept="audio/*"></label>
+      <p>Record your voice sample here in the browser — there is no file upload. Read this clone's consent phrase out loud:</p>
+      <p id="sample-phrase" class="phrase"></p>
+      <div class="row">
+        <button id="sample-rec-btn" class="btn">Record sample</button>
+        <span id="sample-status" class="fine">Not recorded yet.</span>
+      </div>
+      <audio id="sample-preview" controls class="hidden"></audio>
       <label>Pitch <input id="clone-pitch" type="range" min="0.5" max="2" step="0.1" value="1"></label>
       <label>Speed <input id="clone-speed" type="range" min="0.5" max="2" step="0.1" value="1"></label>
       <button id="create-next-3" class="btn primary wide">Next: review</button>
       <p id="create-error-3" class="error"></p>
+      <p class="fine">Samples are capped at 5 MB, checked as real audio on the server, and stored only in your account. Saving the sample confirms your consent phrase and activates the clone.</p>
     </div>
 
     <div id="create-step-4" class="card step hidden">
@@ -133,7 +142,7 @@
         <span class="watermark">CloneMe Live</span>
       </div>
     </div>
-    <p id="mirror-status" class="fine">Camera is off. Start it to mirror. If pose tracking loads, a skeleton follows you on the clone side; otherwise the clone side is a styled mirror of your feed.</p>
+    <p id="mirror-status" class="fine">Camera is off. Start it to mirror. If pose tracking loads, a skeleton follows you on the clone side; otherwise the clone side is a styled mirror of your feed. Recordings are drawn from the clone view — clone feed, pose dots and the CloneMe Live watermark are in the file you download.</p>
     <div class="row">
       <button id="mirror-start" class="btn primary">Start camera</button>
       <button id="mirror-record" class="btn" disabled>Record session</button>
@@ -156,6 +165,7 @@
       <p id="talk-caption" class="talk-caption">Your clone is ready.</p>
       <span class="watermark">CloneMe Live</span>
     </div>
+    <p class="fine">Your clone speaks with a device voice adjusted to this clone's pitch and speed settings — not your own cloned voice yet.</p>
     <label>Say this
       <input id="talk-text" type="text" placeholder="Type anything, your clone will say it" maxlength="500">
     </label>
@@ -171,6 +181,32 @@
     <h1>My Clones</h1>
     <ul id="clone-list" class="list"></ul>
     <button class="btn primary" data-go="create">Create a clone</button>
+    <div class="card">
+      <h2>Your data</h2>
+      <p>Deleting your account removes your account, all your clones, all talk lines, your session, and every stored voice sample file. This cannot be undone.</p>
+      <div class="row">
+        <button class="btn small" data-go="privacy">Privacy notice</button>
+        <button id="delete-account-btn" class="btn small">Delete my account</button>
+      </div>
+      <p id="account-error" class="error"></p>
+    </div>
+  </section>
+
+  <!-- Privacy -->
+  <section id="view-privacy" class="view hidden">
+    <h1>Privacy notice</h1>
+    <div class="card">
+      <h2>What is stored, and why</h2>
+      <p><strong>On this server, in your account only:</strong> your email and display name; a salted hash of your password (never the password itself); your clone profiles (name, look, pitch and speed settings); the consent phrase issued for each clone and whether it was confirmed; one voice sample per clone — the short browser recording of you reading that clone's consent phrase, capped at 5 MB; and the talk lines you type in Talk Mode.</p>
+      <p><strong>Never stored on this server:</strong> mirror session recordings and consent camera recordings. Those are made in your browser and stay on your device unless you download them yourself. The server has no video upload at all.</p>
+      <h2>How long it is kept</h2>
+      <p>Until you delete it. Deleting a clone removes that clone, its talk lines and its voice sample file. Deleting your account removes everything — every row and every file. There is no other retention period and no backup copy is kept by the app itself.</p>
+      <h2>Who can see it</h2>
+      <p>Only you, signed in to your account. Clones, samples and talk lines are checked against your account on every request; another account gets a refusal, not your data. Nothing is sold or shared, and your voice sample is used only for your own clone.</p>
+      <h2>Consent and age</h2>
+      <p>A clone can only be of yourself: it activates only when the voice sample recorded in the browser is you reading that clone's exact consent phrase. Accounts are for adults — you must confirm you are 18 or older to register.</p>
+      <button class="btn" data-go="home">Back</button>
+    </div>
   </section>
 </main>
 
@@ -182,7 +218,7 @@
   <button data-go="clones">My Clones</button>
 </nav>
 
-<script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk" crossorigin="anonymous"></script>
 <script src="/app.js"></script>
 </body>
 </html>

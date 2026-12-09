@@ -12,7 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("CLONEMELIVE_DATA_DIR", str(tmp_path / "data"))
-    from app import db
+    from app import db, ratelimit
+    ratelimit.reset()
     db.init_db()
     from app.main import app
     with TestClient(app) as c:
@@ -20,9 +21,22 @@ def client(tmp_path, monkeypatch):
 
 
 def _register(client, email="sam@example.com", password="password123"):
-    res = client.post("/api/auth/register", json={"email": email, "password": password, "display_name": "Sam"})
+    res = client.post("/api/auth/register", json={"email": email, "password": password, "display_name": "Sam", "age_confirmed": True})
     assert res.status_code == 201, res.text
     return res.json()["token"]
+
+
+# A minimal WAV header: enough for the server's byte sniffing to
+# recognise real audio content.
+WAV_BYTES = b"RIFF" + (36).to_bytes(4, "little") + b"WAVEfmt " + b"\x10\x00\x00\x00" + b"\x00" * 64
+
+
+def _sample_files(data=WAV_BYTES, name="sample.wav", content_type="audio/wav"):
+    return {"file": (name, io.BytesIO(data), content_type)}
+
+
+def _sample_data(clone):
+    return {"phrase": clone["consent_phrase"], "recorded_in_browser": "true"}
 
 
 def _headers(token):
@@ -52,12 +66,12 @@ def test_register_and_me(client):
 
 def test_register_duplicate_email_rejected(client):
     _register(client)
-    res = client.post("/api/auth/register", json={"email": "sam@example.com", "password": "password123"})
+    res = client.post("/api/auth/register", json={"email": "sam@example.com", "password": "password123", "age_confirmed": True})
     assert res.status_code == 409
 
 
 def test_register_short_password_rejected(client):
-    res = client.post("/api/auth/register", json={"email": "a@b.com", "password": "short"})
+    res = client.post("/api/auth/register", json={"email": "a@b.com", "password": "short", "age_confirmed": True})
     assert res.status_code == 422
 
 
@@ -148,27 +162,25 @@ def test_missing_clone_is_404(client):
 def test_voice_sample_upload_and_download(client, tmp_path):
     token = _register(client)
     clone = _make_clone(client, token)
-    files = {"file": ("voice.webm", io.BytesIO(b"fake-audio-bytes"), "audio/webm")}
-    res = client.post(f"/api/clones/{clone['id']}/voice-sample", files=files, headers=_headers(token))
+    res = client.post(f"/api/clones/{clone['id']}/voice-sample", files=_sample_files(), data=_sample_data(clone), headers=_headers(token))
     assert res.status_code == 200, res.text
     assert res.json()["has_voice_sample"] is True
     got = client.get(f"/api/clones/{clone['id']}/voice-sample", headers=_headers(token))
-    assert got.status_code == 200 and got.content == b"fake-audio-bytes"
+    assert got.status_code == 200 and got.content == WAV_BYTES
 
 
 def test_voice_sample_rejects_non_audio(client):
     token = _register(client)
     clone = _make_clone(client, token)
     files = {"file": ("clip.mp4", io.BytesIO(b"video-bytes"), "video/mp4")}
-    res = client.post(f"/api/clones/{clone['id']}/voice-sample", files=files, headers=_headers(token))
+    res = client.post(f"/api/clones/{clone['id']}/voice-sample", files=files, data=_sample_data(clone), headers=_headers(token))
     assert res.status_code == 422
 
 
 def test_delete_clone_removes_its_files(client, tmp_path):
     token = _register(client)
     clone = _make_clone(client, token)
-    files = {"file": ("voice.webm", io.BytesIO(b"fake-audio-bytes"), "audio/webm")}
-    client.post(f"/api/clones/{clone['id']}/voice-sample", files=files, headers=_headers(token))
+    client.post(f"/api/clones/{clone['id']}/voice-sample", files=_sample_files(), data=_sample_data(clone), headers=_headers(token))
     folder = tmp_path / "data" / "uploads" / "user_1" / f"clone_{clone['id']}"
     assert folder.exists() and any(folder.iterdir())
     assert client.delete(f"/api/clones/{clone['id']}", headers=_headers(token)).status_code == 200

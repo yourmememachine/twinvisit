@@ -1,33 +1,53 @@
 """Local accounts for CloneMe Live.
 
-Passwords are stored as salted PBKDF2 hashes (standard library).
-Sessions are random bearer tokens; only the token hash is stored.
+Passwords are stored as salted PBKDF2-SHA256 hashes at 600,000
+iterations (hashes written by the first release, at 200,000
+iterations with no round count stored, still verify). Sessions are
+random bearer tokens; only the token hash is stored, and every
+session carries an expiry — an expired token is rejected and removed.
+Session lifetime defaults to 7 days and can be tuned with
+CLONEMELIVE_SESSION_TTL_DAYS.
 """
 import hashlib
 import hmac
+import os
 import secrets
+from datetime import datetime, timedelta, timezone
 
-from fastapi import Depends, Header, HTTPException
+from fastapi import Header, HTTPException
 
 from . import db
 
-_PBKDF2_ROUNDS = 200_000
+_PBKDF2_ROUNDS = 600_000
+_LEGACY_ROUNDS = 200_000
+
+
+def _session_ttl_days() -> float:
+    try:
+        return float(os.environ.get("CLONEMELIVE_SESSION_TTL_DAYS", "7"))
+    except ValueError:
+        return 7.0
 
 
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
     digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, _PBKDF2_ROUNDS)
-    return f"{salt.hex()}${digest.hex()}"
+    return f"{_PBKDF2_ROUNDS}${salt.hex()}${digest.hex()}"
 
 
 def verify_password(password: str, stored: str) -> bool:
+    parts = stored.split("$")
     try:
-        salt_hex, digest_hex = stored.split("$", 1)
+        if len(parts) == 3:
+            rounds, salt_hex, digest_hex = int(parts[0]), parts[1], parts[2]
+        elif len(parts) == 2:  # first-release format: salt$digest at legacy rounds
+            rounds, salt_hex, digest_hex = _LEGACY_ROUNDS, parts[0], parts[1]
+        else:
+            return False
+        salt = bytes.fromhex(salt_hex)
     except ValueError:
         return False
-    digest = hashlib.pbkdf2_hmac(
-        "sha256", password.encode(), bytes.fromhex(salt_hex), _PBKDF2_ROUNDS
-    )
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, rounds)
     return hmac.compare_digest(digest.hex(), digest_hex)
 
 
@@ -37,11 +57,12 @@ def _hash_token(token: str) -> str:
 
 def create_session(user_id: int) -> str:
     token = secrets.token_urlsafe(32)
+    expires = datetime.now(timezone.utc) + timedelta(days=_session_ttl_days())
     conn = db.connect()
     try:
         conn.execute(
-            "INSERT INTO sessions (token_hash, user_id) VALUES (?, ?)",
-            (_hash_token(token), user_id),
+            "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
+            (_hash_token(token), user_id, expires.strftime("%Y-%m-%d %H:%M:%S")),
         )
         conn.commit()
     finally:
@@ -66,15 +87,25 @@ def current_user(authorization: str = Header(default="")) -> dict:
     conn = db.connect()
     try:
         row = conn.execute(
-            "SELECT u.id, u.email, u.display_name FROM sessions s "
+            "SELECT u.id, u.email, u.display_name, s.expires_at FROM sessions s "
             "JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?",
             (_hash_token(token),),
         ).fetchone()
+        if row is not None and row["expires_at"] is not None:
+            expires = datetime.strptime(row["expires_at"], "%Y-%m-%d %H:%M:%S").replace(
+                tzinfo=timezone.utc
+            )
+            if expires <= datetime.now(timezone.utc):
+                conn.execute(
+                    "DELETE FROM sessions WHERE token_hash = ?", (_hash_token(token),)
+                )
+                conn.commit()
+                row = None
     finally:
         conn.close()
     if row is None:
         raise HTTPException(status_code=401, detail="Sign in required")
-    return dict(row)
+    return {"id": row["id"], "email": row["email"], "display_name": row["display_name"]}
 
 
 def bearer_token(authorization: str = Header(default="")) -> str:

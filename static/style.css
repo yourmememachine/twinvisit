@@ -13,6 +13,9 @@ h2 { font-size: 18px; margin: 8px 0; }
 label { display: block; margin: 10px 0; font-size: 14px; color: #cfc4e8; }
 input, select { width: 100%; margin-top: 4px; padding: 10px; border-radius: 10px; border: 1px solid #4a3a75; background: #171228; color: #fff; font-size: 16px; }
 input[type="range"] { padding: 0; }
+label.checkbox { display: flex; gap: 8px; align-items: center; }
+label.checkbox input { width: auto; margin: 0; }
+audio { width: 100%; margin: 8px 0; }
 .btn { background: #322657; color: #fff; border: 1px solid #57468c; border-radius: 10px; padding: 10px 14px; font-size: 15px; cursor: pointer; text-decoration: none; display: inline-block; }
 .btn.primary { background: #7c4dff; border-color: #7c4dff; font-weight: 700; }
 .btn.ghost { background: transparent; }
