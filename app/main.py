@@ -4,12 +4,18 @@ Storage-minimal by design:
 - Mirror and Talk recordings are made in the browser and stay on the
   user's own device. The server has no video upload endpoint at all.
 - The only file the server stores is a clone's voice sample, and a
-  voice sample can only arrive one way: recorded in the browser while
-  the owner reads that clone's consent phrase out loud. The upload
-  endpoint checks the spoken-phrase confirmation, sniffs the actual
-  audio bytes, and only then stores the sample and activates the
-  clone. There is no general file-upload path.
+  voice sample can only arrive one way: recorded in the browser,
+  with the owner attesting that the recording is them reading that
+  clone's consent phrase out loud. That consent step is a recorded
+  attestation, not a voice verification: the endpoint checks that
+  an in-browser recording was submitted with the exact phrase text
+  and that the bytes sniff as audio, and only then stores the sample
+  and activates the clone — but the server cannot listen to the
+  recording and does not verify that the voice in it is the owner's,
+  or that the words spoken match the phrase. There is no general
+  file-upload path.
 """
+import logging
 import re
 import os
 import shutil
@@ -81,8 +87,35 @@ def _safe_export_name(clone_id: int) -> str:
     return f"clone-{int(clone_id)}-talks.txt"
 
 
+_log = logging.getLogger("clonemelive")
+
+ONE_WORKER_NOTICE = (
+    "ONE-WORKER DEPLOYMENT REQUIRED: CloneMe Live must run with exactly "
+    "one server worker (--workers 1). Rate-limit counters live in this "
+    "process, so running more than one worker silently weakens every "
+    "rate limit. See README.md / DEPLOY.md."
+)
+
+
+def _assert_one_worker() -> None:
+    """State the one-worker assumption loudly at startup, and refuse
+    to start when a worker count greater than one is configured."""
+    for var in ("WEB_CONCURRENCY", "UVICORN_WORKERS"):
+        raw = os.environ.get(var)
+        if raw is None:
+            continue
+        try:
+            workers = int(raw)
+        except ValueError:
+            continue
+        if workers > 1:
+            raise RuntimeError(f"{ONE_WORKER_NOTICE} ({var}={raw})")
+    _log.warning(ONE_WORKER_NOTICE)
+
+
 @asynccontextmanager
 async def _lifespan(_app):
+    _assert_one_worker()
     db.init_db()
     yield
 
@@ -325,7 +358,14 @@ def register(body: RegisterBody, request: Request):
 def login(body: LoginBody, request: Request):
     email = body.email.strip().lower()
     _rate("login_ip", _client_key(request), 20, 900)
-    _rate("login_global", "all", 300, 900)  # backstop if IP keys are forged via proxy headers
+    # Global backstop — also the CPU bound. Every login attempt costs
+    # one PBKDF2 verification (~0.25s of CPU at 600k rounds, paid on
+    # the unknown-email path too, for timing equalisation), so an
+    # uncapped login route would be a CPU-exhaustion lever. 300
+    # attempts per 15 minutes across ALL sources caps that at about
+    # 75 CPU-seconds per window (~8% of one core) no matter how the
+    # per-IP keys are multiplied. See "Security notes" in README.md.
+    _rate("login_global", "all", 300, 900)
     _rate("login_account", email, 10, 900)
     conn = db.connect()
     try:
@@ -367,6 +407,10 @@ def delete_account(user: dict = Depends(auth.current_user)):
         conn.commit()
     finally:
         conn.close()
+    # secure_delete (set on every connection) zeroed the freed pages;
+    # truncate the WAL so the deleted account's pages do not linger
+    # in the write-ahead log either.
+    db.checkpoint()
     if folder.exists():
         shutil.rmtree(folder)
     return {"ok": True}
@@ -452,6 +496,7 @@ def delete_clone(clone_id: int, user: dict = Depends(auth.current_user)):
         conn.commit()
     finally:
         conn.close()
+    db.checkpoint()  # keep deleted clone/talk pages out of the WAL
     if folder.exists():
         shutil.rmtree(folder)
     return {"ok": True}
@@ -486,11 +531,13 @@ async def upload_voice_sample(
 ):
     """Save the consent-phrase voice sample for a clone.
 
-    The sample is the owner reading this clone's consent phrase into
-    the browser recorder. The phrase must match exactly (after
-    normalising case and spacing), the bytes must sniff as audio, and
-    the 5 MB cap is enforced while the upload streams in. A matching
-    sample is also the consent confirmation: it activates the clone.
+    The owner attests that the sample is them reading this clone's
+    consent phrase into the browser recorder (a recorded attestation,
+    not a voice verification — the server cannot listen to the audio;
+    see the module docstring). The submitted phrase text must match
+    exactly (after normalising case and spacing), the bytes must
+    sniff as audio, and the 5 MB cap is enforced while the upload
+    streams in. A matching submission activates the clone.
     The stored filename is generated here; the client's filename and
     content type are never trusted or used.
     """

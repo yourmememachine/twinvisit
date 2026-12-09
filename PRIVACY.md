@@ -12,11 +12,12 @@ On the server, in your account only:
   never the password itself.
 - Your clone profiles: name, look, pitch and speed settings.
 - The consent phrase issued for each clone, and whether and when it
-  was confirmed. The phrase exists so a clone can only be made of the
-  person who owns the account.
+  was confirmed. The phrase exists so that making a clone starts
+  with its owner's recorded attestation (see "Consent and age").
 - One voice sample per clone (5 MB maximum): the short recording you
-  make in the browser of yourself reading that clone's consent
-  phrase. It is kept so the next version can build your voice from it.
+  make in the browser, attesting that it is you reading that clone's
+  consent phrase. It is stored — unused — for a future voice step,
+  and only under the gate described under "Consent and age".
 - The talk lines you type in Talk Mode, so your history can be shown,
   replayed and exported.
 
@@ -31,7 +32,12 @@ Until you delete it. Deleting a clone removes that clone, its talk
 lines and its voice sample file. Deleting your account (My Clones →
 Delete my account) removes everything: the account, all clones, all
 talk lines, your session, and every stored file. The app keeps no
-separate backup copy.
+separate backup copy. Deletion is also thorough inside the database
+file itself: the database runs with secure deletion on (deleted
+content is zeroed rather than left in free pages) and a checkpoint
+truncates the write-ahead log after a deletion, so deleted account
+data does not linger in the database file or its log as far as the
+database engine allows.
 
 ## Who can see it
 
@@ -42,11 +48,35 @@ own clone.
 
 ## Consent and age
 
-A clone can only be of yourself: it activates only when the voice
-sample recorded in the browser is you reading that clone's exact
-consent phrase. Accounts are for adults: you must confirm you are
-18 or older to register, and registration is refused without that
-confirmation.
+Consent here is a **recorded attestation, not a voice
+verification.** Making a clone works like this: you record yourself
+in the browser speaking that clone's consent phrase, and you
+confirm that the recording is you speaking it. The server checks
+that an in-browser recording was submitted together with the exact
+phrase text, and that the recording's bytes are real audio. The
+server **cannot listen to the recording**: it does not verify that
+the voice in it is yours, or that the words spoken match the
+phrase. A clone activates on that attestation, and this notice does
+not claim more for it than that.
+
+**Carried-forward hard gate:** server-side voice verification —
+checking that a stored sample really is its owner's voice speaking
+the consent phrase — must be built and passing **before** any
+future voice-cloning step is allowed to use stored samples. Until
+that gate lands, samples are only stored, never used to build a
+voice.
+
+Accounts are for adults: you must confirm you are 18 or older to
+register, and registration is refused without that confirmation.
+
+One registration trade-off, stated plainly: registering with an
+email that already has an account returns a "already exists"
+response (HTTP 409), so the registration form can be used to check
+whether an email is registered. That enumeration trade-off is
+accepted for this version — it keeps sign-up errors understandable
+— while the sign-in path gives nothing away: it returns one generic
+"email or password is wrong" message and spends the same password-
+checking time whether or not the account exists.
 
 ## Sessions
 

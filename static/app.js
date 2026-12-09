@@ -253,7 +253,9 @@ $("create-next-2").addEventListener("click", () => {
 
 /* Voice sample: recorded in the browser, reading the consent phrase.
    There is deliberately no file picker — a sample can only be made
-   here, live, by the person creating the clone. */
+   here, live. Submitting it is the user's recorded attestation that
+   it is them reading the phrase; the server checks the phrase text
+   and the audio bytes but cannot listen to or voice-verify it. */
 let sampleStream = null, sampleRecorder = null, sampleChunks = [];
 $("sample-rec-btn").addEventListener("click", async () => {
   $("create-error-3").textContent = "";

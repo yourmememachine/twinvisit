@@ -1,6 +1,7 @@
-"""Hardening tests for CloneMe Live: abuse controls, consent-bound
-samples, content sniffing, session expiry, data rights, and safe
-rendering. Run with the rest of the suite: .venv/bin/python -m pytest -q"""
+"""Hardening tests for CloneMe Live: abuse controls, recorded-
+attestation samples, content sniffing, session expiry, data rights,
+and safe rendering. Run with the rest of the suite:
+.venv/bin/python -m pytest -q"""
 import io
 import re
 import sys
@@ -101,7 +102,7 @@ def test_expired_token_is_rejected(client):
     assert client.get("/api/auth/me", headers=_headers(token)).status_code == 401
 
 
-# ----- consent-bound voice sample -----
+# ----- recorded-attestation voice sample -----
 
 def test_sample_rejected_when_not_recorded_in_browser(client):
     token = _register(client)

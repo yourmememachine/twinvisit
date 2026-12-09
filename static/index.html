@@ -65,7 +65,7 @@
     <p class="fine">Honest scope: in this version your clone speaks with a device voice adjusted to your saved pitch and speed settings — not your cloned voice. Voice cloning from your saved sample is the next step, not part of this version.</p>
     <div class="card">
       <h2>Trust &amp; Privacy</h2>
-      <p><strong>Only you can clone you.</strong> Every clone is locked by consent: it activates only when you record yourself reading that clone's own live consent phrase, in the browser.</p>
+      <p><strong>Consent is a recorded attestation.</strong> A clone activates when you record yourself in the browser reading that clone's consent phrase and confirm the recording is you. The server checks the submitted phrase and that the recording is real audio — it cannot listen to it, and does not verify the voice is yours. Server-side voice verification must be in place before any future voice-cloning step may use a stored sample.</p>
       <p><strong>Your recordings stay yours.</strong> Mirror sessions and consent camera recordings are made in your browser and stay on your device — the server has no video upload at all.</p>
       <p><strong>Voice samples are private.</strong> The one short sample per clone is stored only in your account, capped at 5 MB, and no other account can open it.</p>
       <p><strong>Delete means delete.</strong> Deleting a clone wipes its sample and talk lines; deleting your account wipes everything — every row and every file.</p>
@@ -106,7 +106,7 @@
       </label>
       <button id="create-next-2" class="btn primary wide">Next: voice sample</button>
       <p id="create-error-2" class="error"></p>
-      <p class="fine">The camera recording itself stays on your device. In the next step you will read this same phrase into the microphone — that recording is your voice sample, and it is what activates your clone.</p>
+      <p class="fine">The camera recording itself stays on your device. In the next step you will read this same phrase into the microphone — that recording is your voice sample, and submitting it with the exact phrase is your recorded attestation that activates your clone. The server cannot listen to the recording and does not verify the voice in it.</p>
     </div>
 
     <div id="create-step-3" class="card step hidden">
@@ -122,7 +122,7 @@
       <label>Speed <input id="clone-speed" type="range" min="0.5" max="2" step="0.1" value="1"></label>
       <button id="create-next-3" class="btn primary wide">Next: review</button>
       <p id="create-error-3" class="error"></p>
-      <p class="fine">Samples are capped at 5 MB, checked as real audio on the server, and stored only in your account. Saving the sample confirms your consent phrase and activates the clone.</p>
+      <p class="fine">Samples are capped at 5 MB, checked as real audio on the server, and stored only in your account. Saving the sample is your recorded attestation that it is you reading the consent phrase — the server checks the phrase text and the audio bytes, but cannot listen to it or verify your voice — and it activates the clone.</p>
     </div>
 
     <div id="create-step-4" class="card step hidden">
@@ -206,14 +206,14 @@
     <h1>Privacy notice</h1>
     <div class="card">
       <h2>What is stored, and why</h2>
-      <p><strong>On this server, in your account only:</strong> your email and display name; a salted hash of your password (never the password itself); your clone profiles (name, look, pitch and speed settings); the consent phrase issued for each clone and whether it was confirmed; one voice sample per clone — the short browser recording of you reading that clone's consent phrase, capped at 5 MB; and the talk lines you type in Talk Mode.</p>
+      <p><strong>On this server, in your account only:</strong> your email and display name; a salted hash of your password (never the password itself); your clone profiles (name, look, pitch and speed settings); the consent phrase issued for each clone and whether it was confirmed; one voice sample per clone — the short browser recording you attest is you reading that clone's consent phrase, capped at 5 MB, stored unused for a future voice step; and the talk lines you type in Talk Mode.</p>
       <p><strong>Never stored on this server:</strong> mirror session recordings and consent camera recordings. Those are made in your browser and stay on your device unless you download them yourself. The server has no video upload at all.</p>
       <h2>How long it is kept</h2>
-      <p>Until you delete it. Deleting a clone removes that clone, its talk lines and its voice sample file. Deleting your account removes everything — every row and every file. There is no other retention period and no backup copy is kept by the app itself.</p>
+      <p>Until you delete it. Deleting a clone removes that clone, its talk lines and its voice sample file. Deleting your account removes everything — every row and every file. There is no other retention period and no backup copy is kept by the app itself. Inside the database file, deletion is thorough: secure deletion is on (deleted content is zeroed, not left in free pages) and the write-ahead log is checkpointed after a deletion, so deleted data does not linger there as far as the database engine allows.</p>
       <h2>Who can see it</h2>
       <p>Only you, signed in to your account. Clones, samples and talk lines are checked against your account on every request; another account gets a refusal, not your data. Nothing is sold or shared, and your voice sample is used only for your own clone.</p>
       <h2>Consent and age</h2>
-      <p>A clone can only be of yourself: it activates only when the voice sample recorded in the browser is you reading that clone's exact consent phrase. Accounts are for adults — you must confirm you are 18 or older to register.</p>
+      <p>Consent is a recorded attestation, not a voice verification. You record yourself in the browser speaking the clone's consent phrase and confirm that recording is you; the server checks that an in-browser recording arrived with the exact phrase text and that its bytes are real audio. The server cannot listen to the recording: it does not verify that the voice is yours or that the words spoken match the phrase, and a clone activates on that attestation. Server-side voice verification is a hard gate that must be built and passing before any future voice-cloning step may use stored samples — until then, samples are only stored, never used to build a voice. Accounts are for adults — you must confirm you are 18 or older to register. One trade-off, stated plainly: registering with an email that already has an account says so (HTTP 409), so sign-up can reveal whether an email is registered; that is accepted for this version, while sign-in returns one generic message and spends the same checking time either way.</p>
       <button class="btn" data-go="home">Back</button>
     </div>
   </section>

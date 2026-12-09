@@ -70,7 +70,12 @@ because the app is storage-minimal by design:
    - Run the server with **one worker** (`uvicorn app.main:app
      --workers 1 --no-proxy-headers`): the SQLite database runs in
      WAL mode with a 5-second busy timeout, and the rate-limit
-     counters live in the server process. Keep proxy headers off
+     counters live in the server process, so they are only correct
+     in a one-worker deployment. The server logs this requirement
+     loudly at startup and refuses to start if `WEB_CONCURRENCY` or
+     `UVICORN_WORKERS` is set above 1 — do not work around that
+     refusal by multi-worker scaling; the rate limits would silently
+     multiply per worker. Keep proxy headers off
      unless the only thing in front of the server is a proxy you
      control (then set `--forwarded-allow-ips` to it): rate limits
      are keyed by the real peer address, and trusting forwarding
@@ -99,6 +104,32 @@ because the app is storage-minimal by design:
    camera allowed, record and download a session, and say a line in
    Talk Mode. Only call it live once all of that passes on the real
    domain.
+
+## Security notes for the live deployment
+
+- **Registration enumeration (accepted for v1).** Registering with
+  an already-registered email returns HTTP 409, so the sign-up form
+  can reveal whether an email has an account. Accepted for this
+  version; the login path is generic ("email or password is wrong")
+  and timing-equalised, so sign-in reveals nothing.
+- **Login CPU bound.** Each login attempt costs one PBKDF2
+  verification at 600,000 rounds (~0.25 s CPU), paid for unknown
+  emails too. Login is limited per account (10 / 15 min) and per
+  source address (20 / 15 min), with a global backstop of 300
+  attempts per 15 minutes across all sources — capping login
+  hashing at roughly 75 CPU-seconds per window (~8% of one core)
+  however many addresses are rotated. See "Security notes" in
+  README.md.
+- **Deleted data on disk.** SQLite runs with `secure_delete` on and
+  deletions are followed by a WAL checkpoint (truncate), so deleted
+  accounts/clones are zeroed in the database file and do not linger
+  in its write-ahead log, as far as SQLite allows. This covers the
+  app's own files only — host-level backups/snapshots of the data
+  folder are the operator's retention responsibility.
+- **Consent gate carried forward.** Stored voice samples are attested
+  by their owners, not voice-verified by the server. Server-side
+  voice verification must be built and passing before any future
+  voice-cloning step uses stored samples (see PRIVACY.md).
 
 ## What is not done
 

@@ -24,12 +24,17 @@ Home on the web (not yet purchased): clonemelive.com — see DEPLOY.md.
   recording stays on your device); the voice sample — recorded in
   the browser, reading that same consent phrase out loud, because
   there is no file-upload path — plus sound settings; review and
-  save. A clone starts as a draft and activates only when the saved
-  sample is confirmed against its exact consent phrase, so a person
-  can only clone themselves. The server checks the sample's actual
-  audio bytes (never the client's claimed file type), enforces the
-  5 MB cap while the upload streams in, and stores it under a
-  server-generated filename.
+  save. A clone starts as a draft and activates when a sample is
+  submitted in the browser together with its exact consent phrase.
+  That consent step is a **recorded attestation, not a voice
+  verification**: the user records themselves speaking the phrase
+  and confirms the recording is them, and the server checks the
+  submitted phrase text and the sample's actual audio bytes (never
+  the client's claimed file type) — but the server cannot listen to
+  the recording and does not verify that the voice in it is the
+  user's, or that the words spoken match the phrase. The server
+  enforces the 5 MB cap while the upload streams in, and stores the
+  sample under a server-generated filename.
 - **Mirror Mode** — live split screen, You | Your Clone, using the
   device camera. The clone side is a flipped, styled mirror of your
   feed. When the pose-tracking library loads from its CDN (pinned
@@ -59,10 +64,16 @@ Home on the web (not yet purchased): clonemelive.com — see DEPLOY.md.
 
 - In this version the clone speaks with a **device voice adjusted to
   the per-clone pitch and speed settings — not the user's own cloned
-  voice.** The saved voice sample is stored so the next step can use
-  it: **server-side voice cloning from the sample is a planned next
+  voice.** The saved voice sample is stored, unused, for a future
+  step: **server-side voice cloning from the sample is a planned next
   step and is not in this version.** No page in the app claims
   otherwise; the Talk screens say it in plain words.
+- **Carried-forward hard gate:** server-side voice verification —
+  checking that a stored sample really is its owner's voice speaking
+  the consent phrase — must be built and passing **before** any
+  future voice-cloning step is allowed to use stored samples. The
+  current consent step is a recorded attestation only (see Create My
+  Clone above and PRIVACY.md); it is not that verification.
 - **Storage is minimal by design.** Mirror and Talk recordings are
   made in the browser and stay on the user's device — the server has
   no video upload endpoint at all. The only server-stored files are
@@ -75,6 +86,41 @@ Home on the web (not yet purchased): clonemelive.com — see DEPLOY.md.
   one uploads folder. It is ready to run and to demo, and DEPLOY.md
   describes the path to a public host.
 
+## Security notes
+
+- **One worker only.** Rate-limit counters live in the server
+  process, so they are only correct when the server runs with
+  exactly one worker. The server states this loudly in its startup
+  log and refuses to start if `WEB_CONCURRENCY` or
+  `UVICORN_WORKERS` is set above 1.
+- **Registration enumeration — accepted trade-off for v1.**
+  Registering with an email that already has an account returns
+  HTTP 409 ("an account with that email already exists"), so the
+  registration form can be used to check whether an email is
+  registered. That is accepted for this version, in exchange for
+  understandable sign-up errors. The login path gives nothing away:
+  one generic "email or password is wrong" response, and the same
+  password-hash work is spent whether or not the account exists, so
+  login timing does not reveal registered emails either.
+- **Login CPU cost — capped by the global backstop.** Every login
+  attempt costs one PBKDF2 verification at 600,000 rounds, roughly
+  0.25 s of CPU — including attempts on unknown emails, which is
+  what keeps timing equal. Uncapped, that would make the login
+  route a CPU-exhaustion lever. The limits are: 10 attempts per
+  account and 20 per source address per 15 minutes, plus a global
+  backstop of **300 login attempts per 15 minutes across all
+  sources**. The backstop is the real CPU bound: at ~0.25 s per
+  attempt it caps login hashing at about 75 CPU-seconds per
+  15-minute window — roughly 8% of one core — no matter how many
+  source addresses an attacker rotates through. (Registration is
+  bounded the same way: a global cap of 200 accounts per hour.)
+- **Deletion inside the database file.** The database runs with
+  SQLite `secure_delete` on, so deleted rows are zeroed instead of
+  left readable in free pages, and account/clone deletions are
+  followed by a WAL checkpoint that truncates the write-ahead log —
+  deleted data does not linger in the database file or its log, as
+  far as SQLite allows.
+
 ## Run it
 
 ```bash
@@ -84,9 +130,13 @@ python3 -m venv .venv
 .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --no-proxy-headers
 ```
 
-Run **one worker**: sessions' rate-limit counters live in the server
-process, and the SQLite database (WAL mode, 5-second busy timeout)
-is written by that one process.
+Run **one worker** — this is a hard requirement, not a preference:
+rate-limit counters live in the server process, so they are only
+correct in a one-worker deployment. The server logs the one-worker
+requirement loudly at startup and refuses to start if a worker
+count above 1 is configured. The SQLite database (WAL mode,
+5-second busy timeout, secure_delete on) is written by that one
+process.
 
 Run with **`--no-proxy-headers`** (as above) unless the server sits
 behind a proxy you control: rate limits are keyed by the real peer
@@ -132,7 +182,10 @@ traversal, polyglot samples served as inert attachments, oversized
 bodies refused before parsing, field length caps, the clone quota
 held under parallel requests, cross-origin and form-post probes,
 no-store caching on account data, hidden API schema pages, and
-consent-phrase replay across clones.
+consent-phrase replay across clones — plus checks that the
+one-worker startup guard fires when a multi-worker count is
+configured, and that a deleted account's data is no longer present
+in the raw database or write-ahead-log files after deletion.
 
 ## Layout
 

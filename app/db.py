@@ -9,6 +9,11 @@ The database runs in WAL mode with a busy timeout so the single
 server worker can serve overlapping requests without lock errors.
 Run the server with one worker (see README) — WAL plus one writer
 process is the supported shape for this build.
+
+Deleted rows must not linger as readable text in the database file:
+every connection enables secure_delete (deleted content is zeroed
+instead of left in free pages), and deletions are followed by a WAL
+checkpoint that truncates the log (see checkpoint()).
 """
 import os
 import sqlite3
@@ -75,7 +80,18 @@ def connect() -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA busy_timeout = 5000")
+    conn.execute("PRAGMA secure_delete = ON")
     return conn
+
+
+def checkpoint() -> None:
+    """Truncate the WAL so pages freed by a deletion do not linger
+    in the write-ahead log after the deleting connection closes."""
+    conn = connect()
+    try:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    finally:
+        conn.close()
 
 
 def init_db() -> None:
