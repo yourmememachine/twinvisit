@@ -127,12 +127,25 @@ def test_no_watermark_toggle_in_any_shipped_source():
             assert token not in text, (rel, token)
 
 
-def test_frontend_reads_no_query_or_storage_flags():
-    # No query-parameter or web-storage reads exist in the client at
-    # all, so no URL or stored flag can reach the painter.
-    for gate in ("URLSearchParams", "location.search",
-                 "localStorage", "sessionStorage"):
+def test_frontend_reads_no_query_flags_and_storage_is_token_only():
+    # No query-parameter reads exist in the client at all, so no URL
+    # flag can reach the painter.
+    for gate in ("URLSearchParams", "location.search"):
         assert gate not in JS, gate
+    # localStorage is never used anywhere in the client.
+    assert "localStorage" not in JS
+    # sessionStorage exists for exactly one thing — the session
+    # token, under its one allowlisted key — so no stored flag can
+    # reach the painter either. Every sessionStorage call in the
+    # client must be one of the three token-helper calls.
+    calls = re.findall(r"sessionStorage\.\w+\([^)]*\)", JS)
+    assert calls, "the token helpers must use sessionStorage"
+    for call in calls:
+        assert re.fullmatch(
+            r"sessionStorage\.(?:setItem\(TOKEN_KEY, token"
+            r"|getItem\(TOKEN_KEY"
+            r"|removeItem\(TOKEN_KEY)\)", call), call
+    assert 'const TOKEN_KEY = "clonemelive_token";' in JS
 
 
 def test_api_has_no_watermark_field(tmp_path, monkeypatch):

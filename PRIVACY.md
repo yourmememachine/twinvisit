@@ -105,8 +105,14 @@ checking time whether or not the account exists.
 ## Sessions
 
 Sign-in tokens expire after 7 days by default. The token is kept
-only in the page's memory while you use the app — it is not written
-to browser storage — so a page reload means signing in again.
+in your tab's session storage — never in local storage — so a page
+reload (common on phones while the camera is recording) restores
+your session instead of signing you out, and it is cleared when
+you close the tab. The trade-off, stated plainly: while the token
+is stored, what protects it is the app's defence against
+cross-site scripting — a strict Content Security Policy, and all
+user text shown only as plain text, never as markup the browser
+would run.
 
 ## Account codes (sign-up and password reset)
 

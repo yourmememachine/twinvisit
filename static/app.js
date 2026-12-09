@@ -2,9 +2,13 @@
 /* CloneMe Live frontend. No build step. Recordings made here stay on
    this device; the API only stores clone profiles, talk line text,
    and the consent-phrase voice sample recorded in the browser.
-   The session token is kept only in page memory (never in web
-   storage), so scripts loaded from a CDN cannot read a persisted
-   token. The trade-off: a page reload means signing in again. */
+   The session token is kept in the tab's session storage (never
+   local storage): it survives a page reload in the same tab — phones
+   reload pages under the memory pressure of camera recording, and a
+   reload must not sign you out mid-recording — and it is cleared
+   when the tab closes. What protects it while it sits there is the
+   app's XSS defence: a strict Content Security Policy and user text
+   rendered only as text, never as markup. */
 
 const $ = (id) => document.getElementById(id);
 const state = {
@@ -22,6 +26,26 @@ const state = {
   sampleMime: "",
   poseLandmarks: null,
 };
+
+/* ---------- session token storage ---------- */
+/* The token's one storage key. sessionStorage only — it survives a
+   reload of this tab and dies with the tab. Nothing else is ever
+   written to web storage. */
+const TOKEN_KEY = "clonemelive_token";
+
+function saveToken(token) {
+  state.token = token;
+  try { sessionStorage.setItem(TOKEN_KEY, token); } catch (e) { /* storage unavailable: page memory still works */ }
+}
+
+function clearToken() {
+  state.token = "";
+  try { sessionStorage.removeItem(TOKEN_KEY); } catch (e) { /* nothing stored */ }
+}
+
+function storedToken() {
+  try { return sessionStorage.getItem(TOKEN_KEY) || ""; } catch (e) { return ""; }
+}
 
 async function api(path, options = {}) {
   const headers = { ...(options.headers || {}) };
@@ -119,7 +143,7 @@ $("auth-submit").addEventListener("click", async () => {
     };
     if (state.authMode === "login") {
       const out = await api("/api/auth/login", { method: "POST", body });
-      state.token = out.token; state.user = out.user;
+      saveToken(out.token); state.user = out.user;
       onSignedIn();
       return;
     }
@@ -143,7 +167,7 @@ $("otp-verify").addEventListener("click", async () => {
       method: "POST",
       body: { pending_id: state.pendingId, code: $("otp-code").value },
     });
-    state.token = out.token; state.user = out.user;
+    saveToken(out.token); state.user = out.user;
     state.pendingId = ""; state.pendingEmail = "";
     onSignedIn();
   } catch (e) { $("otp-error").textContent = e.message; }
@@ -200,6 +224,9 @@ $("reset-verify").addEventListener("click", async () => {
         new_password: $("reset-password").value,
       },
     });
+    // A completed reset signs the account out on every device,
+    // this one included: drop any token this tab is holding.
+    clearToken(); state.user = null; state.clones = [];
     setAuthMode("login");
     $("auth-email").value = $("reset-email").value;
     $("auth-password").value = "";
@@ -211,7 +238,7 @@ $("reset-back").addEventListener("click", () => setAuthMode(state.authMode));
 
 $("logout-btn").addEventListener("click", async () => {
   try { await api("/api/auth/logout", { method: "POST" }); } catch (e) { /* already out */ }
-  state.token = ""; state.user = null; state.clones = [];
+  clearToken(); state.user = null; state.clones = [];
   $("account-bar").classList.add("hidden");
   $("bottom-nav").classList.add("hidden");
   show("auth");
@@ -222,7 +249,7 @@ $("delete-account-btn").addEventListener("click", async () => {
   if (!confirm("Delete your account, all clones, talk lines and voice sample files? This cannot be undone.")) return;
   try {
     await api("/api/auth/me", { method: "DELETE" });
-    state.token = ""; state.user = null; state.clones = [];
+    clearToken(); state.user = null; state.clones = [];
     $("account-bar").classList.add("hidden");
     $("bottom-nav").classList.add("hidden");
     show("auth");
@@ -836,6 +863,21 @@ $("talk-export").addEventListener("click", async () => {
 });
 
 /* ---------- boot ---------- */
-/* The token lives only in page memory, so every page load starts
-   signed out. That is the deliberate trade-off documented above. */
-show("auth");
+/* Restore the session after a reload: if this tab's session storage
+   holds a token, ask the server who it belongs to. A token the
+   server no longer accepts is cleared and the sign-in screen shows;
+   no stored token means the sign-in screen straight away. */
+async function boot() {
+  const saved = storedToken();
+  if (!saved) { show("auth"); return; }
+  state.token = saved;
+  try {
+    const out = await api("/api/auth/me");
+    state.user = out.user;
+    onSignedIn();
+  } catch (e) {
+    clearToken(); state.user = null;
+    show("auth");
+  }
+}
+boot();

@@ -20,10 +20,14 @@ Home on the web (not yet purchased): clonemelive.com — see DEPLOY.md.
   configured mailbox writes them to the server log instead).
   Passwords are salted PBKDF2-SHA256
   hashes at 600,000 iterations. Sessions are hashed bearer tokens
-  that expire after 7 days; the token is kept only in page memory in
-  the browser, never in web storage, so a page reload means signing
-  in again — a deliberate trade-off so scripts loaded from a CDN
-  cannot read a persisted token. Every clone belongs to one account
+  that expire after 7 days; the token is kept in the tab's session
+  storage in the browser, never in local storage, so a page reload
+  — common on phones while the camera is recording — restores the
+  session instead of signing you out, and it is cleared when the
+  tab closes. The trade-off is stated plainly: while it is stored,
+  what protects it is the app's XSS defence — a strict Content
+  Security Policy and user text rendered only as text, never as
+  markup. Every clone belongs to one account
   only; users cannot see, open, or delete each other's clones.
   Register, sign-in and sample-saving endpoints are rate limited,
   and each account is capped at 5 clones and 25 MB of stored voice

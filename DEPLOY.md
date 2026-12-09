@@ -97,8 +97,13 @@ because the app is storage-minimal by design:
    - Security headers are set by the app itself: a Content Security
      Policy that only allows scripts from the app and the one pinned,
      integrity-checked pose-tracking library, plus `nosniff` and
-     frame denial on every response. Sign-in tokens are kept only in
-     page memory in the browser, never in web storage.
+     frame denial on every response. Sign-in tokens are kept in the
+     tab's session storage in the browser, never in local storage:
+     a page reload (common on phones under camera-recording memory
+     pressure) restores the session instead of signing the user out,
+     the token is cleared when the tab closes, and the strict CSP
+     plus text-only rendering of user text are the XSS defences
+     that protect the stored token.
 5. **Data migration to R2 (only when outgrowing one host).** Move the
    `uploads/` voice samples into an R2 bucket and the SQLite rows into
    the hosted database, keeping the same per-user folder layout
