@@ -1,0 +1,80 @@
+# Deploying CloneMe Live at clonemelive.com
+
+Status: **the domain clonemelive.com has not been purchased.** It was
+checked as available at a standard .com price (about $11–12 for one
+year at an at-cost registrar such as Cloudflare or Porkbun, same price
+at renewal). Nothing in this document claims the domain is owned or
+live. Buying it is a separate, owner-only step; this file describes
+everything that happens after that purchase, and none of it has been
+done yet.
+
+## What going live costs — the storage answer first
+
+Going live does **not** mean paying for data storage for user videos,
+because the app is storage-minimal by design:
+
+- **Recordings stay on the user's device.** Mirror sessions and
+  consent recordings are captured in the browser and downloaded by
+  the user. The server has no video upload endpoint, so no bulk video
+  ever reaches the server.
+- **The server only stores small things:** clone profiles and talk
+  lines (rows in a database) and one voice sample per clone, capped
+  at 5 MB of audio. A thousand users with one clone each is, at most,
+  about 5 GB of samples — and most users will store far less.
+- **Free-tier path (the launch plan, $0/month):**
+  - Static frontend on **Cloudflare Pages** (free tier).
+  - The API as a **Cloudflare Worker** (free tier), or the FastAPI
+    server on any free-tier host while traffic is small.
+  - Voice samples and profile data in **Cloudflare R2 free tier:
+    10 GB of storage, with free egress** (no per-download bandwidth
+    charge). At the 5 MB sample cap, 10 GB covers roughly 2,000 saved
+    voice samples before any storage bill exists.
+- **If the free tier is ever outgrown:** R2 storage beyond the free
+  tier is **$0.015 per GB-month** — 100 GB of voice samples would be
+  about $1.35/month above the free allowance. There is no scenario in
+  this design where storage becomes a large bill, because video is
+  never stored server-side.
+- **No paid service is required, added, or used by this codebase.**
+  No bulk video server storage exists in the design, on purpose.
+
+## Steps after the domain is purchased
+
+1. **Registrar settings.** Keep the domain at the registrar it was
+   bought from. If it was bought elsewhere, point its nameservers to
+   Cloudflare (free plan) so DNS, Pages, Workers, and R2 sit in one
+   place.
+2. **DNS.** In Cloudflare DNS, create the records the host gives you:
+   - `clonemelive.com` (apex) → the Pages project (Cloudflare creates
+     this link itself when you add the custom domain).
+   - `www.clonemelive.com` → the same Pages project, so both spellings
+     open the site.
+   - The API hostname (for example `api.clonemelive.com`) → the Worker
+     or server host, once the API is split from the static frontend.
+   Until the split is needed, the simplest live shape is the FastAPI
+   server on one small host serving both the frontend and the API,
+   with DNS `A`/`AAAA` records pointing the apex and `www` at it.
+3. **HTTPS.** Enable "Always Use HTTPS" in Cloudflare. Camera and
+   microphone access require a secure context, so the site must be
+   https before Mirror Mode or consent recording will work in a
+   visitor's browser. Cloudflare issues the certificate at no cost.
+4. **Environment.** On the server host set:
+   - `CLONEMELIVE_DATA_DIR` to a persistent folder (database + uploads
+     live there; back this folder up — it is the whole dataset).
+   - Nothing else is required; there are no third-party keys.
+5. **Data migration to R2 (only when outgrowing one host).** Move the
+   `uploads/` voice samples into an R2 bucket and the SQLite rows into
+   the hosted database, keeping the same per-user folder layout
+   (`user_<id>/clone_<id>/`). The 5 MB audio cap keeps this move small.
+6. **Verify after pointing DNS.** Open https://clonemelive.com and
+   https://www.clonemelive.com, create a test account, create and
+   activate a clone with its consent phrase, run Mirror Mode with the
+   camera allowed, record and download a session, and say a line in
+   Talk Mode. Only call it live once all of that passes on the real
+   domain.
+
+## What is not done
+
+- The domain is not bought, DNS is not set, and nothing is hosted
+  publicly yet. This document is the plan, not a claim of a live site.
+- Server-side voice cloning from the saved sample is a future step;
+  the live site would launch with the honest v1 scope in README.md.

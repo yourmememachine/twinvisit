@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CloneMe Live</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">CloneMe Live</div>
+  <div id="account-bar" class="account-bar hidden">
+    <span id="account-email"></span>
+    <button id="logout-btn" class="btn small ghost">Sign out</button>
+  </div>
+</header>
+
+<main>
+  <!-- Auth -->
+  <section id="view-auth" class="view">
+    <h1>Your clone, like a mirror</h1>
+    <p class="lede">Create your own body and voice clone. It mirrors you live, and it can say anything you type, in your saved voice settings.</p>
+    <div class="card">
+      <div class="tabs">
+        <button id="tab-login" class="tab active">Sign in</button>
+        <button id="tab-register" class="tab">Create account</button>
+      </div>
+      <label>Email <input id="auth-email" type="email" autocomplete="email"></label>
+      <label id="auth-name-row" class="hidden">Display name <input id="auth-name" type="text" autocomplete="name"></label>
+      <label>Password <input id="auth-password" type="password" autocomplete="current-password"></label>
+      <button id="auth-submit" class="btn primary wide">Sign in</button>
+      <p id="auth-error" class="error"></p>
+      <p class="fine">Your recordings stay on your device. Only a small voice sample you choose to save is stored on this server, in your account only.</p>
+    </div>
+  </section>
+
+  <!-- Home -->
+  <section id="view-home" class="view hidden">
+    <h1>CloneMe Live</h1>
+    <p class="lede">One app, two ways to use your clone:</p>
+    <div class="grid">
+      <div class="card">
+        <h2>Mirror Mode</h2>
+        <p>Camera on. Your clone is beside you on screen, copying your movement live, like a mirror.</p>
+        <button class="btn primary" data-go="mirror">Open Mirror</button>
+      </div>
+      <div class="card">
+        <h2>Talk Mode</h2>
+        <p>Type anything and your clone says it out loud with your saved pitch and speed.</p>
+        <button class="btn primary" data-go="talk">Open Talk</button>
+      </div>
+      <div class="card">
+        <h2>Create My Clone</h2>
+        <p>Record your consent phrase and a short voice sample. About two minutes.</p>
+        <button class="btn" data-go="create">Create a clone</button>
+      </div>
+      <div class="card">
+        <h2>My Clones</h2>
+        <p>See your clones, pick the active one, or delete one and its files.</p>
+        <button class="btn" data-go="clones">My Clones</button>
+      </div>
+    </div>
+    <p class="fine">Honest scope: in this version your clone speaks with your device voice at your saved pitch and speed. Server-side voice cloning from your sample is the next step, not part of this version.</p>
+  </section>
+
+  <!-- Create -->
+  <section id="view-create" class="view hidden">
+    <h1>Create My Clone</h1>
+    <p id="create-step-label" class="step-label">Step 1 of 4: Name and look</p>
+
+    <div id="create-step-1" class="card step">
+      <label>Clone name <input id="clone-name" type="text" placeholder="My Clone"></label>
+      <label>Look
+        <select id="clone-look">
+          <option>Violet Beam</option><option>Golden Stage</option>
+          <option>Ocean Glow</option><option>Rose Spotlight</option>
+        </select>
+      </label>
+      <button id="create-next-1" class="btn primary wide">Next: consent phrase</button>
+      <p id="create-error-1" class="error"></p>
+    </div>
+
+    <div id="create-step-2" class="card step hidden">
+      <h2>Consent phrase</h2>
+      <p>This clone must be you. Read this exact phrase out loud on camera:</p>
+      <p id="consent-phrase" class="phrase"></p>
+      <video id="consent-video" autoplay playsinline muted></video>
+      <div class="row">
+        <button id="consent-cam-btn" class="btn">Start camera</button>
+        <button id="consent-rec-btn" class="btn" disabled>Record</button>
+      </div>
+      <label>Type the phrase exactly as shown, to confirm you recorded it
+        <input id="consent-typed" type="text" placeholder="Type the phrase here">
+      </label>
+      <button id="create-next-2" class="btn primary wide">Confirm consent</button>
+      <p id="create-error-2" class="error"></p>
+      <p class="fine">The recording itself stays on your device. Only your typed confirmation is sent.</p>
+    </div>
+
+    <div id="create-step-3" class="card step hidden">
+      <h2>Voice sample and settings</h2>
+      <p>Optionally save a short voice sample (audio only, 5 MB max) to your account, and set how your clone sounds in Talk Mode.</p>
+      <label>Voice sample <input id="voice-file" type="file" accept="audio/*"></label>
+      <label>Pitch <input id="clone-pitch" type="range" min="0.5" max="2" step="0.1" value="1"></label>
+      <label>Speed <input id="clone-speed" type="range" min="0.5" max="2" step="0.1" value="1"></label>
+      <button id="create-next-3" class="btn primary wide">Next: review</button>
+      <p id="create-error-3" class="error"></p>
+    </div>
+
+    <div id="create-step-4" class="card step hidden">
+      <h2>Review and save</h2>
+      <dl id="review-list"></dl>
+      <button id="create-finish" class="btn primary wide">Save my clone</button>
+      <p id="create-error-4" class="error"></p>
+    </div>
+  </section>
+
+  <!-- Mirror -->
+  <section id="view-mirror" class="view hidden">
+    <h1>Mirror Mode</h1>
+    <label>Clone
+      <select id="mirror-clone-select"></select>
+    </label>
+    <div class="mirror-stage">
+      <div class="pane">
+        <video id="mirror-you" autoplay playsinline muted></video>
+        <span class="pane-label">You</span>
+      </div>
+      <div class="pane clone-pane">
+        <video id="mirror-clone" autoplay playsinline muted></video>
+        <canvas id="mirror-overlay"></canvas>
+        <span class="pane-label">Your Clone</span>
+        <span class="watermark">CloneMe Live</span>
+      </div>
+    </div>
+    <p id="mirror-status" class="fine">Camera is off. Start it to mirror. If pose tracking loads, a skeleton follows you on the clone side; otherwise the clone side is a styled mirror of your feed.</p>
+    <div class="row">
+      <button id="mirror-start" class="btn primary">Start camera</button>
+      <button id="mirror-record" class="btn" disabled>Record session</button>
+    </div>
+    <div id="mirror-playback" class="hidden">
+      <h2>Session recording (on this device only)</h2>
+      <video id="mirror-recording" controls playsinline></video>
+      <a id="mirror-download" class="btn" download="clonemelive-session.webm">Download recording</a>
+    </div>
+  </section>
+
+  <!-- Talk -->
+  <section id="view-talk" class="view hidden">
+    <h1>Talk Mode</h1>
+    <label>Clone
+      <select id="talk-clone-select"></select>
+    </label>
+    <div id="talk-stage" class="talk-stage">
+      <div id="talk-avatar" class="talk-avatar"><div class="mouth"></div></div>
+      <p id="talk-caption" class="talk-caption">Your clone is ready.</p>
+      <span class="watermark">CloneMe Live</span>
+    </div>
+    <label>Say this
+      <input id="talk-text" type="text" placeholder="Type anything, your clone will say it" maxlength="500">
+    </label>
+    <button id="talk-say" class="btn primary wide">Say it</button>
+    <p id="talk-error" class="error"></p>
+    <h2>History</h2>
+    <ul id="talk-history" class="list"></ul>
+    <button id="talk-export" class="btn">Export lines as text</button>
+  </section>
+
+  <!-- My Clones -->
+  <section id="view-clones" class="view hidden">
+    <h1>My Clones</h1>
+    <ul id="clone-list" class="list"></ul>
+    <button class="btn primary" data-go="create">Create a clone</button>
+  </section>
+</main>
+
+<nav id="bottom-nav" class="bottom-nav hidden">
+  <button data-go="home">Home</button>
+  <button data-go="create">Create</button>
+  <button data-go="mirror">Mirror</button>
+  <button data-go="talk">Talk</button>
+  <button data-go="clones">My Clones</button>
+</nav>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
+<script src="/app.js"></script>
+</body>
+</html>
