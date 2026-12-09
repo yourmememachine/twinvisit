@@ -366,10 +366,63 @@ $("mirror-start").addEventListener("click", async () => {
 /* The session recording is drawn, not captured raw: every frame of
    the clone view (mirrored feed, pose dots, watermark) is painted
    onto a canvas and the canvas is what gets recorded, so the file
-   the user downloads is the watermarked clone view they saw. */
+   the user downloads is the watermarked clone view they saw.
+
+   WATERMARK RULE — always on, no off switch: paintWatermark() below
+   is called unconditionally by the frame painter for every recorded
+   frame. There is deliberately no setting, toggle, query parameter,
+   storage flag or API field anywhere in this app that can disable,
+   hide or weaken it, and the recorder only ever records this canvas
+   — a recording that cannot carry the painted watermark is refused,
+   never made from the raw camera feed. */
 const recordCanvas = document.createElement("canvas");
 recordCanvas.width = 960; recordCanvas.height = 720;
 let recordDrawing = false;
+
+/* Paints the "CloneMe Live" watermark into a frame in three places,
+   so no single crop can strip every mark:
+   (b) a low-opacity diagonal tiling across the whole frame,
+   (c) a semi-transparent mark across the centre, over the clone
+       figure's region,
+   (a) a solid, clearly legible mark on a backing plate in the
+       bottom corner.
+   This function takes no options and has no branch that skips a
+   mark: if it runs, all three marks are in the frame. */
+function paintWatermark(ctx, W, H) {
+  const label = "CloneMe Live";
+  // (b) diagonal tiled repetition across the frame.
+  ctx.save();
+  ctx.globalAlpha = 0.13;
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "600 26px system-ui, sans-serif";
+  ctx.translate(W / 2, H / 2);
+  ctx.rotate(-Math.PI / 7);
+  const stepX = 300, stepY = 170;
+  for (let x = -W; x <= W; x += stepX) {
+    for (let y = -H; y <= H; y += stepY) {
+      ctx.fillText(label, x, y);
+    }
+  }
+  ctx.restore();
+  // (c) mark near the clone figure, across the centre of the frame.
+  ctx.save();
+  ctx.globalAlpha = 0.5;
+  ctx.font = "600 30px system-ui, sans-serif";
+  const cw = ctx.measureText(label).width;
+  ctx.fillStyle = "rgba(0,0,0,.45)";
+  ctx.fillRect((W - cw) / 2 - 12, H * 0.52 - 34, cw + 24, 44);
+  ctx.fillStyle = "#ffd98a";
+  ctx.fillText(label, (W - cw) / 2, H * 0.52);
+  ctx.restore();
+  // (a) solid legible mark in the bottom corner.
+  ctx.font = "600 20px system-ui, sans-serif";
+  const tw = ctx.measureText(label).width;
+  ctx.fillStyle = "rgba(0,0,0,.55)";
+  ctx.fillRect(W - tw - 34, H - 48, tw + 20, 34);
+  ctx.fillStyle = "#ffd98a";
+  ctx.fillText(label, W - tw - 24, H - 24);
+}
+
 function drawRecordFrame() {
   if (!recordDrawing) return;
   const ctx = recordCanvas.getContext("2d");
@@ -398,13 +451,7 @@ function drawRecordFrame() {
   ctx.fillRect(14, 14, 118, 34);
   ctx.fillStyle = "#fff"; ctx.font = "600 19px system-ui, sans-serif";
   ctx.fillText("Your Clone", 26, 38);
-  const label = "CloneMe Live";
-  ctx.font = "600 20px system-ui, sans-serif";
-  const tw = ctx.measureText(label).width;
-  ctx.fillStyle = "rgba(0,0,0,.55)";
-  ctx.fillRect(W - tw - 34, H - 48, tw + 20, 34);
-  ctx.fillStyle = "#ffd98a";
-  ctx.fillText(label, W - tw - 24, H - 24);
+  paintWatermark(ctx, W, H); // every frame, unconditionally — see rule above
   requestAnimationFrame(drawRecordFrame);
 }
 
@@ -412,16 +459,22 @@ $("mirror-record").addEventListener("click", () => {
   if (state.recorder && state.recorder.state === "recording") { state.recorder.stop(); return; }
   if (!state.mirrorStream) return;
   state.recordedChunks = [];
-  let stream = null, fromCanvas = false;
+  /* The recorder only ever gets the painted canvas stream. There is
+     no raw-feed fallback: if this browser cannot record the canvas,
+     recording is refused outright (with the reason shown below)
+     rather than producing a file without the burned-in watermark. */
+  let stream = null;
   if (typeof recordCanvas.captureStream === "function" && typeof MediaRecorder !== "undefined") {
     try {
       stream = recordCanvas.captureStream(30);
       const audio = state.mirrorStream.getAudioTracks();
       if (audio.length) stream.addTrack(audio[0]); // the user's own voice, live
-      fromCanvas = true;
     } catch (e) { stream = null; }
   }
-  if (!stream) stream = state.mirrorStream; // fallback: raw feed, no overlay baked in
+  if (!stream) {
+    $("mirror-status").textContent = "Recording is off in this browser: it cannot record the marked clone view, and CloneMe Live never records without the watermark burned in. Try a current Safari or Chrome.";
+    return;
+  }
   const made = makeRecorder(stream, "video");
   state.recorder = made.rec;
   const mime = made.mime;
@@ -442,9 +495,7 @@ $("mirror-record").addEventListener("click", () => {
   drawRecordFrame();
   state.recorder.start();
   $("mirror-record").textContent = "Stop recording";
-  $("mirror-status").textContent = fromCanvas
-    ? "Recording the clone view — watermark and pose dots are in the file."
-    : "Recording the camera feed directly (this browser cannot record the clone view).";
+  $("mirror-status").textContent = "Recording the clone view — the CloneMe Live watermark is burned into every frame and cannot be turned off.";
 });
 
 /* ---------- talk ---------- */

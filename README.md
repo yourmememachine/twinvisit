@@ -45,9 +45,19 @@ Home on the web (not yet purchased): clonemelive.com — see DEPLOY.md.
   onto a canvas and the canvas is recorded — so the downloaded file
   is the watermarked clone view you saw, in the format your browser
   actually supports (mp4 on iPhones, webm on most desktop browsers).
-  If a browser cannot record a canvas, the app falls back to
-  recording the camera feed and says so. Recordings never leave
-  the device.
+  The watermark is burned into the picture itself, painted by one
+  unconditional painter into every frame in three places — a solid mark in a bottom corner, a mark
+  across the centre over the clone figure, and the name tiled
+  faintly at an angle across the whole frame — so no single crop
+  can strip every mark. It is always on, with no off switch: no
+  setting, toggle, query parameter, storage flag or API field can
+  disable or weaken it, and the recorder only ever records the
+  painted canvas. If a browser cannot record a canvas, recording
+  is refused with the reason shown — the app never falls back to
+  recording the raw camera feed, because that file would carry no
+  watermark. (Honest limit: this stops removal through the app and
+  casual cropping, not a determined external video editor.)
+  Recordings never leave the device.
 - **Talk Mode** — type a line and the clone stage speaks it with a
   device voice adjusted to the clone's saved pitch and speed
   settings. Speech starts only from a tap, as browsers require, and

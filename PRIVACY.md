@@ -39,6 +39,26 @@ truncates the write-ahead log after a deletion, so deleted account
 data does not linger in the database file or its log as far as the
 database engine allows.
 
+## The watermark
+
+Every mirror session recording carries the CloneMe Live watermark
+burned into the picture itself: a solid, clearly legible mark in a
+bottom corner, a semi-transparent mark across the centre over the
+clone figure, and the name tiled faintly at an angle across the
+whole frame. The marks are painted into every frame as the
+recording is made, so no single crop can strip all of them. The
+watermark is **always on, with no off switch**: there is no
+setting, toggle, account option or any other control in the app
+that can turn it off, hide it, weaken it, or produce a recording
+without it. The app records only the painted clone view; if a
+browser cannot record that view, recording is refused with the
+reason shown, rather than falling back to an unmarked recording of
+the raw camera feed.
+
+Stated honestly: this stops removal through the app and casual
+cropping. It cannot stop a determined person editing the video in
+outside software, and this notice does not claim otherwise.
+
 ## Who can see it
 
 Only you, signed in. Every request for a clone, sample or talk line
