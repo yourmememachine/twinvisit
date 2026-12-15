@@ -1,7 +1,7 @@
 """Small in-memory rate limiter (standard library only).
 
 Sliding-window counters keyed by (scope, key). Limits can be tuned
-with environment variables: CLONEMELIVE_RL_<SCOPE>_MAX overrides the
+with environment variables: TWINVISIT_RL_<SCOPE>_MAX overrides the
 per-scope maximum. Counters live in the single server process, which
 matches the supported one-worker deployment (see README).
 """
@@ -13,7 +13,7 @@ _hits: dict = defaultdict(deque)
 
 
 def _max_for(scope: str, default: int) -> int:
-    raw = os.environ.get(f"CLONEMELIVE_RL_{scope.upper()}_MAX")
+    raw = os.environ.get(f"TWINVISIT_RL_{scope.upper()}_MAX")
     try:
         return int(raw) if raw is not None else default
     except ValueError:

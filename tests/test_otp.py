@@ -1,4 +1,4 @@
-"""Email one-time-code tests for CloneMe Live: two-step sign-up
+"""Email one-time-code tests for TwinVisit: two-step sign-up
 (email OTP) and the forgot-password flow. Codes are delivered
 through the mailer's capture mode — never the network, and never
 an API response. Run with the rest of the suite:
@@ -17,8 +17,8 @@ PW2 = "newpassword456"
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("CLONEMELIVE_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setenv("CLONEMELIVE_MAIL_MODE", "capture")
+    monkeypatch.setenv("TWINVISIT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("TWINVISIT_MAIL_MODE", "capture")
     from app import db, mailer, ratelimit
     ratelimit.reset()
     mailer.outbox.clear()
@@ -232,7 +232,7 @@ def test_reset_attempt_limit_kills_code(client):
 
 
 def test_reset_request_rate_limited_without_leaking(client, monkeypatch):
-    monkeypatch.setenv("CLONEMELIVE_RL_RESET_EMAIL_MAX", "2")
+    monkeypatch.setenv("TWINVISIT_RL_RESET_EMAIL_MAX", "2")
     _register_full(client)
     assert _request_reset(client, "sam@example.com").status_code == 200
     _db_update("UPDATE password_resets SET code_sent_at = 0 WHERE email = ?",
@@ -247,7 +247,7 @@ def test_reset_request_rate_limited_without_leaking(client, monkeypatch):
 
 
 def test_reset_verify_rate_limited(client, monkeypatch):
-    monkeypatch.setenv("CLONEMELIVE_RL_RESET_VERIFY_IP_MAX", "3")
+    monkeypatch.setenv("TWINVISIT_RL_RESET_VERIFY_IP_MAX", "3")
     _register_full(client)
     _request_reset(client, "sam@example.com")
     real = _code_for("sam@example.com", "reset")
@@ -257,7 +257,7 @@ def test_reset_verify_rate_limited(client, monkeypatch):
 
 
 def test_signup_verify_rate_limited(client, monkeypatch):
-    monkeypatch.setenv("CLONEMELIVE_RL_OTP_VERIFY_IP_MAX", "3")
+    monkeypatch.setenv("TWINVISIT_RL_OTP_VERIFY_IP_MAX", "3")
     res = _start(client)
     real = _code_for("sam@example.com", "signup")
     for _ in range(3):
@@ -270,20 +270,20 @@ def test_signup_verify_rate_limited(client, monkeypatch):
 def test_mailer_mode_selection(monkeypatch):
     from app import mailer
     monkeypatch.delenv("SMTP_HOST", raising=False)
-    monkeypatch.delenv("CLONEMELIVE_MAIL_MODE", raising=False)
+    monkeypatch.delenv("TWINVISIT_MAIL_MODE", raising=False)
     assert mailer.mode() == "log"  # no SMTP configured -> log mode
     monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
     assert mailer.mode() == "smtp"
-    monkeypatch.setenv("CLONEMELIVE_MAIL_MODE", "capture")
+    monkeypatch.setenv("TWINVISIT_MAIL_MODE", "capture")
     assert mailer.mode() == "capture"  # explicit mode wins
 
 
 def test_mailer_log_mode_marks_the_code_line(client, caplog, monkeypatch):
     import logging
     from app import mailer
-    monkeypatch.setenv("CLONEMELIVE_MAIL_MODE", "log")
+    monkeypatch.setenv("TWINVISIT_MAIL_MODE", "log")
     mailer.outbox.clear()
-    with caplog.at_level(logging.WARNING, logger="clonemelive"):
+    with caplog.at_level(logging.WARNING, logger="twinvisit"):
         mailer.send_code("someone@example.com", "424242", "signup")
     assert any("[EMAIL-OTP LOG MODE]" in r.message and "424242" in r.message
                for r in caplog.records)

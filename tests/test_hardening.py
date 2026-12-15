@@ -1,4 +1,4 @@
-"""Hardening tests for CloneMe Live: abuse controls, recorded-
+"""Hardening tests for TwinVisit: abuse controls, recorded-
 attestation samples, content sniffing, session expiry, data rights,
 and safe rendering. Run with the rest of the suite:
 .venv/bin/python -m pytest -q"""
@@ -19,8 +19,8 @@ XSS = "<script>alert('xss')</script>"
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("CLONEMELIVE_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setenv("CLONEMELIVE_MAIL_MODE", "capture")
+    monkeypatch.setenv("TWINVISIT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("TWINVISIT_MAIL_MODE", "capture")
     from app import db, mailer, ratelimit
     ratelimit.reset()
     mailer.outbox.clear()
@@ -174,7 +174,7 @@ def test_oversize_sample_rejected(client):
 # ----- rate limits + quotas -----
 
 def test_register_rate_limit_hits(client, monkeypatch):
-    monkeypatch.setenv("CLONEMELIVE_RL_REGISTER_MAX", "3")
+    monkeypatch.setenv("TWINVISIT_RL_REGISTER_MAX", "3")
     for i in range(3):
         _register(client, f"user{i}@example.com")
     res = client.post("/api/auth/register", json={
@@ -183,7 +183,7 @@ def test_register_rate_limit_hits(client, monkeypatch):
 
 
 def test_login_rate_limit_per_account_hits(client, monkeypatch):
-    monkeypatch.setenv("CLONEMELIVE_RL_LOGIN_ACCOUNT_MAX", "3")
+    monkeypatch.setenv("TWINVISIT_RL_LOGIN_ACCOUNT_MAX", "3")
     _register(client)
     for _ in range(3):
         res = client.post("/api/auth/login", json={"email": "sam@example.com", "password": "wrongwrong"})
@@ -193,7 +193,7 @@ def test_login_rate_limit_per_account_hits(client, monkeypatch):
 
 
 def test_clone_count_quota(client, monkeypatch):
-    monkeypatch.setenv("CLONEMELIVE_MAX_CLONES_PER_USER", "2")
+    monkeypatch.setenv("TWINVISIT_MAX_CLONES_PER_USER", "2")
     token = _register(client)
     _make_clone(client, token, "One")
     _make_clone(client, token, "Two")
@@ -202,7 +202,7 @@ def test_clone_count_quota(client, monkeypatch):
 
 
 def test_sample_bytes_quota(client, monkeypatch):
-    monkeypatch.setenv("CLONEMELIVE_MAX_SAMPLE_BYTES_PER_USER", "10")
+    monkeypatch.setenv("TWINVISIT_MAX_SAMPLE_BYTES_PER_USER", "10")
     token = _register(client)
     clone = _make_clone(client, token)
     res = _upload(client, token, clone)

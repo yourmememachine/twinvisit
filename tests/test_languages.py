@@ -1,4 +1,4 @@
-"""Multilingual Talk tests for CloneMe Live.
+"""Multilingual Talk tests for TwinVisit.
 
 The owner's order: "it should talk any language." These tests pin:
 
@@ -41,8 +41,8 @@ HTML = (ROOT / "static" / "index.html").read_text()
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("CLONEMELIVE_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setenv("CLONEMELIVE_MAIL_MODE", "capture")
+    monkeypatch.setenv("TWINVISIT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("TWINVISIT_MAIL_MODE", "capture")
     from app import db, mailer, ratelimit
     ratelimit.reset()
     mailer.outbox.clear()
@@ -170,7 +170,7 @@ def test_talks_language_column_migrates_old_databases(tmp_path, monkeypatch):
     conn.execute("INSERT INTO talks (clone_id, user_id, text) VALUES (1, 1, 'old line')")
     conn.commit()
     conn.close()
-    monkeypatch.setenv("CLONEMELIVE_DATA_DIR", str(data))
+    monkeypatch.setenv("TWINVISIT_DATA_DIR", str(data))
     from app import db
     db.init_db()
     conn = db.connect()

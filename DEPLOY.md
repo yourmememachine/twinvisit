@@ -1,6 +1,6 @@
-# Deploying CloneMe Live at clonemelive.com
+# Deploying TwinVisit at twinvisit.com
 
-Status: **the domain clonemelive.com has not been purchased.** It was
+Status: **the domain twinvisit.com has not been purchased.** It was
 checked as available at a standard .com price (about $11–12 for one
 year at an at-cost registrar such as Cloudflare or Porkbun, same price
 at renewal). Nothing in this document claims the domain is owned or
@@ -44,11 +44,11 @@ because the app is storage-minimal by design:
    Cloudflare (free plan) so DNS, Pages, Workers, and R2 sit in one
    place.
 2. **DNS.** In Cloudflare DNS, create the records the host gives you:
-   - `clonemelive.com` (apex) → the Pages project (Cloudflare creates
+   - `twinvisit.com` (apex) → the Pages project (Cloudflare creates
      this link itself when you add the custom domain).
-   - `www.clonemelive.com` → the same Pages project, so both spellings
+   - `www.twinvisit.com` → the same Pages project, so both spellings
      open the site.
-   - The API hostname (for example `api.clonemelive.com`) → the Worker
+   - The API hostname (for example `api.twinvisit.com`) → the Worker
      or server host, once the API is split from the static frontend.
    Until the split is needed, the simplest live shape is the FastAPI
    server on one small host serving both the frontend and the API,
@@ -64,7 +64,7 @@ because the app is storage-minimal by design:
    browser which recording format it supports, so iPhones record
    mp4 and most desktop browsers record webm.
 4. **Environment.** On the server host set:
-   - `CLONEMELIVE_DATA_DIR` to a persistent folder (database + uploads
+   - `TWINVISIT_DATA_DIR` to a persistent folder (database + uploads
      live there; back this folder up — it is the whole dataset).
    - The SMTP variables for account-code email (see "Email delivery
      for account codes" below): `SMTP_HOST`, `SMTP_PORT`,
@@ -90,10 +90,10 @@ because the app is storage-minimal by design:
      served with `Cache-Control: no-store`, request bodies are
      capped (small for JSON calls, about 6 MB on the sample route),
      and the interactive API schema pages are disabled. Optional tuning variables are documented in the
-     code: `CLONEMELIVE_SESSION_TTL_DAYS` (default 7),
-     `CLONEMELIVE_MAX_CLONES_PER_USER` (default 5),
-     `CLONEMELIVE_MAX_SAMPLE_BYTES_PER_USER` (default 25 MB), and
-     `CLONEMELIVE_RL_<SCOPE>_MAX` for rate limits.
+     code: `TWINVISIT_SESSION_TTL_DAYS` (default 7),
+     `TWINVISIT_MAX_CLONES_PER_USER` (default 5),
+     `TWINVISIT_MAX_SAMPLE_BYTES_PER_USER` (default 25 MB), and
+     `TWINVISIT_RL_<SCOPE>_MAX` for rate limits.
    - Security headers are set by the app itself: a Content Security
      Policy that only allows scripts from the app and the one pinned,
      integrity-checked pose-tracking library, plus `nosniff` and
@@ -108,8 +108,8 @@ because the app is storage-minimal by design:
    `uploads/` voice samples into an R2 bucket and the SQLite rows into
    the hosted database, keeping the same per-user folder layout
    (`user_<id>/clone_<id>/`). The 5 MB audio cap keeps this move small.
-6. **Verify after pointing DNS.** Open https://clonemelive.com and
-   https://www.clonemelive.com, create a test account (including
+6. **Verify after pointing DNS.** Open https://twinvisit.com and
+   https://www.twinvisit.com, create a test account (including
    typing in the emailed sign-up code — if no code arrives, email
    is not configured; see below), create and
    activate a clone with its consent phrase, run Mirror Mode with the
@@ -141,7 +141,7 @@ involved either way:
 
 In both modes a code is never returned by the API or shown in the
 app; it only ever travels by email (or into the server's own log
-in log mode). `CLONEMELIVE_MAIL_MODE=smtp|log|capture` can force a
+in log mode). `TWINVISIT_MAIL_MODE=smtp|log|capture` can force a
 mode (`capture` exists only for the automated tests, which never
 touch the network).
 

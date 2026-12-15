@@ -1,4 +1,4 @@
-"""Round-2 tests for CloneMe Live: the Live Talk room (lobby
+"""Round-2 tests for TwinVisit: the Live Talk room (lobby
 dual-party confirmations, access gates, polling event channel,
 whisper / co-pilot / take-over, moods, reactions, show & tell),
 code-switching segments, proactive check-ins and post-call
@@ -22,8 +22,8 @@ HTML = (ROOT / "static" / "index.html").read_text()
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("CLONEMELIVE_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setenv("CLONEMELIVE_MAIL_MODE", "capture")
+    monkeypatch.setenv("TWINVISIT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("TWINVISIT_MAIL_MODE", "capture")
     from app import db, mailer, ratelimit
     ratelimit.reset()
     mailer.outbox.clear()
@@ -559,4 +559,4 @@ def test_connection_mode_preference_is_the_only_localstorage_use():
     assert calls
     for call in calls:
         assert "CONN_MODE_KEY" in call, call
-    assert "clonemelive_token" not in "".join(calls)
+    assert "twinvisit_token" not in "".join(calls)

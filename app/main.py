@@ -1,4 +1,4 @@
-"""CloneMe Live server.
+"""TwinVisit server.
 
 Storage-minimal by design:
 - Mirror and Talk recordings are made in the browser and stay on the
@@ -55,11 +55,11 @@ def _env_int(name: str, default: int) -> int:
 
 
 def max_clones_per_user() -> int:
-    return _env_int("CLONEMELIVE_MAX_CLONES_PER_USER", 5)
+    return _env_int("TWINVISIT_MAX_CLONES_PER_USER", 5)
 
 
 def max_sample_bytes_per_user() -> int:
-    return _env_int("CLONEMELIVE_MAX_SAMPLE_BYTES_PER_USER", 25 * 1024 * 1024)
+    return _env_int("TWINVISIT_MAX_SAMPLE_BYTES_PER_USER", 25 * 1024 * 1024)
 
 
 # ---------- audio sniffing ----------
@@ -96,10 +96,10 @@ def _safe_export_name(clone_id: int) -> str:
     return f"clone-{int(clone_id)}-talks.txt"
 
 
-_log = logging.getLogger("clonemelive")
+_log = logging.getLogger("twinvisit")
 
 ONE_WORKER_NOTICE = (
-    "ONE-WORKER DEPLOYMENT REQUIRED: CloneMe Live must run with exactly "
+    "ONE-WORKER DEPLOYMENT REQUIRED: TwinVisit must run with exactly "
     "one server worker (--workers 1). Rate-limit counters live in this "
     "process, so running more than one worker silently weakens every "
     "rate limit. See README.md / DEPLOY.md."
@@ -131,7 +131,7 @@ async def _lifespan(_app):
 
 # The interactive API schema pages are disabled: the public surface
 # is the app itself, and an open schema map only helps probing.
-app = FastAPI(title="CloneMe Live", lifespan=_lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="TwinVisit", lifespan=_lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 # Request body ceilings. JSON calls are tiny by design; the voice
 # sample route gets room for its own 5 MB streaming cap plus the
@@ -1065,7 +1065,7 @@ def export_talks(clone_id: int, user: dict = Depends(auth.current_user)):
         ).fetchall()
     finally:
         conn.close()
-    lines = [f"# CloneMe Live - talk lines for {clone['name']}"]
+    lines = [f"# TwinVisit - talk lines for {clone['name']}"]
     lines += [f"[{r['created_at']}] ({r['language']}) {r['text']}" for r in rows]
     return PlainTextResponse(
         "\n".join(lines) + "\n",
@@ -1889,7 +1889,7 @@ def vault_export(user: dict = Depends(auth.current_user)):
         json.dumps(payload, indent=2, ensure_ascii=False),
         media_type="application/json",
         headers={
-            "Content-Disposition": 'attachment; filename="clonemelive-vault.json"',
+            "Content-Disposition": 'attachment; filename="twinvisit-vault.json"',
             "X-Content-Type-Options": "nosniff",
         },
     )
@@ -2870,7 +2870,7 @@ def delete_checkin(checkin_id: int, user: dict = Depends(auth.current_user)):
 
 @app.get("/health")
 def health():
-    return {"ok": True, "app": "CloneMe Live"}
+    return {"ok": True, "app": "TwinVisit"}
 
 
 app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")

@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CloneMe Live</title>
+<title>TwinVisit</title>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <header class="topbar">
-  <div class="brand">CloneMe Live</div>
+  <div class="brand">TwinVisit</div>
   <div id="account-bar" class="account-bar hidden">
     <span id="account-email"></span>
     <button id="logout-btn" class="btn small ghost">Sign out</button>
@@ -70,7 +70,7 @@
 
   <!-- Home -->
   <section id="view-home" class="view hidden">
-    <h1>CloneMe Live</h1>
+    <h1>TwinVisit</h1>
     <p class="lede">One app, two ways to use your clone:</p>
     <div class="grid">
       <div class="card">
@@ -117,7 +117,7 @@
       <p><strong>Voice samples are private.</strong> The one short sample per clone is stored only in your account, capped at 5 MB, and no other account can open it.</p>
       <p><strong>Delete means delete.</strong> Deleting a clone wipes its sample and talk lines; deleting your account wipes everything — every row and every file.</p>
       <p><strong>Your data is not for sale.</strong> Nothing you record or type here is sold or shared. Accounts are for adults (18+) only.</p>
-      <p><strong>Built to be recognised as a clone.</strong> Every recording — session recordings and the consent camera recording alike — carries the CloneMe Live watermark burned into the picture itself — a solid mark in the corner, a mark across the centre, and the name tiled faintly over the whole frame — painted into every frame as it records. It is always on: there is no setting to turn it off or remove it inside the app, and if a browser cannot record the marked view, recording is refused rather than made unmarked. Passwords are stored only as strong salted hashes, and sign-in sessions expire.</p>
+      <p><strong>Built to be recognised as a clone.</strong> Every recording — session recordings and the consent camera recording alike — carries the TwinVisit watermark burned into the picture itself — a solid mark in the corner, a mark across the centre, and the name tiled faintly over the whole frame — painted into every frame as it records. It is always on: there is no setting to turn it off or remove it inside the app, and if a browser cannot record the marked view, recording is refused rather than made unmarked. Passwords are stored only as strong salted hashes, and sign-in sessions expire.</p>
     </div>
     <button class="btn small" data-go="privacy">Privacy notice</button>
   </section>
@@ -195,10 +195,10 @@
         <video id="mirror-clone" autoplay playsinline muted></video>
         <canvas id="mirror-overlay"></canvas>
         <span class="pane-label">Your Clone</span>
-        <span class="watermark">CloneMe Live</span>
+        <span class="watermark">TwinVisit</span>
       </div>
     </div>
-    <p id="mirror-status" class="fine">Camera is off. Start it to mirror. If pose tracking loads, a skeleton follows you on the clone side; otherwise the clone side is a styled mirror of your feed. Recordings are drawn from the clone view — clone feed, pose dots and the CloneMe Live watermark, burned into every frame with no off switch, are in the file you download.</p>
+    <p id="mirror-status" class="fine">Camera is off. Start it to mirror. If pose tracking loads, a skeleton follows you on the clone side; otherwise the clone side is a styled mirror of your feed. Recordings are drawn from the clone view — clone feed, pose dots and the TwinVisit watermark, burned into every frame with no off switch, are in the file you download.</p>
     <div class="row">
       <button id="mirror-start" class="btn primary">Start camera</button>
       <button id="mirror-record" class="btn" disabled>Record session</button>
@@ -206,7 +206,7 @@
     <div id="mirror-playback" class="hidden">
       <h2>Session recording (on this device only)</h2>
       <video id="mirror-recording" controls playsinline></video>
-      <a id="mirror-download" class="btn" download="clonemelive-session.webm">Download recording</a>
+      <a id="mirror-download" class="btn" download="twinvisit-session.webm">Download recording</a>
     </div>
   </section>
 
@@ -219,7 +219,7 @@
     <div id="talk-stage" class="talk-stage">
       <div id="talk-avatar" class="talk-avatar"><div class="mouth"></div></div>
       <p id="talk-caption" class="talk-caption">Your clone is ready.</p>
-      <span class="watermark">CloneMe Live</span>
+      <span class="watermark">TwinVisit</span>
     </div>
     <p class="fine">Your clone speaks the language you pick below — or, on Auto, the language it detects in what you type — using this device's voice for that language, at this clone's pitch and speed settings — not your own cloned voice yet. Which voices are available depends on your device; if no voice matches the language, the device's default voice is used with the language still set. Speaking in your own cloned voice, in any language, arrives with the voice-cloning step.</p>
     <label>Language
@@ -382,7 +382,7 @@
           <div id="room-clone-figure" class="talk-avatar hidden"><div class="mouth"></div></div>
           <span class="pane-label">Your Clone</span>
           <span class="ai-badge">AI Twin</span>
-          <span class="watermark">CloneMe Live</span>
+          <span class="watermark">TwinVisit</span>
         </div>
         <div class="pane">
           <video id="room-you-video" autoplay playsinline muted></video>
@@ -584,7 +584,7 @@
       <h2>How long it is kept</h2>
       <p>Until you delete it. Deleting a clone removes that clone, its talk lines and its voice sample file. Deleting your account removes everything — every row and every file. There is no other retention period and no backup copy is kept by the app itself. Inside the database file, deletion is thorough: secure deletion is on (deleted content is zeroed, not left in free pages) and the write-ahead log is checkpointed after a deletion, so deleted data does not linger there as far as the database engine allows.</p>
       <h2>The watermark</h2>
-      <p>Every recording — mirror sessions and the consent camera recording alike — carries the CloneMe Live watermark burned into the picture itself — a solid mark in the corner, a mark across the centre over the clone, and the name tiled faintly across the whole frame — painted into every frame while it records, so no single crop can strip every mark. It is always on, with no off switch: nothing in the app — no setting, no account option — can turn it off, hide it, or produce a recording without it, and a browser that cannot record the marked view is refused rather than allowed to record unmarked. Honestly stated: this stops removal through the app and casual cropping; it cannot stop a determined person editing video in outside software, and this notice does not claim that.</p>
+      <p>Every recording — mirror sessions and the consent camera recording alike — carries the TwinVisit watermark burned into the picture itself — a solid mark in the corner, a mark across the centre over the clone, and the name tiled faintly across the whole frame — painted into every frame while it records, so no single crop can strip every mark. It is always on, with no off switch: nothing in the app — no setting, no account option — can turn it off, hide it, or produce a recording without it, and a browser that cannot record the marked view is refused rather than allowed to record unmarked. Honestly stated: this stops removal through the app and casual cropping; it cannot stop a determined person editing video in outside software, and this notice does not claim that.</p>
       <h2>Who can see it</h2>
       <p>Only you, signed in to your account. Clones, samples and talk lines are checked against your account on every request; another account gets a refusal, not your data. Nothing is sold or shared, and your voice sample is used only for your own clone.</p>
       <h2>Consent and age</h2>

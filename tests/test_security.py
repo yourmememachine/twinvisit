@@ -1,4 +1,4 @@
-"""Security battery for CloneMe Live: attack tests for auth abuse,
+"""Security battery for TwinVisit: attack tests for auth abuse,
 injection, cross-site scripting, access control, file handling,
 web hardening, and consent/age bypasses. Every test here is an
 attack that must FAIL. Run with the rest of the suite:
@@ -19,8 +19,8 @@ SQLI = ["' OR '1'='1", "' OR 1=1 --", "'; DROP TABLE users; --", "' UNION SELECT
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("CLONEMELIVE_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setenv("CLONEMELIVE_MAIL_MODE", "capture")
+    monkeypatch.setenv("TWINVISIT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("TWINVISIT_MAIL_MODE", "capture")
     from app import db, mailer, ratelimit
     ratelimit.reset()
     mailer.outbox.clear()
@@ -92,7 +92,7 @@ def test_token_tampering_and_fixation_fail(client):
 
 
 def test_forwarded_for_rotation_cannot_multiply_register_limit(client, monkeypatch):
-    monkeypatch.setenv("CLONEMELIVE_RL_REGISTER_GLOBAL_MAX", "3")
+    monkeypatch.setenv("TWINVISIT_RL_REGISTER_GLOBAL_MAX", "3")
     for i in range(3):
         res = client.post(
             "/api/auth/register",
@@ -240,7 +240,7 @@ def test_unbounded_fields_capped(client):
 
 
 def test_clone_quota_holds_under_parallel_requests(client, tmp_path, monkeypatch):
-    monkeypatch.setenv("CLONEMELIVE_MAX_CLONES_PER_USER", "3")
+    monkeypatch.setenv("TWINVISIT_MAX_CLONES_PER_USER", "3")
     token = _register(client)
     _make_clone(client, token, "Seed 1")
     _make_clone(client, token, "Seed 2")

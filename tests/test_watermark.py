@@ -1,9 +1,9 @@
-"""Watermark-hardening tests for CloneMe Live.
+"""Watermark-hardening tests for TwinVisit.
 
 The owner's rule: in any case the watermark should not be deleted.
 These tests pin the code so it stays true:
 
-- the frame painter paints the "CloneMe Live" watermark into every
+- the frame painter paints the "TwinVisit" watermark into every
   recorded frame in three placements (solid corner mark, centre mark
   over the clone figure, faint diagonal tiling), from one painter
   function that takes no options and has no branch that can skip a
@@ -137,7 +137,7 @@ def test_frontend_reads_no_query_flags_and_storage_is_token_only():
     # stored flag can reach the painter from there either. Every
     # localStorage call must be one of the two preference calls,
     # and the painter itself consults no storage (checked above).
-    assert 'const CONN_MODE_KEY = "clonemelive_conn_mode";' in JS
+    assert 'const CONN_MODE_KEY = "twinvisit_conn_mode";' in JS
     ls_calls = re.findall(r"localStorage\.\w+\([^)]*\)", JS)
     assert ls_calls, "the connection-mode preference must use localStorage"
     for call in ls_calls:
@@ -155,12 +155,12 @@ def test_frontend_reads_no_query_flags_and_storage_is_token_only():
             r"sessionStorage\.(?:setItem\(TOKEN_KEY, token"
             r"|getItem\(TOKEN_KEY"
             r"|removeItem\(TOKEN_KEY)\)", call), call
-    assert 'const TOKEN_KEY = "clonemelive_token";' in JS
+    assert 'const TOKEN_KEY = "twinvisit_token";' in JS
 
 
 def test_api_has_no_watermark_field(tmp_path, monkeypatch):
-    monkeypatch.setenv("CLONEMELIVE_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setenv("CLONEMELIVE_MAIL_MODE", "capture")
+    monkeypatch.setenv("TWINVISIT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("TWINVISIT_MAIL_MODE", "capture")
     from fastapi.testclient import TestClient
     from app import db, mailer, ratelimit
     ratelimit.reset()
@@ -224,7 +224,7 @@ def test_unmarked_recording_is_refused_with_the_reason_shown():
 def test_download_is_built_only_from_recorded_canvas_chunks():
     # One session download name, fed by the recorded chunks of the
     # canvas stream — no second path re-saves or exports the feed.
-    assert JS.count("clonemelive-session.") == 1
+    assert JS.count("twinvisit-session.") == 1
     assert "new Blob(state.recordedChunks" in JS
     assert '$("mirror-recording").src = url' in JS
     assert '$("mirror-download")' in JS
@@ -285,7 +285,7 @@ def test_consent_download_built_only_from_painted_canvas_chunks():
     region = _consent_region()
     # One consent download name, fed by the chunks recorded from the
     # painted canvas stream — no second path saves the raw feed.
-    assert JS.count("clonemelive-consent.") == 1
+    assert JS.count("twinvisit-consent.") == 1
     assert "new Blob(chunks" in region
     assert "consentDrawing = true;" in region
     assert "drawConsentFrame();" in region

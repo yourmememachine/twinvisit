@@ -1,4 +1,4 @@
-"""Email delivery for CloneMe Live's one-time codes.
+"""Email delivery for TwinVisit's one-time codes.
 
 Two real modes, chosen by environment — no paid service, no
 third-party account, nothing but the standard library:
@@ -14,7 +14,7 @@ third-party account, nothing but the standard library:
 
 A third mode, "capture", exists only for the test suite: codes are
 appended to the in-process `outbox` list instead of being sent.
-Select a mode explicitly with CLONEMELIVE_MAIL_MODE=smtp|log|capture.
+Select a mode explicitly with TWINVISIT_MAIL_MODE=smtp|log|capture.
 
 A code is NEVER returned in an API response, an error message, or
 any frontend state, in any mode — it only ever travels by email
@@ -26,7 +26,7 @@ import smtplib
 import ssl
 from email.message import EmailMessage
 
-_log = logging.getLogger("clonemelive")
+_log = logging.getLogger("twinvisit")
 
 # Capture-mode deliveries (tests only). Entries are dicts with
 # "to", "code" and "purpose" keys. Never populated in smtp/log mode.
@@ -38,7 +38,7 @@ class MailDeliveryError(Exception):
 
 
 def mode() -> str:
-    forced = os.environ.get("CLONEMELIVE_MAIL_MODE", "").strip().lower()
+    forced = os.environ.get("TWINVISIT_MAIL_MODE", "").strip().lower()
     if forced in ("smtp", "log", "capture"):
         return forced
     return "smtp" if os.environ.get("SMTP_HOST") else "log"
@@ -46,18 +46,18 @@ def mode() -> str:
 
 def _message(to_email: str, code: str, purpose: str) -> EmailMessage:
     if purpose == "signup":
-        subject = "Your CloneMe Live sign-up code"
+        subject = "Your TwinVisit sign-up code"
         action = "finish creating your account"
     else:
-        subject = "Your CloneMe Live password reset code"
+        subject = "Your TwinVisit password reset code"
         action = "reset your password"
     msg = EmailMessage()
     msg["Subject"] = subject
-    msg["From"] = os.environ.get("SMTP_FROM", "CloneMe Live <no-reply@localhost>")
+    msg["From"] = os.environ.get("SMTP_FROM", "TwinVisit <no-reply@localhost>")
     msg["To"] = to_email
     msg.set_content(
         f"Your code is: {code}\n\n"
-        f"Type it into CloneMe Live to {action}. "
+        f"Type it into TwinVisit to {action}. "
         "The code expires in 10 minutes and can be tried only a few times.\n\n"
         "If you did not ask for this code, you can ignore this email — "
         "nothing changes on any account without the code.\n"

@@ -1,4 +1,4 @@
-"""Local accounts for CloneMe Live.
+"""Local accounts for TwinVisit.
 
 Passwords are stored as salted PBKDF2-SHA256 hashes at 600,000
 iterations (hashes written by the first release, at 200,000
@@ -6,7 +6,7 @@ iterations with no round count stored, still verify). Sessions are
 random bearer tokens; only the token hash is stored, and every
 session carries an expiry — an expired token is rejected and removed.
 Session lifetime defaults to 7 days and can be tuned with
-CLONEMELIVE_SESSION_TTL_DAYS.
+TWINVISIT_SESSION_TTL_DAYS.
 """
 import hashlib
 import hmac
@@ -24,7 +24,7 @@ _LEGACY_ROUNDS = 200_000
 
 def _session_ttl_days() -> float:
     try:
-        return float(os.environ.get("CLONEMELIVE_SESSION_TTL_DAYS", "7"))
+        return float(os.environ.get("TWINVISIT_SESSION_TTL_DAYS", "7"))
     except ValueError:
         return 7.0
 

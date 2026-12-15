@@ -1,4 +1,4 @@
-# Privacy notice — CloneMe Live
+# Privacy notice — TwinVisit
 
 This is the same notice shown in the app (Privacy view). It describes
 exactly what this build stores, in plain language.
@@ -54,7 +54,7 @@ database engine allows.
 ## The watermark
 
 Every recording — mirror sessions and the consent camera recording
-alike — carries the CloneMe Live watermark
+alike — carries the TwinVisit watermark
 burned into the picture itself: a solid, clearly legible mark in a
 bottom corner, a semi-transparent mark across the centre over the
 clone figure, and the name tiled faintly at an angle across the

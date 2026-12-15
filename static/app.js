@@ -1,5 +1,5 @@
 "use strict";
-/* CloneMe Live frontend. No build step. Recordings made here stay on
+/* TwinVisit frontend. No build step. Recordings made here stay on
    this device; the API only stores clone profiles, talk line text,
    and the consent-phrase voice sample recorded in the browser.
    The session token is kept in the tab's session storage (never
@@ -35,7 +35,7 @@ const state = {
    is kept in local storage under its own key, CONN_MODE_KEY, so
    the setting survives a reload. It holds nothing but that one
    word — no token, no account data, nothing personal. */
-const TOKEN_KEY = "clonemelive_token";
+const TOKEN_KEY = "twinvisit_token";
 
 function saveToken(token) {
   state.token = token;
@@ -397,7 +397,7 @@ $("consent-rec-btn").addEventListener("click", () => {
     } catch (e) { stream = null; }
   }
   if (!stream) {
-    $("create-error-2").textContent = "Recording is off in this browser: it cannot record the marked consent view, and CloneMe Live never records without the watermark burned in. Try a current Safari or Chrome.";
+    $("create-error-2").textContent = "Recording is off in this browser: it cannot record the marked consent view, and TwinVisit never records without the watermark burned in. Try a current Safari or Chrome.";
     return;
   }
   const { rec, mime } = makeRecorder(stream, "video");
@@ -409,7 +409,7 @@ $("consent-rec-btn").addEventListener("click", () => {
     const ext = extForMime(mime, "webm");
     const url = URL.createObjectURL(new Blob(chunks, { type: mime || "video/webm" }));
     const a = document.createElement("a");
-    a.href = url; a.download = "clonemelive-consent." + ext; a.textContent = "Download your consent recording";
+    a.href = url; a.download = "twinvisit-consent." + ext; a.textContent = "Download your consent recording";
     a.className = "btn small";
     $("create-step-2").appendChild(a);
     $("consent-rec-btn").textContent = "Record again";
@@ -560,7 +560,7 @@ const recordCanvas = document.createElement("canvas");
 recordCanvas.width = 960; recordCanvas.height = 720;
 let recordDrawing = false;
 
-/* Paints the "CloneMe Live" watermark into a frame in three places,
+/* Paints the "TwinVisit" watermark into a frame in three places,
    so no single crop can strip every mark:
    (b) a low-opacity diagonal tiling across the whole frame,
    (c) a semi-transparent mark across the centre, over the clone
@@ -570,7 +570,7 @@ let recordDrawing = false;
    This function takes no options and has no branch that skips a
    mark: if it runs, all three marks are in the frame. */
 function paintWatermark(ctx, W, H) {
-  const label = "CloneMe Live";
+  const label = "TwinVisit";
   // (b) diagonal tiled repetition across the frame.
   ctx.save();
   ctx.globalAlpha = 0.13;
@@ -653,7 +653,7 @@ $("mirror-record").addEventListener("click", () => {
     } catch (e) { stream = null; }
   }
   if (!stream) {
-    $("mirror-status").textContent = "Recording is off in this browser: it cannot record the marked clone view, and CloneMe Live never records without the watermark burned in. Try a current Safari or Chrome.";
+    $("mirror-status").textContent = "Recording is off in this browser: it cannot record the marked clone view, and TwinVisit never records without the watermark burned in. Try a current Safari or Chrome.";
     return;
   }
   const made = makeRecorder(stream, "video");
@@ -668,7 +668,7 @@ $("mirror-record").addEventListener("click", () => {
     $("mirror-recording").src = url;
     const dl = $("mirror-download");
     dl.href = url;
-    dl.setAttribute("download", "clonemelive-session." + ext);
+    dl.setAttribute("download", "twinvisit-session." + ext);
     $("mirror-playback").classList.remove("hidden");
     $("mirror-record").textContent = "Record session";
   };
@@ -676,7 +676,7 @@ $("mirror-record").addEventListener("click", () => {
   drawRecordFrame();
   state.recorder.start();
   $("mirror-record").textContent = "Stop recording";
-  $("mirror-status").textContent = "Recording the clone view — the CloneMe Live watermark is burned into every frame and cannot be turned off.";
+  $("mirror-status").textContent = "Recording the clone view — the TwinVisit watermark is burned into every frame and cannot be turned off.";
 });
 
 /* ---------- talk ---------- */
@@ -871,7 +871,7 @@ $("talk-export").addEventListener("click", async () => {
     const text = await api("/api/clones/" + sel.value + "/talks/export");
     const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
     const a = document.createElement("a");
-    a.href = url; a.download = "clonemelive-talks.txt"; a.click();
+    a.href = url; a.download = "twinvisit-talks.txt"; a.click();
     URL.revokeObjectURL(url);
   } catch (e) { $("talk-error").textContent = e.message; }
 });
@@ -1242,7 +1242,7 @@ $("vault-export").addEventListener("click", async () => {
     const data = await api("/api/vault/export");
     const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
     const a = document.createElement("a");
-    a.href = url; a.download = "clonemelive-vault.json"; a.click();
+    a.href = url; a.download = "twinvisit-vault.json"; a.click();
     URL.revokeObjectURL(url);
   } catch (e) { $("export-error").textContent = e.message; }
 });
@@ -1371,7 +1371,7 @@ $("tr-say").addEventListener("click", async () => {
    local-storage entry in the app, holding nothing but the word
    full, light or voice. The sign-in token is never stored here
    (see the token helpers at the top of this file). */
-const CONN_MODE_KEY = "clonemelive_conn_mode";
+const CONN_MODE_KEY = "twinvisit_conn_mode";
 const CONN_MODES = ["full", "light", "voice"];
 
 function savedConnMode() {

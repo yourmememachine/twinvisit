@@ -1,1 +1,1 @@
-"""CloneMe Live application package."""
+"""TwinVisit application package."""

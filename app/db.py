@@ -1,4 +1,4 @@
-"""SQLite storage for CloneMe Live (standard library only).
+"""SQLite storage for TwinVisit (standard library only).
 
 One database file holds users, sessions, clones and talk lines.
 Voice sample files live on disk under the data directory, one folder
@@ -215,7 +215,7 @@ _MIGRATIONS = {
 
 
 def data_dir() -> Path:
-    root = Path(os.environ.get("CLONEMELIVE_DATA_DIR", "data"))
+    root = Path(os.environ.get("TWINVISIT_DATA_DIR", "data"))
     root.mkdir(parents=True, exist_ok=True)
     return root
 

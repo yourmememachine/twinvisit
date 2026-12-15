@@ -1,4 +1,4 @@
-"""Round-1 foundation tests for CloneMe Live: connections (the
+"""Round-1 foundation tests for TwinVisit: connections (the
 owner's circle), shared relationship memory + ask-my-clone, time
 capsules, and the family vault + safe-word. Run with the rest of
 the suite: .venv/bin/python -m pytest -q"""
@@ -17,8 +17,8 @@ PW2 = "otherpassword456"
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("CLONEMELIVE_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setenv("CLONEMELIVE_MAIL_MODE", "capture")
+    monkeypatch.setenv("TWINVISIT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("TWINVISIT_MAIL_MODE", "capture")
     from app import db, mailer, ratelimit
     ratelimit.reset()
     mailer.outbox.clear()
@@ -167,7 +167,7 @@ def test_connection_third_party_sees_nothing(client):
 
 
 def test_connection_request_rate_limit(client, monkeypatch):
-    monkeypatch.setenv("CLONEMELIVE_RL_CONN_REQUEST_USER_MAX", "3")
+    monkeypatch.setenv("TWINVISIT_RL_CONN_REQUEST_USER_MAX", "3")
     a_tok, _ = _register(client, "a@example.com")
     for i in range(3):
         _register(client, f"u{i}@example.com")
@@ -512,7 +512,7 @@ def test_safeword_pass_expires_and_attempts_limited(client, monkeypatch):
     from app.main import check_conversation_pass
     assert check_conversation_pass(good["pass_token"], b_id, clone["id"]) is False
     # Attempt limit: 5 tries per member per clone in the window.
-    monkeypatch.setenv("CLONEMELIVE_RL_SAFEWORD_VERIFY_USER_MAX", "3")
+    monkeypatch.setenv("TWINVISIT_RL_SAFEWORD_VERIFY_USER_MAX", "3")
     from app import ratelimit
     ratelimit.reset()
     codes = [

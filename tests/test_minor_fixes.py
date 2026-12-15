@@ -17,8 +17,8 @@ WAV_BYTES = b"RIFF" + (36).to_bytes(4, "little") + b"WAVEfmt " + b"\x10\x00\x00\
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("CLONEMELIVE_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setenv("CLONEMELIVE_MAIL_MODE", "capture")
+    monkeypatch.setenv("TWINVISIT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("TWINVISIT_MAIL_MODE", "capture")
     monkeypatch.delenv("WEB_CONCURRENCY", raising=False)
     monkeypatch.delenv("UVICORN_WORKERS", raising=False)
     from app import db, mailer, ratelimit
@@ -121,7 +121,7 @@ def test_deleted_clone_data_not_in_db_or_wal(client, tmp_path):
 
 def test_one_worker_guard_states_assumption(caplog):
     from app import main
-    with caplog.at_level("WARNING", logger="clonemelive"):
+    with caplog.at_level("WARNING", logger="twinvisit"):
         main._assert_one_worker()
     assert "ONE-WORKER" in caplog.text and "one server worker" in main.ONE_WORKER_NOTICE
 

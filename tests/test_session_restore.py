@@ -1,4 +1,4 @@
-"""Session-restore tests for CloneMe Live.
+"""Session-restore tests for TwinVisit.
 
 The bug (found on the owner's real iPhone pass): while recording
 with the camera open, iOS Safari reloaded the page under memory
@@ -53,7 +53,7 @@ def test_token_saved_on_login_and_register_verify():
     # to the one save helper — there is no third assignment path.
     assert JS.count("saveToken(out.token)") == 2
     assert "sessionStorage.setItem(TOKEN_KEY, token)" in JS
-    assert 'const TOKEN_KEY = "clonemelive_token";' in JS
+    assert 'const TOKEN_KEY = "twinvisit_token";' in JS
 
 
 def test_save_helper_keeps_page_memory_in_step():
@@ -112,7 +112,7 @@ def test_localstorage_holds_only_the_conn_mode_preference():
     # In the client, every localStorage call is one of the two
     # connection-mode preference calls, under its one key — and
     # the token key never appears in any of them.
-    assert 'const CONN_MODE_KEY = "clonemelive_conn_mode";' in JS
+    assert 'const CONN_MODE_KEY = "twinvisit_conn_mode";' in JS
     calls = re.findall(r"localStorage\.\w+\([^)]*\)", JS)
     assert calls, "the connection-mode preference must use localStorage"
     for call in calls:

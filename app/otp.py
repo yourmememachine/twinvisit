@@ -11,9 +11,9 @@ Security shape, the same for both flows:
   route layer.
 
 Timing values can be tuned with environment variables:
-CLONEMELIVE_OTP_TTL_SECONDS (600), CLONEMELIVE_OTP_MAX_ATTEMPTS (5),
-CLONEMELIVE_OTP_RESEND_COOLDOWN_SECONDS (60),
-CLONEMELIVE_PENDING_TTL_SECONDS (86400 — pending sign-ups).
+TWINVISIT_OTP_TTL_SECONDS (600), TWINVISIT_OTP_MAX_ATTEMPTS (5),
+TWINVISIT_OTP_RESEND_COOLDOWN_SECONDS (60),
+TWINVISIT_PENDING_TTL_SECONDS (86400 — pending sign-ups).
 """
 import hashlib
 import hmac
@@ -29,19 +29,19 @@ def _env_int(name: str, default: int) -> int:
 
 
 def code_ttl_seconds() -> int:
-    return _env_int("CLONEMELIVE_OTP_TTL_SECONDS", 600)
+    return _env_int("TWINVISIT_OTP_TTL_SECONDS", 600)
 
 
 def max_attempts() -> int:
-    return _env_int("CLONEMELIVE_OTP_MAX_ATTEMPTS", 5)
+    return _env_int("TWINVISIT_OTP_MAX_ATTEMPTS", 5)
 
 
 def resend_cooldown_seconds() -> int:
-    return _env_int("CLONEMELIVE_OTP_RESEND_COOLDOWN_SECONDS", 60)
+    return _env_int("TWINVISIT_OTP_RESEND_COOLDOWN_SECONDS", 60)
 
 
 def pending_ttl_seconds() -> int:
-    return _env_int("CLONEMELIVE_PENDING_TTL_SECONDS", 24 * 3600)
+    return _env_int("TWINVISIT_PENDING_TTL_SECONDS", 24 * 3600)
 
 
 def new_code() -> str:

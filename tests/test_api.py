@@ -1,4 +1,4 @@
-"""Backend API tests for CloneMe Live. Run: .venv/bin/python -m pytest -q"""
+"""Backend API tests for TwinVisit. Run: .venv/bin/python -m pytest -q"""
 import io
 import sys
 from pathlib import Path
@@ -11,8 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("CLONEMELIVE_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setenv("CLONEMELIVE_MAIL_MODE", "capture")
+    monkeypatch.setenv("TWINVISIT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("TWINVISIT_MAIL_MODE", "capture")
     from app import db, mailer, ratelimit
     ratelimit.reset()
     mailer.outbox.clear()
@@ -237,7 +237,7 @@ def test_frontend_routes_return_200(client):
         res = client.get(path)
         assert res.status_code == 200, path
     home = client.get("/").text
-    assert "CloneMe Live" in home
+    assert "TwinVisit" in home
     js = client.get("/app.js").text
     for needle in ["getUserMedia", "MediaRecorder", "speechSynthesis", "Pose"]:
         assert needle in js, needle
