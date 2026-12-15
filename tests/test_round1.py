@@ -536,3 +536,37 @@ def test_safeword_verify_open_when_none_set_and_stranger_refused(client):
     # A stranger is not in the circle at all.
     assert client.post(f"/api/clones/{clone['id']}/safe-word/verify",
                        json={"safe_word": "anything"}, headers=_h(c_tok)).status_code == 403
+
+
+# ----- account deletion with cross-user rows -----
+
+def test_delete_account_with_guest_holding_live_pass(client):
+    """Regression: a guest's conversation pass names the OWNER's
+    clone, so deleting the owner's account used to fail the
+    conversation_passes foreign key (HTTP 500) while the pass was
+    live. The account delete must clear passes by clone too."""
+    a_tok, a_id = _register(client, "a@example.com")
+    b_tok, b_id = _register(client, "b@example.com")
+    clone = _clone(client, a_tok)
+    _connect(client, a_tok, "b@example.com", b_tok)
+    client.put(f"/api/clones/{clone['id']}/safe-word",
+               json={"safe_word": "purple mango", "current_password": PW}, headers=_h(a_tok))
+    good = client.post(f"/api/clones/{clone['id']}/safe-word/verify",
+                       json={"safe_word": "purple mango"}, headers=_h(b_tok))
+    assert good.status_code == 200
+    pass_token = good.json()["pass_token"]
+    from app.main import check_conversation_pass
+    assert check_conversation_pass(pass_token, b_id, clone["id"]) is True
+    # Owner deletes the account while the guest's pass is live.
+    res = client.delete("/api/auth/me", headers=_h(a_tok))
+    assert res.status_code == 200, res.text
+    # Owner and clone are gone.
+    assert client.get("/api/auth/me", headers=_h(a_tok)).status_code == 401
+    assert _db("SELECT id FROM users WHERE id = ?", (a_id,)) == []
+    assert _db("SELECT id FROM clones WHERE id = ?", (clone["id"],)) == []
+    # The guest's pass on the owner's clone is gone with it.
+    assert _db("SELECT token_hash FROM conversation_passes WHERE clone_id = ?",
+               (clone["id"],)) == []
+    assert check_conversation_pass(pass_token, b_id, clone["id"]) is False
+    # The guest's own account is untouched.
+    assert client.get("/api/auth/me", headers=_h(b_tok)).status_code == 200

@@ -777,13 +777,29 @@ def delete_account(user: dict = Depends(auth.current_user)):
             (user["id"], user["id"]),
         )
         conn.execute("DELETE FROM capsules WHERE owner_id = ? OR recipient_id = ?", (user["id"], user["id"]))
-        conn.execute("DELETE FROM memories WHERE user_id = ?", (user["id"],))
-        conn.execute("DELETE FROM conversation_passes WHERE user_id = ?", (user["id"],))
+        # Rows are cleared by clone as well as by user: a guest's
+        # conversation pass names the OWNER's clone (clone_id), not
+        # the owner, so a user-only delete left those rows behind
+        # and the clones delete below failed its foreign key.
+        conn.execute(
+            "DELETE FROM memories WHERE user_id = ? OR clone_id IN "
+            "(SELECT id FROM clones WHERE user_id = ?)",
+            (user["id"], user["id"]),
+        )
+        conn.execute(
+            "DELETE FROM conversation_passes WHERE user_id = ? OR clone_id IN "
+            "(SELECT id FROM clones WHERE user_id = ?)",
+            (user["id"], user["id"]),
+        )
         conn.execute(
             "DELETE FROM connections WHERE requester_id = ? OR addressee_id = ?",
             (user["id"], user["id"]),
         )
-        conn.execute("DELETE FROM talks WHERE user_id = ?", (user["id"],))
+        conn.execute(
+            "DELETE FROM talks WHERE user_id = ? OR clone_id IN "
+            "(SELECT id FROM clones WHERE user_id = ?)",
+            (user["id"], user["id"]),
+        )
         conn.execute("DELETE FROM clones WHERE user_id = ?", (user["id"],))
         conn.execute("DELETE FROM sessions WHERE user_id = ?", (user["id"],))
         conn.execute("DELETE FROM password_resets WHERE user_id = ?", (user["id"],))
