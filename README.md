@@ -103,6 +103,39 @@ Home on the web (not yet purchased): clonemelive.com — see DEPLOY.md.
   whole account: every row and every file is removed.
 - **Privacy** — the in-app Privacy view and PRIVACY.md state what is
   stored, why, how long (until you delete it), and how to delete it.
+- **My Circle (connections)** — you invite one person at a time by
+  their exact account email (there is no search or browse surface);
+  they accept or decline; either side can remove the connection at
+  any time. Only an *accepted* connection can ever interact with
+  your clone — every circle-gated feature checks the same
+  server-side `are_connected` helper.
+- **Memory (per clone)** — save what makes the clone talk like you:
+  stories, Q&A pairs, phrases and inside jokes, milestones, voice
+  notes (which only *point at* an existing voice sample — there is
+  no new upload path) and photo notes (a caption). Memories are
+  private to you. A per-clone switch, **off by default**, lets your
+  accepted connections read that clone's Q&A and story entries —
+  nothing else, and nobody outside your circle.
+- **Ask my clone** — ask a question and a matching saved Q&A entry
+  is the answer, spoken in the language saved with that entry.
+  Matching is simple keyword overlap, done in-house; when nothing
+  matches, the clone says "I haven't saved an answer for that yet."
+- **Time Capsule** — schedule a message or call reminder from a
+  clone to one accepted connection, or to your whole circle, for a
+  future moment (stored in UTC; your timezone offset is accepted
+  with it). It appears in the recipient's in-app "For you" inbox
+  when its time arrives — never before — and fetching marks it
+  delivered for that recipient. Editable until delivered.
+- **Family Vault** — a privacy-lock panel recording your
+  timestamped attestation that your samples and memories are never
+  used to train anything, plus a one-click JSON export of everything
+  that is yours (clones, memories, capsules, talk lines), available
+  only to you.
+- **Family safe-word** — one safe-word per clone, stored only as a
+  PBKDF2 hash (the same treatment as a password), changeable or
+  removable only with your account password. An accepted connection
+  must type the word before talking with that clone; a correct word
+  earns a conversation pass that expires in 15 minutes.
 
 ## Honest scope
 
@@ -124,6 +157,20 @@ Home on the web (not yet purchased): clonemelive.com — see DEPLOY.md.
   voice samples, capped at 5 MB of audio per clone, plus small profile
   and talk-line rows in a SQLite database. Going live does not mean
   paying for bulk video storage; see the cost model in DEPLOY.md.
+- **Time capsules are delivered in-app only.** Nothing is emailed,
+  pushed or sent anywhere else in this round; the recipient sees a
+  capsule when they open their inbox after its time arrives.
+- **The vault is a privacy lock, not an encryption product.** Your
+  data is stored as the rest of the app stores it — behind your
+  account and its access checks — and is never used to train
+  anything. The app does not add its own encryption layer, and no
+  page claims it does. A safe-word is a shared family secret check:
+  anyone who knows the word passes it, so it is a family check, not
+  proof of identity.
+- **Connection requests reveal one thing:** asking for an exact
+  email that has no account answers "no account with that email",
+  the same documented trade-off as sign-up's 409. There is no way
+  to list, search or browse accounts.
 - Pose tracking loads from a public CDN at runtime. Offline, Mirror
   Mode falls back to the styled mirror feed.
 - This is a local-first build: one server process, one SQLite file,

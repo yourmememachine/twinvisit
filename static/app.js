@@ -66,13 +66,15 @@ async function api(path, options = {}) {
 }
 
 function show(view) {
-  ["auth", "home", "create", "mirror", "talk", "clones", "privacy"].forEach((v) => {
+  ["auth", "home", "create", "mirror", "talk", "clones", "privacy", "connections", "settings"].forEach((v) => {
     $("view-" + v).classList.toggle("hidden", v !== view);
   });
   window.scrollTo(0, 0);
   if (view === "clones") loadClones().then(renderCloneList);
   if (view === "mirror" || view === "talk") loadClones().then(fillCloneSelects);
   if (view === "talk") loadClones().then(() => renderTalkHistory());
+  if (view === "connections") { loadConnections(); loadInbox(); }
+  if (view === "settings") loadVault();
 }
 
 document.querySelectorAll("[data-go]").forEach((btn) => {
@@ -291,9 +293,15 @@ function renderCloneList() {
     del.addEventListener("click", async () => {
       if (!confirm("Delete this clone and its saved files?")) return;
       await api("/api/clones/" + c.id, { method: "DELETE" });
+      if (detailCloneId === c.id) { detailCloneId = null; $("clone-detail").classList.add("hidden"); }
       loadClones().then(renderCloneList);
     });
-    li.append(wrap, del);
+    const manage = document.createElement("button");
+    manage.className = "btn small"; manage.textContent = "Memory, capsules & safe-word";
+    manage.addEventListener("click", () => selectDetailClone(c));
+    const actions = document.createElement("span");
+    actions.append(manage, " ", del);
+    li.append(wrap, actions);
     list.appendChild(li);
   });
 }
@@ -860,6 +868,377 @@ $("talk-export").addEventListener("click", async () => {
     a.href = url; a.download = "clonemelive-talks.txt"; a.click();
     URL.revokeObjectURL(url);
   } catch (e) { $("talk-error").textContent = e.message; }
+});
+
+/* ---------- connections, memory, capsules, vault ---------- */
+/* The circle is the owner's chosen people. Everything in this
+   section is gated server-side on an accepted connection; the UI
+   only shows what the API returns. Safe-word passes live in page
+   memory only and expire server-side in about 15 minutes. */
+state.circle = [];
+state.passes = {};
+let detailCloneId = null;
+
+function fillLanguageSelect(sel, withEmpty) {
+  sel.innerHTML = "";
+  if (withEmpty) {
+    const opt = document.createElement("option");
+    opt.value = ""; opt.textContent = "—";
+    sel.appendChild(opt);
+  }
+  TALK_LANGUAGES.forEach(([code, name]) => {
+    const opt = document.createElement("option");
+    opt.value = code; opt.textContent = name;
+    sel.appendChild(opt);
+  });
+}
+fillLanguageSelect($("mem-language"), true);
+fillLanguageSelect($("cap-language"), false);
+$("cap-language").value = "en-US";
+
+function personLabel(p) {
+  if (!p) return "Unknown account";
+  return (p.display_name ? p.display_name + " — " : "") + p.email;
+}
+
+/* ----- connections ----- */
+async function loadConnections() {
+  try {
+    const out = await api("/api/connections");
+    state.circle = out.circle;
+    const incoming = $("conn-incoming"), circle = $("conn-circle"), outgoing = $("conn-outgoing");
+    [incoming, circle, outgoing].forEach((l) => { l.innerHTML = ""; });
+    if (!out.incoming.length) emptyItem(incoming, "No requests waiting.");
+    out.incoming.forEach((c) => {
+      const li = document.createElement("li");
+      const span = document.createElement("span"); span.textContent = personLabel(c.other) + " wants to join your circle";
+      const accept = document.createElement("button"); accept.className = "btn small"; accept.textContent = "Accept";
+      accept.addEventListener("click", async () => { await api("/api/connections/" + c.id + "/accept", { method: "POST" }); loadConnections(); });
+      const decline = document.createElement("button"); decline.className = "btn small ghost"; decline.textContent = "Decline";
+      decline.addEventListener("click", async () => { await api("/api/connections/" + c.id + "/decline", { method: "POST" }); loadConnections(); });
+      const actions = document.createElement("span"); actions.append(accept, " ", decline);
+      li.append(span, actions);
+      incoming.appendChild(li);
+    });
+    if (!out.circle.length) emptyItem(circle, "Your circle is empty. Invite someone above.");
+    out.circle.forEach((c) => {
+      const li = document.createElement("li");
+      const span = document.createElement("span"); span.textContent = personLabel(c.other);
+      const remove = document.createElement("button"); remove.className = "btn small"; remove.textContent = "Remove";
+      remove.addEventListener("click", async () => {
+        if (!confirm("Remove this person from your circle? Their access stops at once.")) return;
+        await api("/api/connections/" + c.id, { method: "DELETE" });
+        loadConnections();
+      });
+      li.append(span, remove);
+      circle.appendChild(li);
+    });
+    if (!out.outgoing.length) emptyItem(outgoing, "No requests sent.");
+    out.outgoing.forEach((c) => {
+      const li = document.createElement("li");
+      const span = document.createElement("span"); span.textContent = "Waiting on " + personLabel(c.other);
+      const cancel = document.createElement("button"); cancel.className = "btn small ghost"; cancel.textContent = "Cancel";
+      cancel.addEventListener("click", async () => { await api("/api/connections/" + c.id, { method: "DELETE" }); loadConnections(); });
+      li.append(span, cancel);
+      outgoing.appendChild(li);
+    });
+    const ownerSel = $("shared-owner");
+    ownerSel.innerHTML = "";
+    out.circle.forEach((c) => {
+      if (!c.other) return;
+      const opt = document.createElement("option");
+      opt.value = c.other.id; opt.textContent = personLabel(c.other);
+      ownerSel.appendChild(opt);
+    });
+    fillCapsuleRecipients();
+  } catch (e) { $("conn-error").textContent = e.message; }
+}
+
+$("conn-send").addEventListener("click", async () => {
+  $("conn-error").textContent = "";
+  try {
+    await api("/api/connections", { method: "POST", body: { email: $("conn-email").value } });
+    $("conn-email").value = "";
+    loadConnections();
+  } catch (e) { $("conn-error").textContent = e.message; }
+});
+
+function fillCapsuleRecipients() {
+  const sel = $("cap-recipient");
+  if (!sel) return;
+  sel.innerHTML = "";
+  const all = document.createElement("option");
+  all.value = ""; all.textContent = "My whole circle";
+  sel.appendChild(all);
+  (state.circle || []).forEach((c) => {
+    if (!c.other) return;
+    const opt = document.createElement("option");
+    opt.value = c.other.id; opt.textContent = personLabel(c.other);
+    sel.appendChild(opt);
+  });
+}
+
+/* ----- shared clones + safe-word + ask (as a circle member) ----- */
+$("shared-load").addEventListener("click", async () => {
+  $("shared-error").textContent = "";
+  const list = $("shared-list");
+  list.innerHTML = "";
+  const ownerId = $("shared-owner").value;
+  if (!ownerId) { $("shared-error").textContent = "Your circle is empty."; return; }
+  try {
+    const out = await api("/api/users/" + ownerId + "/shared-clones");
+    if (!out.clones.length) emptyItem(list, "This person has not shared any clone memory with their circle.");
+    out.clones.forEach((c) => {
+      const li = document.createElement("li");
+      const wrap = document.createElement("span");
+      const strong = document.createElement("strong"); strong.textContent = c.name;
+      wrap.append(strong);
+      const controls = document.createElement("span");
+      if (c.safe_word_set) {
+        const word = document.createElement("input");
+        word.type = "text"; word.placeholder = "Family safe-word"; word.maxLength = 80;
+        const unlock = document.createElement("button");
+        unlock.className = "btn small"; unlock.textContent = "Unlock asking";
+        unlock.addEventListener("click", async () => {
+          $("shared-error").textContent = "";
+          try {
+            const res = await api("/api/clones/" + c.id + "/safe-word/verify", { method: "POST", body: { safe_word: word.value } });
+            state.passes[c.id] = res.pass_token;
+            alert("Safe-word accepted. You can ask this clone for about 15 minutes.");
+          } catch (e) { $("shared-error").textContent = e.message; }
+        });
+        controls.append(word, " ", unlock, " ");
+      }
+      const q = document.createElement("input");
+      q.type = "text"; q.placeholder = "Ask this clone a question"; q.maxLength = 500;
+      const ask = document.createElement("button");
+      ask.className = "btn small"; ask.textContent = "Ask";
+      const answer = document.createElement("p");
+      ask.addEventListener("click", async () => {
+        $("shared-error").textContent = "";
+        try {
+          const res = await api("/api/clones/" + c.id + "/ask", {
+            method: "POST",
+            body: { question: q.value, pass_token: state.passes[c.id] || null },
+          });
+          answer.textContent = res.answer;
+          await speak(res.answer, c, res.language);
+        } catch (e) { $("shared-error").textContent = e.message; }
+      });
+      controls.append(q, " ", ask);
+      li.append(wrap, controls, answer);
+      list.appendChild(li);
+    });
+  } catch (e) { $("shared-error").textContent = e.message; }
+});
+
+/* ----- capsule inbox (recipient view) ----- */
+async function loadInbox() {
+  const list = $("inbox-list");
+  if (!list) return;
+  list.innerHTML = "";
+  try {
+    const out = await api("/api/capsules/inbox");
+    if (!out.capsules.length) { emptyItem(list, "Nothing has arrived for you yet."); return; }
+    out.capsules.forEach((c) => {
+      const li = document.createElement("li");
+      const span = document.createElement("span");
+      const from = c.from ? personLabel(c.from) : "Your circle";
+      span.textContent = (c.kind === "call_reminder" ? "Call reminder" : "Message") + " from " + from +
+        (c.clone_name ? " (" + c.clone_name + ")" : "") + ": " + c.text;
+      li.appendChild(span);
+      list.appendChild(li);
+    });
+  } catch (e) { $("inbox-error").textContent = e.message; }
+}
+$("inbox-load").addEventListener("click", loadInbox);
+
+/* ----- clone detail: share toggle, memory, capsules, safe-word ----- */
+async function selectDetailClone(c) {
+  detailCloneId = c.id;
+  $("clone-detail").classList.remove("hidden");
+  $("detail-title").textContent = c.name + " — memory, capsules & safe-word";
+  $("detail-share").checked = !!c.share_memory;
+  $("detail-error").textContent = "";
+  $("safeword-state").textContent = c.safe_word_set ? "A safe-word is set for this clone." : "No safe-word is set for this clone.";
+  await loadConnections();
+  await loadMemories();
+  await loadCapsules();
+}
+
+$("detail-share").addEventListener("change", async () => {
+  if (!detailCloneId) return;
+  try {
+    const out = await api("/api/clones/" + detailCloneId, {
+      method: "PATCH",
+      body: { share_memory: $("detail-share").checked },
+    });
+    const c = state.clones.find((x) => x.id === detailCloneId);
+    if (c) c.share_memory = out.share_memory;
+    $("detail-error").textContent = "";
+  } catch (e) {
+    $("detail-error").textContent = e.message;
+    $("detail-share").checked = !$("detail-share").checked;
+  }
+});
+
+async function loadMemories() {
+  const list = $("mem-list");
+  list.innerHTML = "";
+  if (!detailCloneId) return;
+  try {
+    const out = await api("/api/clones/" + detailCloneId + "/memories");
+    if (!out.memories.length) { emptyItem(list, "No memories saved yet."); return; }
+    out.memories.forEach((m) => {
+      const li = document.createElement("li");
+      const span = document.createElement("span");
+      let text = "[" + m.kind + "] ";
+      if (m.kind === "qa") text += m.question + " → " + m.answer;
+      else if (m.kind === "milestone") text += m.title + (m.event_date ? " (" + m.event_date + ")" : "") + (m.body ? " — " + m.body : "");
+      else if (m.kind === "voice_note") text += "Voice note — points at a saved voice sample";
+      else text += (m.title ? m.title + " — " : "") + m.body;
+      if (m.language) text += " (" + m.language + ")";
+      span.textContent = text;
+      const del = document.createElement("button");
+      del.className = "btn small"; del.textContent = "Delete";
+      del.addEventListener("click", async () => { await api("/api/memories/" + m.id, { method: "DELETE" }); loadMemories(); });
+      li.append(span, del);
+      list.appendChild(li);
+    });
+  } catch (e) { $("mem-error").textContent = e.message; }
+}
+
+$("mem-add").addEventListener("click", async () => {
+  $("mem-error").textContent = "";
+  if (!detailCloneId) return;
+  const kind = $("mem-kind").value;
+  const body = {
+    kind,
+    title: $("mem-title").value,
+    body: $("mem-body").value,
+    question: $("mem-question").value,
+    answer: $("mem-answer").value,
+    event_date: $("mem-date").value || null,
+    language: $("mem-language").value || null,
+    voice_sample_clone_id: kind === "voice_note" ? detailCloneId : null,
+  };
+  try {
+    await api("/api/clones/" + detailCloneId + "/memories", { method: "POST", body });
+    ["mem-title", "mem-body", "mem-question", "mem-answer", "mem-date"].forEach((id) => { $(id).value = ""; });
+    loadMemories();
+  } catch (e) { $("mem-error").textContent = e.message; }
+});
+
+async function loadCapsules() {
+  const list = $("cap-list");
+  list.innerHTML = "";
+  if (!detailCloneId) return;
+  try {
+    const out = await api("/api/clones/" + detailCloneId + "/capsules");
+    if (!out.capsules.length) { emptyItem(list, "No capsules scheduled."); return; }
+    out.capsules.forEach((c) => {
+      const li = document.createElement("li");
+      const span = document.createElement("span");
+      span.textContent = (c.kind === "call_reminder" ? "Call reminder" : "Message") + " · " +
+        (c.recipient_id ? "one person" : "my circle") + " · at " + c.deliver_at_utc + " UTC" +
+        (c.delivered ? " · delivered" : " · waiting") + " — " + c.text;
+      const del = document.createElement("button");
+      del.className = "btn small"; del.textContent = "Delete";
+      del.addEventListener("click", async () => { await api("/api/capsules/" + c.id, { method: "DELETE" }); loadCapsules(); });
+      li.append(span, del);
+      list.appendChild(li);
+    });
+  } catch (e) { $("cap-error").textContent = e.message; }
+}
+
+$("cap-add").addEventListener("click", async () => {
+  $("cap-error").textContent = "";
+  if (!detailCloneId) return;
+  const when = $("cap-when").value;
+  if (!when) { $("cap-error").textContent = "Pick a delivery date and time."; return; }
+  const body = {
+    recipient_id: $("cap-recipient").value ? Number($("cap-recipient").value) : null,
+    kind: $("cap-kind").value,
+    text: $("cap-text").value,
+    language: $("cap-language").value,
+    deliver_at: when,
+    tz_offset_minutes: -new Date().getTimezoneOffset(),
+  };
+  try {
+    await api("/api/clones/" + detailCloneId + "/capsules", { method: "POST", body });
+    $("cap-text").value = "";
+    loadCapsules();
+  } catch (e) { $("cap-error").textContent = e.message; }
+});
+
+$("safeword-set").addEventListener("click", async () => {
+  $("safeword-error").textContent = "";
+  if (!detailCloneId) return;
+  try {
+    const out = await api("/api/clones/" + detailCloneId + "/safe-word", {
+      method: "PUT",
+      body: { safe_word: $("safeword-word").value, current_password: $("safeword-password").value },
+    });
+    $("safeword-state").textContent = out.safe_word_set ? "A safe-word is set for this clone." : "No safe-word is set for this clone.";
+    $("safeword-word").value = ""; $("safeword-password").value = "";
+  } catch (e) { $("safeword-error").textContent = e.message; }
+});
+
+$("safeword-remove").addEventListener("click", async () => {
+  $("safeword-error").textContent = "";
+  if (!detailCloneId) return;
+  try {
+    const out = await api("/api/clones/" + detailCloneId + "/safe-word/remove", {
+      method: "POST",
+      body: { current_password: $("safeword-password").value },
+    });
+    $("safeword-state").textContent = out.safe_word_set ? "A safe-word is set for this clone." : "No safe-word is set for this clone.";
+    $("safeword-password").value = "";
+  } catch (e) { $("safeword-error").textContent = e.message; }
+});
+
+/* ----- ask my clone (Talk view, own clone) ----- */
+$("ask-btn").addEventListener("click", async () => {
+  $("ask-error").textContent = "";
+  $("ask-answer").textContent = "";
+  const clone = cloneById($("talk-clone-select").value);
+  if (!clone) { $("ask-error").textContent = "Create and activate a clone first."; return; }
+  const question = $("ask-text").value.trim();
+  if (!question) { $("ask-error").textContent = "Type a question first."; return; }
+  try {
+    const res = await api("/api/clones/" + clone.id + "/ask", { method: "POST", body: { question } });
+    $("ask-answer").textContent = res.answer;
+    await speak(res.answer, clone, res.language);
+  } catch (e) { $("ask-error").textContent = e.message; }
+});
+
+/* ----- family vault ----- */
+async function loadVault() {
+  try {
+    const out = await api("/api/vault");
+    $("vault-state").textContent = out.no_training_attested_at
+      ? "Attestation recorded on " + out.no_training_attested_at + " (UTC). The lock is on."
+      : "No attestation recorded yet.";
+    $("vault-error").textContent = "";
+  } catch (e) { $("vault-error").textContent = e.message; }
+}
+
+$("vault-attest").addEventListener("click", async () => {
+  try {
+    await api("/api/vault/attest", { method: "POST" });
+    loadVault();
+  } catch (e) { $("vault-error").textContent = e.message; }
+});
+
+$("vault-export").addEventListener("click", async () => {
+  $("export-error").textContent = "";
+  try {
+    const data = await api("/api/vault/export");
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+    const a = document.createElement("a");
+    a.href = url; a.download = "clonemelive-vault.json"; a.click();
+    URL.revokeObjectURL(url);
+  } catch (e) { $("export-error").textContent = e.message; }
 });
 
 /* ---------- boot ---------- */

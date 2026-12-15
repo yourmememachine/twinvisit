@@ -79,15 +79,76 @@ CREATE TABLE IF NOT EXISTS password_resets (
     code_expires_at REAL NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS connections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    requester_id INTEGER NOT NULL REFERENCES users(id),
+    addressee_id INTEGER NOT NULL REFERENCES users(id),
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(requester_id, addressee_id)
+);
+CREATE TABLE IF NOT EXISTS memories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    clone_id INTEGER NOT NULL REFERENCES clones(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL DEFAULT '',
+    question TEXT NOT NULL DEFAULT '',
+    answer TEXT NOT NULL DEFAULT '',
+    language TEXT,
+    event_date TEXT,
+    voice_sample_clone_id INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS capsules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    clone_id INTEGER NOT NULL REFERENCES clones(id),
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    recipient_id INTEGER REFERENCES users(id),
+    kind TEXT NOT NULL DEFAULT 'message',
+    text TEXT NOT NULL,
+    language TEXT NOT NULL DEFAULT 'en-US',
+    deliver_at_utc TEXT NOT NULL,
+    tz_offset_minutes INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS capsule_deliveries (
+    capsule_id INTEGER NOT NULL REFERENCES capsules(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    delivered_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (capsule_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS conversation_passes (
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    clone_id INTEGER NOT NULL REFERENCES clones(id),
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 """
 
 # Columns added after the first release; applied to older databases.
 _MIGRATIONS = {
-    "users": {"age_confirmed": "INTEGER NOT NULL DEFAULT 0"},
+    "users": {
+        "age_confirmed": "INTEGER NOT NULL DEFAULT 0",
+        # Timestamp of the owner's vault attestation that their
+        # samples and memories are never used to train anything.
+        "no_training_attested_at": "TEXT",
+    },
     "sessions": {"expires_at": "TEXT"},
     # Talk lines gained a language (BCP-47 code from
     # app/languages.py); lines saved before that are English.
     "talks": {"language": "TEXT NOT NULL DEFAULT 'en-US'"},
+    "clones": {
+        # Owner's per-clone switch for sharing saved Q&A/stories
+        # with their accepted connections. Off by default.
+        "share_memory": "INTEGER NOT NULL DEFAULT 0",
+        # The clone's family safe-word, stored only as a PBKDF2
+        # hash (same format as passwords) — never the word itself.
+        "safe_word_hash": "TEXT",
+    },
 }
 
 

@@ -93,6 +93,16 @@
         <p>See your clones, delete one and its files, or delete your whole account and everything in it.</p>
         <button class="btn" data-go="clones">My Clones</button>
       </div>
+      <div class="card">
+        <h2>My Circle</h2>
+        <p>The people you choose. Only someone you accept into your circle can ever talk with your clone, read memory you choose to share, or receive your time capsules. Nobody is added without your yes.</p>
+        <button class="btn" data-go="connections">Connections</button>
+      </div>
+      <div class="card">
+        <h2>Family Vault</h2>
+        <p>Your privacy lock, your safe-words, and a full export of everything that is yours. Your samples and memories are never used to train anything.</p>
+        <button class="btn" data-go="settings">Vault &amp; settings</button>
+      </div>
     </div>
     <p class="fine">Honest scope: in this version your clone speaks with a device voice adjusted to your saved pitch and speed settings — not your cloned voice. Voice cloning from your saved sample is the next step, not part of this version.</p>
     <div class="card">
@@ -215,6 +225,16 @@
     </label>
     <button id="talk-say" class="btn primary wide">Say it</button>
     <p id="talk-error" class="error"></p>
+    <div class="card">
+      <h2>Ask my clone</h2>
+      <p>Ask a question and your clone answers from the Q&amp;A memories you saved for it — in the language saved with that answer. If nothing saved matches, it says so honestly.</p>
+      <label>Question
+        <input id="ask-text" type="text" placeholder="What do you always say about family?" maxlength="500">
+      </label>
+      <button id="ask-btn" class="btn wide">Ask</button>
+      <p id="ask-answer" class="talk-caption"></p>
+      <p id="ask-error" class="error"></p>
+    </div>
     <h2>History</h2>
     <ul id="talk-history" class="list"></ul>
     <button id="talk-export" class="btn">Export lines as text</button>
@@ -225,6 +245,68 @@
     <h1>My Clones</h1>
     <ul id="clone-list" class="list"></ul>
     <button class="btn primary" data-go="create">Create a clone</button>
+
+    <div id="clone-detail" class="card hidden">
+      <h2 id="detail-title">Clone</h2>
+      <label class="checkbox"><input id="detail-share" type="checkbox"> Share this clone's saved Q&amp;A and stories with my circle (off by default — only people you accepted can read them, and only while this is on)</label>
+      <p id="detail-error" class="error"></p>
+
+      <h2>Memory</h2>
+      <p class="fine">What you save here is how your clone learns to talk like you: your stories, your answers, the phrases you actually use. Private to you unless you turn sharing on above — and sharing only ever covers Q&amp;A and stories.</p>
+      <label>Kind
+        <select id="mem-kind">
+          <option value="story">Story</option>
+          <option value="qa">Q&amp;A (question + answer)</option>
+          <option value="phrase">Phrase / inside joke / slang</option>
+          <option value="milestone">Milestone</option>
+          <option value="voice_note">Voice note (points at a saved voice sample)</option>
+          <option value="photo_note">Photo note (a caption)</option>
+        </select>
+      </label>
+      <label>Title <input id="mem-title" type="text" maxlength="120"></label>
+      <label>Text <input id="mem-body" type="text" maxlength="2000"></label>
+      <label>Question (Q&amp;A only) <input id="mem-question" type="text" maxlength="500"></label>
+      <label>Answer (Q&amp;A only) <input id="mem-answer" type="text" maxlength="2000"></label>
+      <label>Date (milestone, YYYY-MM-DD) <input id="mem-date" type="text" maxlength="10" placeholder="1990-05-17"></label>
+      <label>Language (optional)
+        <select id="mem-language"></select>
+      </label>
+      <button id="mem-add" class="btn">Save memory</button>
+      <p id="mem-error" class="error"></p>
+      <ul id="mem-list" class="list"></ul>
+
+      <h2>Time Capsule</h2>
+      <p class="fine">A message from this clone, for someone in your circle, that appears in their in-app "For you" inbox when its time arrives. In this version capsules are delivered inside the app only — nothing is emailed or pushed to their phone.</p>
+      <label>For
+        <select id="cap-recipient"></select>
+      </label>
+      <label>Kind
+        <select id="cap-kind">
+          <option value="message">Message</option>
+          <option value="call_reminder">Call reminder</option>
+        </select>
+      </label>
+      <label>Message <input id="cap-text" type="text" maxlength="1000"></label>
+      <label>Deliver at (your local time) <input id="cap-when" type="datetime-local"></label>
+      <label>Language
+        <select id="cap-language"></select>
+      </label>
+      <button id="cap-add" class="btn">Schedule capsule</button>
+      <p id="cap-error" class="error"></p>
+      <ul id="cap-list" class="list"></ul>
+
+      <h2>Family safe-word</h2>
+      <p class="fine">One safe-word for this clone, shared with your family outside the app. A person in your circle must type it before they can talk with this clone. It is a shared family secret check — the word itself is never stored, only a strong hash of it, the same treatment as your password. Changing or removing it needs your account password.</p>
+      <p id="safeword-state" class="fine"></p>
+      <label>Safe-word <input id="safeword-word" type="text" maxlength="80"></label>
+      <label>Your account password <input id="safeword-password" type="password" autocomplete="current-password"></label>
+      <div class="row">
+        <button id="safeword-set" class="btn">Set safe-word</button>
+        <button id="safeword-remove" class="btn ghost">Remove safe-word</button>
+      </div>
+      <p id="safeword-error" class="error"></p>
+    </div>
+
     <div class="card">
       <h2>Your data</h2>
       <p>Deleting your account removes your account, all your clones, all talk lines, your session, and every stored voice sample file. This cannot be undone.</p>
@@ -233,6 +315,69 @@
         <button id="delete-account-btn" class="btn small">Delete my account</button>
       </div>
       <p id="account-error" class="error"></p>
+    </div>
+  </section>
+
+  <!-- Connections -->
+  <section id="view-connections" class="view hidden">
+    <h1>My Circle</h1>
+    <p class="lede">Your clone only ever talks with people you chose. Send a request to one person by their exact account email — there is no search or browsing of other accounts — and they decide. Either side can remove a connection at any time, and removal stops all access at once.</p>
+    <div class="card">
+      <h2>Add a person</h2>
+      <label>Their account email <input id="conn-email" type="email" autocomplete="off"></label>
+      <button id="conn-send" class="btn primary wide">Send connection request</button>
+      <p id="conn-error" class="error"></p>
+    </div>
+    <div class="card">
+      <h2>Requests for you</h2>
+      <ul id="conn-incoming" class="list"></ul>
+    </div>
+    <div class="card">
+      <h2>Your circle</h2>
+      <ul id="conn-circle" class="list"></ul>
+      <h2>Sent by you</h2>
+      <ul id="conn-outgoing" class="list"></ul>
+    </div>
+    <div class="card">
+      <h2>Shared with you</h2>
+      <p class="fine">Clones in your circle whose owners chose to share their saved Q&amp;A and stories with you. If a clone has a family safe-word, type it to unlock asking — a correct word earns a pass for about 15 minutes.</p>
+      <label>Circle member
+        <select id="shared-owner"></select>
+      </label>
+      <button id="shared-load" class="btn">See their shared clones</button>
+      <ul id="shared-list" class="list"></ul>
+      <p id="shared-error" class="error"></p>
+    </div>
+    <div class="card">
+      <h2>For you — time capsules</h2>
+      <p class="fine">Capsules addressed to you appear here when their time arrives — never before. Opening this page marks them delivered to you.</p>
+      <button id="inbox-load" class="btn">Check my inbox</button>
+      <ul id="inbox-list" class="list"></ul>
+      <p id="inbox-error" class="error"></p>
+    </div>
+  </section>
+
+  <!-- Vault & settings -->
+  <section id="view-settings" class="view hidden">
+    <h1>Family Vault</h1>
+    <div class="card">
+      <h2>Privacy lock</h2>
+      <p>Your voice samples and memories are stored only in your account, and they are <strong>never used to train any model or system</strong> — not ours, not anyone's. Record your agreement to keep that lock on:</p>
+      <p id="vault-state" class="fine"></p>
+      <button id="vault-attest" class="btn primary">Record my attestation</button>
+      <p id="vault-error" class="error"></p>
+      <p class="fine">Stated honestly: your data sits behind your account, protected by your password and the app's access checks. This app does not add its own extra encryption layer on top of that, and this page does not claim it does.</p>
+    </div>
+    <div class="card">
+      <h2>Export my vault</h2>
+      <p>Download everything that is yours — your clones, memories, time capsules and talk lines — as one JSON file. Only you can export your vault.</p>
+      <button id="vault-export" class="btn">Download my vault (JSON)</button>
+      <p id="export-error" class="error"></p>
+    </div>
+    <div class="card">
+      <h2>Safe-words</h2>
+      <p>Each clone can carry one family safe-word, set from that clone's page under My Clones. It is stored only as a strong hash, and a person in your circle must type it before talking with that clone.</p>
+      <button class="btn small" data-go="clones">Go to My Clones</button>
     </div>
   </section>
 
@@ -253,6 +398,13 @@
       <p>Consent is a recorded attestation, not a voice verification. You record yourself in the browser speaking the clone's consent phrase and confirm that recording is you; the server checks that an in-browser recording arrived with the exact phrase text and that its bytes are real audio. The server cannot listen to the recording: it does not verify that the voice is yours or that the words spoken match the phrase, and a clone activates on that attestation. Server-side voice verification is a hard gate that must be built and passing before any future voice-cloning step may use stored samples — until then, samples are only stored, never used to build a voice. Accounts are for adults — you must confirm you are 18 or older to register. One trade-off, stated plainly: registering with an email that already has an account says so (HTTP 409), so sign-up can reveal whether an email is registered; that is accepted for this version, while sign-in returns one generic message and spends the same checking time either way.</p>
       <h2>Sessions</h2>
       <p>Your sign-in token is kept in your tab's session storage — never in local storage — so a page reload (common on phones while the camera is recording) restores your session instead of signing you out, and it is cleared when you close the tab. While it is stored, what protects it is the app's defence against cross-site scripting: a strict Content Security Policy, and all user text shown only as plain text, never as markup.</p>
+      <h2>Your circle, memories and capsules</h2>
+      <p><strong>Connections.</strong> You can invite one person at a time, by their exact account email; there is no way to search or browse accounts. A request shares nothing by itself. Only a person you accepted — or who accepted you — is in a circle, and only circle members can ever interact with a clone. Either side can remove a connection at any time, and access stops immediately.</p>
+      <p><strong>Memories.</strong> The stories, answers, phrases, milestones and notes you save to a clone are private to your account. The single exception is a switch you control per clone — "share memory with my circle", off unless you turn it on — and even then your accepted connections can only read that clone's Q&amp;A and story entries. Nothing else is shared, and turning the switch off ends the access.</p>
+      <p><strong>Time capsules.</strong> A capsule is a message you schedule for a circle member (or your whole circle). It is stored on this server and appears in that person's in-app inbox only when its delivery time arrives — never before. In this version delivery is inside the app only: nothing is emailed or pushed. You can edit or delete a capsule any time before it is delivered.</p>
+      <h2>Family vault and safe-words</h2>
+      <p><strong>Never used for training.</strong> Your voice samples and memories are never used to train any model or system. The vault page lets you record a timestamped attestation of that lock, and export everything that is yours — clones, memories, capsules and talk lines — as one JSON file, available only to you. Stated honestly: your data is protected by your account and the app's access checks; the app does not add a separate encryption layer, and this notice does not claim one.</p>
+      <p><strong>Safe-words.</strong> A clone can carry one family safe-word, a shared family secret you pass to your family outside the app. It is stored only as a strong salted hash — the same treatment as your password; the word itself is never stored. A circle member must type the word before talking with that clone, and a correct word earns a pass that expires in about 15 minutes. Changing or removing a safe-word requires your account password. A safe-word is a family check, not proof of identity — anyone who knows the word passes it, so share it the way you would a house key.</p>
       <h2>Account codes</h2>
       <p>Sign-up is finished with a 6-digit code emailed to you, and a forgotten password is reset the same way. Only a hash of each code is stored, each code expires in 10 minutes and allows only a few tries, and a code is never shown inside the app — it only ever travels by email. Asking for a reset code always gets the same answer whether or not the email has an account, so that form cannot be used to check who is registered. A successful password reset replaces your password and signs your account out on every device.</p>
       <button class="btn" data-go="home">Back</button>
@@ -266,6 +418,8 @@
   <button data-go="mirror">Mirror</button>
   <button data-go="talk">Talk</button>
   <button data-go="clones">My Clones</button>
+  <button data-go="connections">Circle</button>
+  <button data-go="settings">Vault</button>
 </nav>
 
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk" crossorigin="anonymous"></script>
