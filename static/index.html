@@ -94,6 +94,11 @@
         <button class="btn" data-go="clones">My Clones</button>
       </div>
       <div class="card">
+        <h2>Live Talk</h2>
+        <p>Your clone, live in a room with one person from your circle — it speaks the lines you whisper to it, or answers from your saved Q&amp;A when you switch co-pilot on, and you can take over in person at any moment. The room carries text between your two browsers; each device speaks the clone's lines out loud with its own device speech, and camera pictures stay on each device.</p>
+        <button class="btn primary" data-go="live">Open Live Talk</button>
+      </div>
+      <div class="card">
         <h2>My Circle</h2>
         <p>The people you choose. Only someone you accept into your circle can ever talk with your clone, read memory you choose to share, or receive your time capsules. Nobody is added without your yes.</p>
         <button class="btn" data-go="connections">Connections</button>
@@ -226,6 +231,31 @@
     <button id="talk-say" class="btn primary wide">Say it</button>
     <p id="talk-error" class="error"></p>
     <div class="card">
+      <h2>Say it in another language</h2>
+      <p class="fine">Type a line in your language, pick the language your clone should say it in, and translate. Translation happens on this device only, when this browser offers its built-in on-device translator — nothing is sent to any translation service. When the browser has no on-device translator, your line is spoken exactly as typed, and the note below says so.</p>
+      <label>Your line
+        <input id="tr-text" type="text" placeholder="Type in your language" maxlength="500">
+      </label>
+      <label>Say it in
+        <select id="tr-target"></select>
+      </label>
+      <button id="tr-say" class="btn wide">Translate &amp; say it</button>
+      <p id="tr-note" class="fine"></p>
+      <p id="tr-error" class="error"></p>
+    </div>
+    <div class="card">
+      <h2>Connection mode</h2>
+      <p class="fine">How much picture this device uses. Full shows the clone stage as usual; Light keeps a still animated picture and drops the motion; Voice only hides the picture and speaks. Your last choice is remembered on this device only — it is a picture preference, never your sign-in.</p>
+      <label>Mode
+        <select id="conn-mode-talk">
+          <option value="full">Full — clone stage</option>
+          <option value="light">Light — still picture</option>
+          <option value="voice">Voice only — no picture</option>
+        </select>
+      </label>
+      <p id="conn-mode-talk-note" class="fine"></p>
+    </div>
+    <div class="card">
       <h2>Ask my clone</h2>
       <p>Ask a question and your clone answers from the Q&amp;A memories you saved for it — in the language saved with that answer. If nothing saved matches, it says so honestly.</p>
       <label>Question
@@ -318,6 +348,169 @@
     </div>
   </section>
 
+  <!-- Live Talk -->
+  <section id="view-live" class="view hidden">
+    <h1>Live Talk</h1>
+    <p class="lede">A room for you and one person from your circle, with your clone on screen. Stated plainly: this room carries text — lines, moods, reactions, captions — between your two browsers by polling. Each device speaks the clone's lines out loud with its own device speech, adjusted to the clone's pitch and speed settings — not a cloned voice yet, and not a streamed video call. Camera pictures (your mirror view, your guest's own preview) are shown on each person's own device only and are never uploaded.</p>
+
+    <div id="live-setup" class="card">
+      <h2>Start a room (clone owners)</h2>
+      <label>Clone
+        <select id="live-clone-select"></select>
+      </label>
+      <label>Guest — a person in your circle
+        <select id="live-guest-select"></select>
+      </label>
+      <div class="card">
+        <h2>First-time lobby check</h2>
+        <p class="fine">Before the first room between a guest and a clone, both sides confirm once, on the record: you confirm this is your clone, and your guest confirms they understand they are talking with an AI twin. The clone's panel also carries a permanent "AI Twin" badge while the room runs.</p>
+        <p id="lobby-status" class="fine">Pick a clone and a guest to see the lobby status.</p>
+        <button id="lobby-confirm" class="btn">Record my confirmation</button>
+      </div>
+      <button id="room-create" class="btn primary wide">Open the room</button>
+      <p id="live-error" class="error"></p>
+      <h2>Rooms</h2>
+      <ul id="room-list" class="list"></ul>
+    </div>
+
+    <div id="live-room" class="card hidden">
+      <h2 id="room-title">Room</h2>
+      <p id="room-presence" class="fine"></p>
+      <div class="mirror-stage">
+        <div class="pane clone-pane" id="room-clone-pane">
+          <video id="room-clone-video" autoplay playsinline muted></video>
+          <div id="room-clone-figure" class="talk-avatar hidden"><div class="mouth"></div></div>
+          <span class="pane-label">Your Clone</span>
+          <span class="ai-badge">AI Twin</span>
+          <span class="watermark">CloneMe Live</span>
+        </div>
+        <div class="pane">
+          <video id="room-you-video" autoplay playsinline muted></video>
+          <span class="pane-label" id="room-you-label">You</span>
+        </div>
+      </div>
+      <p id="room-live-person" class="phrase hidden">LIVE PERSON — you are talking with the real person now, not the clone.</p>
+      <p id="room-caption" class="talk-caption"></p>
+      <div class="row">
+        <button id="room-cam" class="btn small">Start my camera</button>
+        <label>Connection mode
+          <select id="conn-mode-room">
+            <option value="full">Full — mirror picture</option>
+            <option value="light">Light — still picture</option>
+            <option value="voice">Voice only — no picture</option>
+          </select>
+        </label>
+      </div>
+      <p id="conn-mode-room-note" class="fine"></p>
+
+      <div id="room-owner-tools">
+        <h2>Whisper Mode</h2>
+        <p class="fine">Type a line and your clone says it at once, in your guest's hearing — you stay off camera. Lines can mix languages: each part is spoken with its own language, and device voices vary by language.</p>
+        <label>Line for the clone
+          <input id="whisper-text" type="text" maxlength="500" placeholder="Type what the clone should say">
+        </label>
+        <label>Say it in (translator)
+          <select id="whisper-target"></select>
+        </label>
+        <div class="row">
+          <button id="whisper-say" class="btn primary">Clone says it</button>
+          <button id="whisper-translate" class="btn">Translate &amp; say</button>
+        </div>
+        <p id="whisper-note" class="fine"></p>
+        <label class="checkbox"><input id="room-copilot" type="checkbox"> Co-pilot answers — the clone answers my guest from my saved Q&amp;A memories (honest fallback when nothing matches)</label>
+        <div class="row">
+          <button id="room-takeover" class="btn">Take Over Call — talk as myself</button>
+          <button id="room-handback" class="btn ghost hidden">Hand back to my clone</button>
+        </div>
+      </div>
+
+      <div id="room-guest-tools">
+        <h2>Talk with the clone</h2>
+        <label>Your message
+          <input id="guest-text" type="text" maxlength="500" placeholder="Type a message for the clone">
+        </label>
+        <div class="row">
+          <button id="guest-send" class="btn primary">Send</button>
+          <button id="guest-talk-btn" class="btn">Hold to talk</button>
+        </div>
+        <p class="fine">Hold "Hold to talk" while you speak to the person — the clone listens (nodding) on their side. Your words themselves travel as the typed message above; this room does not stream your voice.</p>
+        <h2>How are you feeling?</h2>
+        <p class="fine">Tap a mood and the clone softens or brightens how it speaks, and answers out loud.</p>
+        <div class="row" id="mood-row">
+          <button class="btn small" data-mood="calm">Calm</button>
+          <button class="btn small" data-mood="happy">Happy</button>
+          <button class="btn small" data-mood="tired">Tired</button>
+          <button class="btn small" data-mood="sad">Sad</button>
+        </div>
+        <div class="row" id="reaction-row">
+          <button class="btn small" data-reaction="😂">😂</button>
+          <button class="btn small" data-reaction="❤️">❤️</button>
+          <button class="btn small" data-reaction="👏">👏</button>
+        </div>
+      </div>
+
+      <div>
+        <h2>Show &amp; tell</h2>
+        <p class="fine">Show something on your side of the room: your rear camera or a photo from this device, displayed here on your own screen, with a caption the other side reads. The clone answers honestly — it can tell you are showing something, but it cannot make out what is in the picture. There is no machine vision in this room.</p>
+        <div class="pane">
+          <video id="showtell-video" autoplay playsinline muted class="hidden"></video>
+          <img id="showtell-img" class="hidden" alt="What you are showing">
+        </div>
+        <div class="row">
+          <button id="showtell-cam" class="btn small">Share rear camera</button>
+          <label class="btn small">Share a photo <input id="showtell-file" type="file" accept="image/*" class="hidden"></label>
+        </div>
+        <label>Caption — what are you showing?
+          <input id="showtell-caption" type="text" maxlength="300" placeholder="My garden this morning">
+        </label>
+        <button id="showtell-send" class="btn">Tell them what I'm showing</button>
+        <p id="showtell-note" class="fine"></p>
+      </div>
+
+      <h2>Conversation</h2>
+      <ul id="room-transcript" class="list"></ul>
+      <p id="room-error" class="error"></p>
+      <button id="room-end" class="btn">End the room</button>
+      <button id="room-leave" class="btn ghost">Back to rooms</button>
+    </div>
+
+    <div class="card">
+      <h2>Proactive check-ins</h2>
+      <p class="fine">A standing plan: on a weekday, at a local time, one of your clones checks in on a person in your circle with a message you wrote. Nothing is pushed or emailed — your due list below is the delivery. Tap a due check-in to open the capsule composer with the message filled in, and send it as a capsule or open a room.</p>
+      <label>Clone
+        <select id="ci-clone"></select>
+      </label>
+      <label>Person
+        <select id="ci-recipient"></select>
+      </label>
+      <label>Weekday
+        <select id="ci-weekday">
+          <option value="0">Monday</option><option value="1">Tuesday</option>
+          <option value="2">Wednesday</option><option value="3">Thursday</option>
+          <option value="4">Friday</option><option value="5">Saturday</option>
+          <option value="6">Sunday</option>
+        </select>
+      </label>
+      <label>Local time <input id="ci-time" type="time" value="09:00"></label>
+      <label>Message <input id="ci-text" type="text" maxlength="1000" placeholder="Just checking in — how is your week going?"></label>
+      <label>Language
+        <select id="ci-language"></select>
+      </label>
+      <button id="ci-add" class="btn">Save check-in</button>
+      <p id="ci-error" class="error"></p>
+      <h2>Due today</h2>
+      <ul id="ci-due" class="list"></ul>
+      <h2>All my check-ins</h2>
+      <ul id="ci-list" class="list"></ul>
+    </div>
+
+    <div class="card">
+      <h2>Call summaries</h2>
+      <p class="fine">After a room ends, its summary lands here for the owner: how long it ran, how many lines were spoken, how many reactions, and who ended it. Summaries stay in the app — nothing is emailed.</p>
+      <ul id="summary-list" class="list"></ul>
+    </div>
+  </section>
+
   <!-- Connections -->
   <section id="view-connections" class="view hidden">
     <h1>My Circle</h1>
@@ -405,6 +598,11 @@
       <h2>Family vault and safe-words</h2>
       <p><strong>Never used for training.</strong> Your voice samples and memories are never used to train any model or system. The vault page lets you record a timestamped attestation of that lock, and export everything that is yours — clones, memories, capsules and talk lines — as one JSON file, available only to you. Stated honestly: your data is protected by your account and the app's access checks; the app does not add a separate encryption layer, and this notice does not claim one.</p>
       <p><strong>Safe-words.</strong> A clone can carry one family safe-word, a shared family secret you pass to your family outside the app. It is stored only as a strong salted hash — the same treatment as your password; the word itself is never stored. A circle member must type the word before talking with that clone, and a correct word earns a pass that expires in about 15 minutes. Changing or removing a safe-word requires your account password. A safe-word is a family check, not proof of identity — anyone who knows the word passes it, so share it the way you would a house key.</p>
+      <h2>Live Talk rooms, check-ins and summaries</h2>
+      <p><strong>Rooms.</strong> A Live Talk room is only ever between a clone's owner and one person in their circle, and before the first room between a guest and a clone, both sides record a one-time lobby confirmation — the owner confirming the clone is theirs, the guest confirming they understand they are talking with an AI twin — each with its timestamp. The room's panel always carries an "AI Twin" badge. What the server stores for a room is its text channel: the lines, moods, reactions and captions the two of you send, in order, so both sides see the same conversation — plus who opened and ended it. Camera pictures are never part of it: your mirror view and your guest's own camera preview are shown on each person's own device and never uploaded, and the room is not a streamed video call. Each device speaks the clone's lines with its own device speech. If a clone has a family safe-word, the guest must hold a live conversation pass (see above) to join. Ending a room keeps a short summary for the owner — duration, number of lines, number of reactions, who ended it — and the room's text stays with the owner's and guest's accounts until the clone or an account is deleted.</p>
+      <p><strong>Translation.</strong> "Say it in another language" runs on your own device, using the browser's built-in on-device translator when it offers one. Your line is never sent to a translation service. When the browser has no on-device translator, the line is spoken exactly as typed, and the app says so instead of pretending it translated.</p>
+      <p><strong>Check-ins.</strong> A check-in is a plan you save — a person in your circle, a weekday, a local time, a message. Nothing is sent automatically: no push, no email. Your in-app "due today" list is the whole delivery, and what happens next (a capsule, a room) is your tap.</p>
+      <p><strong>One small device preference.</strong> Your connection-mode choice (Full / Light / Voice only) is remembered in this browser's local storage under one key, so the picture setting survives a reload. It holds nothing but that choice — your sign-in token is never in local storage (see Sessions above).</p>
       <h2>Account codes</h2>
       <p>Sign-up is finished with a 6-digit code emailed to you, and a forgotten password is reset the same way. Only a hash of each code is stored, each code expires in 10 minutes and allows only a few tries, and a code is never shown inside the app — it only ever travels by email. Asking for a reset code always gets the same answer whether or not the email has an account, so that form cannot be used to check who is registered. A successful password reset replaces your password and signs your account out on every device.</p>
       <button class="btn" data-go="home">Back</button>
@@ -418,6 +616,7 @@
   <button data-go="mirror">Mirror</button>
   <button data-go="talk">Talk</button>
   <button data-go="clones">My Clones</button>
+  <button data-go="live">Live</button>
   <button data-go="connections">Circle</button>
   <button data-go="settings">Vault</button>
 </nav>

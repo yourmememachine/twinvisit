@@ -37,7 +37,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from . import auth, db, languages, mailer, otp, phrases, ratelimit
+from . import auth, db, languages, mailer, otp, phrases, ratelimit, segments
 
 MAX_VOICE_SAMPLE_BYTES = 5 * 1024 * 1024  # 5 MB cap per sample, enforced while streaming
 
@@ -753,6 +753,25 @@ def delete_account(user: dict = Depends(auth.current_user)):
     conn = db.connect()
     try:
         conn.execute(
+            "DELETE FROM room_events WHERE room_id IN "
+            "(SELECT id FROM rooms WHERE owner_id = ? OR guest_id = ?)",
+            (user["id"], user["id"]),
+        )
+        conn.execute(
+            "DELETE FROM room_summaries WHERE owner_id = ? OR guest_id = ?",
+            (user["id"], user["id"]),
+        )
+        conn.execute("DELETE FROM rooms WHERE owner_id = ? OR guest_id = ?", (user["id"], user["id"]))
+        conn.execute(
+            "DELETE FROM room_confirms WHERE guest_id = ? OR clone_id IN "
+            "(SELECT id FROM clones WHERE user_id = ?)",
+            (user["id"], user["id"]),
+        )
+        conn.execute(
+            "DELETE FROM checkins WHERE owner_id = ? OR recipient_id = ?",
+            (user["id"], user["id"]),
+        )
+        conn.execute(
             "DELETE FROM capsule_deliveries WHERE user_id = ? OR capsule_id IN "
             "(SELECT id FROM capsules WHERE owner_id = ?)",
             (user["id"], user["id"]),
@@ -857,6 +876,15 @@ def delete_clone(clone_id: int, user: dict = Depends(auth.current_user)):
     folder = db.data_dir() / "uploads" / f"user_{user['id']}" / f"clone_{clone_id}"
     conn = db.connect()
     try:
+        conn.execute(
+            "DELETE FROM room_events WHERE room_id IN "
+            "(SELECT id FROM rooms WHERE clone_id = ?)",
+            (clone_id,),
+        )
+        conn.execute("DELETE FROM room_summaries WHERE clone_id = ?", (clone_id,))
+        conn.execute("DELETE FROM rooms WHERE clone_id = ?", (clone_id,))
+        conn.execute("DELETE FROM room_confirms WHERE clone_id = ?", (clone_id,))
+        conn.execute("DELETE FROM checkins WHERE clone_id = ?", (clone_id,))
         conn.execute(
             "DELETE FROM capsule_deliveries WHERE capsule_id IN "
             "(SELECT id FROM capsules WHERE clone_id = ?)",
@@ -1843,6 +1871,8 @@ def vault_export(user: dict = Depends(auth.current_user)):
         memories = conn.execute("SELECT * FROM memories WHERE user_id = ?", (user["id"],)).fetchall()
         capsules = conn.execute("SELECT * FROM capsules WHERE owner_id = ?", (user["id"],)).fetchall()
         talks = conn.execute("SELECT * FROM talks WHERE user_id = ?", (user["id"],)).fetchall()
+        checkins = conn.execute("SELECT * FROM checkins WHERE owner_id = ?", (user["id"],)).fetchall()
+        summaries = conn.execute("SELECT * FROM room_summaries WHERE owner_id = ?", (user["id"],)).fetchall()
     finally:
         conn.close()
     payload = {
@@ -1852,6 +1882,8 @@ def vault_export(user: dict = Depends(auth.current_user)):
         "memories": [dict(m) for m in memories],
         "capsules": [dict(c) for c in capsules],
         "talks": [dict(t) for t in talks],
+        "checkins": [dict(c) for c in checkins],
+        "room_summaries": [dict(s) for s in summaries],
     }
     return Response(
         json.dumps(payload, indent=2, ensure_ascii=False),
@@ -2015,6 +2047,823 @@ def verify_safe_word(clone_id: int, body: SafeWordVerifyBody, request: Request, 
     finally:
         conn.close()
     return {"pass_token": token, "required": required, "expires_in_minutes": _PASS_TTL_MINUTES}
+
+
+# ---------- code-switching segments ----------
+
+class SegmentsBody(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+
+    @field_validator("text")
+    @classmethod
+    def _clean(cls, v):
+        return _require_non_blank(_clean_text(v, strip=True))
+
+
+@app.post("/api/talk/segments")
+def talk_segments(body: SegmentsBody, request: Request, user: dict = Depends(auth.current_user)):
+    """Split a line into per-language segments for code-switching:
+    each segment is spoken with its own language set. The split is
+    done in-house (app/segments.py) — the text goes nowhere else."""
+    _rate("segments_user", str(user["id"]), 120, 3600)
+    return {"segments": segments.split_segments(body.text.strip())}
+
+
+# ---------- live talk rooms ----------
+#
+# A room is a call between a clone's owner and ONE person from
+# their circle. The transport is stated plainly, here and in the
+# app: the room channel carries TEXT events — lines, reactions,
+# moods, captions — between the two signed-in browsers by polling,
+# and each side's device speaks the clone's lines out loud with
+# its own device speech. Camera pictures stay on each person's own
+# device (the owner's mirror view and the guest's own preview are
+# never uploaded), and nothing here is a streamed video call.
+
+ROOM_MESSAGE_KINDS = ("message", "whisper", "reaction", "mood", "showtell")
+ROOM_REACTIONS = ("😂", "❤️", "👏")
+ROOM_MOODS = ("calm", "happy", "tired", "sad")
+MOOD_ACKS = {
+    "calm": "I'm here. We'll take this slowly.",
+    "happy": "That makes me glad. Tell me more.",
+    "tired": "You sound tired. Rest if you need to — I'm not going anywhere.",
+    "sad": "I'm right here with you. Take your time.",
+}
+SHOWTELL_CLONE_LINE = (
+    "I can see you're showing me something. I can't actually make out "
+    "what's in the picture — tell me about it."
+)
+_PRESENCE_WINDOW_SECONDS = 25
+
+
+def _parse_stamp(value):
+    if not value:
+        return None
+    try:
+        return datetime.strptime(value, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def _room_row(room_id: int):
+    conn = db.connect()
+    try:
+        return conn.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
+    finally:
+        conn.close()
+
+
+def _room_participant(room_id: int, user: dict):
+    """The room, when the caller is its owner or its guest. Anyone
+    else gets the same 404 as a missing room — other people's calls
+    are not discoverable."""
+    row = _room_row(room_id)
+    if row is None or user["id"] not in (row["owner_id"], row["guest_id"]):
+        raise HTTPException(status_code=404, detail="Room not found")
+    return row
+
+
+def _room_view(row, user: dict) -> dict:
+    conn = db.connect()
+    try:
+        owner = conn.execute("SELECT * FROM users WHERE id = ?", (row["owner_id"],)).fetchone()
+        guest = conn.execute("SELECT * FROM users WHERE id = ?", (row["guest_id"],)).fetchone()
+        clone = conn.execute("SELECT * FROM clones WHERE id = ?", (row["clone_id"],)).fetchone()
+    finally:
+        conn.close()
+    now = datetime.now(timezone.utc)
+
+    def _present(stamp) -> bool:
+        seen = _parse_stamp(stamp)
+        return seen is not None and (now - seen).total_seconds() <= _PRESENCE_WINDOW_SECONDS
+
+    you_are_owner = row["owner_id"] == user["id"]
+    return {
+        "id": row["id"],
+        "owner": _public_user(owner) if owner else None,
+        "guest": _public_user(guest) if guest else None,
+        "clone_id": row["clone_id"],
+        "clone_name": clone["name"] if clone else "",
+        "status": row["status"],
+        "mode": row["mode"],
+        "copilot_enabled": bool(row["copilot_enabled"]),
+        "mood": row["mood"],
+        "guest_speaking": bool(row["guest_speaking"]),
+        "guest_joined": row["guest_joined_at"] is not None,
+        "you_are": "owner" if you_are_owner else "guest",
+        "other_present": _present(row["guest_seen_at"] if you_are_owner else row["owner_seen_at"]),
+        "created_at": row["created_at"],
+        "ended_at": row["ended_at"],
+        "ended_by": row["ended_by"],
+        "transport": (
+            "This room carries text events between your two browsers by polling; "
+            "each device speaks the clone's lines with its own device speech. "
+            "Camera pictures stay on each device and are never uploaded."
+        ),
+    }
+
+
+def _append_event(conn, room_id: int, sender_id, kind: str, text: str = "",
+                  language: str | None = None, payload: dict | None = None) -> dict:
+    cur = conn.execute(
+        "INSERT INTO room_events (room_id, seq, sender_id, kind, text, language, payload) "
+        "VALUES (?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM room_events WHERE room_id = ?), "
+        "?, ?, ?, ?, ?)",
+        (room_id, room_id, sender_id, kind, text, language,
+         json.dumps(payload, ensure_ascii=False) if payload is not None else None),
+    )
+    row = conn.execute("SELECT * FROM room_events WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return _event_dict(row)
+
+
+def _event_dict(row) -> dict:
+    item = dict(row)
+    raw = item.get("payload")
+    if raw:
+        try:
+            item["payload"] = json.loads(raw)
+        except ValueError:
+            item["payload"] = None
+    return item
+
+
+def _confirm_row(clone_id: int, guest_id: int):
+    conn = db.connect()
+    try:
+        return conn.execute(
+            "SELECT * FROM room_confirms WHERE clone_id = ? AND guest_id = ?",
+            (clone_id, guest_id),
+        ).fetchone()
+    finally:
+        conn.close()
+
+
+def _confirm_state(clone_id: int, guest_id: int) -> dict:
+    row = _confirm_row(clone_id, guest_id)
+    owner_ok = bool(row and row["owner_confirmed_at"])
+    guest_ok = bool(row and row["guest_confirmed_at"])
+    return {
+        "clone_id": clone_id,
+        "guest_id": guest_id,
+        "owner_confirmed": owner_ok,
+        "guest_confirmed": guest_ok,
+        "ready": owner_ok and guest_ok,
+    }
+
+
+def _require_confirmed(clone_id: int, guest_id: int) -> None:
+    """The dual-party lobby check: before the FIRST room between a
+    guest and a clone, the owner confirms the clone is theirs and
+    the guest confirms they understand it is an AI twin. Recorded
+    once per pair, enforced here on every room create and join."""
+    state = _confirm_state(clone_id, guest_id)
+    if not state["ready"]:
+        missing = []
+        if not state["owner_confirmed"]:
+            missing.append("the owner has not confirmed this is their clone")
+        if not state["guest_confirmed"]:
+            missing.append("the guest has not confirmed they understand they are talking with an AI twin")
+        raise HTTPException(
+            status_code=409,
+            detail="Lobby confirmations are not complete: " + "; ".join(missing),
+        )
+
+
+class LobbyConfirmBody(BaseModel):
+    other_id: int
+
+
+@app.post("/api/clones/{clone_id}/lobby-confirm")
+def lobby_confirm(clone_id: int, body: LobbyConfirmBody, user: dict = Depends(auth.current_user)):
+    """Record the caller's half of the dual-party lobby check for
+    one (clone, guest) pair. The owner's half says "this is my
+    clone"; the guest's half says "I understand I am talking with
+    an AI twin". Each half is recorded once, with its timestamp,
+    and the first timestamp stands."""
+    conn = db.connect()
+    try:
+        clone = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
+    finally:
+        conn.close()
+    if clone is None:
+        raise HTTPException(status_code=404, detail="Clone not found")
+    if clone["user_id"] == user["id"]:
+        guest_id = body.other_id
+        if guest_id == user["id"]:
+            raise HTTPException(status_code=422, detail="The guest must be another person")
+        if not are_connected(user["id"], guest_id):
+            raise HTTPException(status_code=403, detail="Lobby confirmations are only for people in your circle")
+        column = "owner_confirmed_at"
+    else:
+        if body.other_id != clone["user_id"]:
+            raise HTTPException(status_code=422, detail="For a guest, the other person must be the clone's owner")
+        if not are_connected(clone["user_id"], user["id"]):
+            raise HTTPException(status_code=403, detail="Lobby confirmations are only for people in the owner's circle")
+        guest_id = user["id"]
+        column = "guest_confirmed_at"
+    conn = db.connect()
+    try:
+        conn.execute(
+            "INSERT INTO room_confirms (clone_id, guest_id) VALUES (?, ?) "
+            "ON CONFLICT(clone_id, guest_id) DO NOTHING",
+            (clone_id, guest_id),
+        )
+        conn.execute(
+            f"UPDATE room_confirms SET {column} = datetime('now') "
+            f"WHERE clone_id = ? AND guest_id = ? AND {column} IS NULL",
+            (clone_id, guest_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return _confirm_state(clone_id, guest_id)
+
+
+@app.get("/api/clones/{clone_id}/lobby-confirm")
+def lobby_confirm_status(clone_id: int, other_id: int, user: dict = Depends(auth.current_user)):
+    conn = db.connect()
+    try:
+        clone = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
+    finally:
+        conn.close()
+    if clone is None:
+        raise HTTPException(status_code=404, detail="Clone not found")
+    if clone["user_id"] == user["id"]:
+        guest_id = other_id
+    elif other_id == clone["user_id"] and are_connected(clone["user_id"], user["id"]):
+        guest_id = user["id"]
+    else:
+        raise HTTPException(status_code=403, detail="That lobby is not yours to see")
+    return _confirm_state(clone_id, guest_id)
+
+
+class RoomCreateBody(BaseModel):
+    clone_id: int
+    guest_id: int
+
+
+@app.post("/api/rooms", status_code=201)
+def create_room(body: RoomCreateBody, request: Request, user: dict = Depends(auth.current_user)):
+    """Open a room: the caller owns the clone, the guest is in
+    their circle, the clone is active, and both lobby
+    confirmations for this pair are on record."""
+    _rate("room_create_user", str(user["id"]), 20, 3600)
+    clone = _own_clone(body.clone_id, user)
+    _require_active(clone)
+    if body.guest_id == user["id"]:
+        raise HTTPException(status_code=422, detail="A room needs a guest who is not you")
+    conn = db.connect()
+    try:
+        guest = conn.execute("SELECT id FROM users WHERE id = ?", (body.guest_id,)).fetchone()
+    finally:
+        conn.close()
+    if guest is None:
+        raise HTTPException(status_code=422, detail="That guest does not exist")
+    if not are_connected(user["id"], body.guest_id):
+        raise HTTPException(status_code=403, detail="Rooms are only for people in your circle")
+    _require_confirmed(body.clone_id, body.guest_id)
+    conn = db.connect()
+    try:
+        cur = conn.execute(
+            "INSERT INTO rooms (owner_id, guest_id, clone_id, owner_seen_at) "
+            "VALUES (?, ?, ?, datetime('now'))",
+            (user["id"], body.guest_id, body.clone_id),
+        )
+        room_id = cur.lastrowid
+        _append_event(conn, room_id, None, "system",
+                      "Room opened. The clone is on — the badge on its panel always shows it is an AI twin.")
+        conn.commit()
+        row = conn.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
+    finally:
+        conn.close()
+    return _room_view(row, user)
+
+
+@app.get("/api/rooms")
+def list_rooms(user: dict = Depends(auth.current_user)):
+    conn = db.connect()
+    try:
+        rows = conn.execute(
+            "SELECT * FROM rooms WHERE owner_id = ? OR guest_id = ? "
+            "ORDER BY (status = 'open') DESC, id DESC LIMIT 50",
+            (user["id"], user["id"]),
+        ).fetchall()
+    finally:
+        conn.close()
+    return {"rooms": [_room_view(r, user) for r in rows]}
+
+
+@app.get("/api/rooms/{room_id}")
+def get_room(room_id: int, user: dict = Depends(auth.current_user)):
+    return _room_view(_room_participant(room_id, user), user)
+
+
+class RoomJoinBody(BaseModel):
+    pass_token: str | None = Field(default=None, max_length=200)
+
+    @field_validator("pass_token")
+    @classmethod
+    def _clean_pass(cls, v):
+        return _clean_text(v, strip=True) if v is not None else v
+
+
+@app.post("/api/rooms/{room_id}/join")
+def join_room(room_id: int, body: RoomJoinBody, request: Request, user: dict = Depends(auth.current_user)):
+    """The guest enters. Every gate is re-checked at the door:
+    circle membership, both lobby confirmations, and — when the
+    clone carries a family safe-word — a live conversation pass
+    the guest earned by proving the word."""
+    _rate("room_join_user", str(user["id"]), 30, 3600)
+    row = _room_participant(room_id, user)
+    if row["owner_id"] == user["id"]:
+        return _room_view(row, user)  # the owner is in from creation
+    if row["status"] != "open":
+        raise HTTPException(status_code=409, detail="This room has ended")
+    if not are_connected(row["owner_id"], user["id"]):
+        raise HTTPException(status_code=403, detail="You are no longer in this person's circle")
+    _require_confirmed(row["clone_id"], user["id"])
+    conn = db.connect()
+    try:
+        clone = conn.execute("SELECT * FROM clones WHERE id = ?", (row["clone_id"],)).fetchone()
+    finally:
+        conn.close()
+    if clone is not None and clone["safe_word_hash"]:
+        if not body.pass_token or not check_conversation_pass(body.pass_token, user["id"], row["clone_id"]):
+            raise HTTPException(status_code=403, detail="Safe-word required")
+    conn = db.connect()
+    try:
+        if row["guest_joined_at"] is None:
+            conn.execute(
+                "UPDATE rooms SET guest_joined_at = datetime('now'), guest_seen_at = datetime('now') WHERE id = ?",
+                (room_id,),
+            )
+            _append_event(conn, room_id, user["id"], "join", "Your guest joined the room.")
+        else:
+            conn.execute("UPDATE rooms SET guest_seen_at = datetime('now') WHERE id = ?", (room_id,))
+        conn.commit()
+        row = conn.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
+    finally:
+        conn.close()
+    return _room_view(row, user)
+
+
+@app.post("/api/rooms/{room_id}/heartbeat")
+def room_heartbeat(room_id: int, user: dict = Depends(auth.current_user)):
+    """Presence: each side stamps its last-seen time; the other
+    side reads it from the room view. Polling carries this — there
+    is no socket and the copy says so."""
+    row = _room_participant(room_id, user)
+    column = "owner_seen_at" if row["owner_id"] == user["id"] else "guest_seen_at"
+    conn = db.connect()
+    try:
+        conn.execute(f"UPDATE rooms SET {column} = datetime('now') WHERE id = ?", (room_id,))
+        conn.commit()
+        row = conn.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
+    finally:
+        conn.close()
+    return _room_view(row, user)
+
+
+class SpeakingBody(BaseModel):
+    speaking: bool
+
+
+@app.post("/api/rooms/{room_id}/speaking")
+def room_speaking(room_id: int, body: SpeakingBody, user: dict = Depends(auth.current_user)):
+    """The guest holds (or releases) their talk button. The flag
+    rides the room view so the clone panel on the other side can
+    show its listening behaviour while the guest speaks."""
+    row = _room_participant(room_id, user)
+    if row["guest_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="Only the guest holds the talk button")
+    if row["status"] != "open":
+        raise HTTPException(status_code=409, detail="This room has ended")
+    conn = db.connect()
+    try:
+        conn.execute(
+            "UPDATE rooms SET guest_speaking = ? WHERE id = ?",
+            (1 if body.speaking else 0, room_id),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
+    finally:
+        conn.close()
+    return _room_view(row, user)
+
+
+class RoomEventBody(BaseModel):
+    kind: str = Field(max_length=20)
+    text: str = Field(default="", max_length=1000)
+    language: str | None = Field(default=None, max_length=20)
+    payload: dict | None = Field(default=None)
+
+    @field_validator("text")
+    @classmethod
+    def _clean(cls, v):
+        return _clean_text(v, strip=True)
+
+    @field_validator("language")
+    @classmethod
+    def _clean_language(cls, v):
+        if v is None:
+            return v
+        v = _clean_text(v, strip=True)
+        if not languages.is_allowed(v):
+            raise ValueError("Unsupported language")
+        return v
+
+
+def _clone_reply_for(room, question: str):
+    """Co-pilot's answer: the best-matching saved Q&A memory of
+    this clone, or the honest fallback line. Same in-house matcher
+    as Ask My Clone; nothing leaves the server."""
+    conn = db.connect()
+    try:
+        entries = conn.execute(
+            "SELECT * FROM memories WHERE clone_id = ? AND kind = 'qa' ORDER BY id ASC",
+            (room["clone_id"],),
+        ).fetchall()
+    finally:
+        conn.close()
+    match = _match_qa(entries, question)
+    if match is None:
+        return _ASK_FALLBACK, languages.DEFAULT_LANGUAGE
+    return match["answer"], (match["language"] or languages.DEFAULT_LANGUAGE)
+
+
+def _mood_ack_for(room, mood: str):
+    """The clone's spoken acknowledgement when the guest taps a
+    mood: one of the owner's saved phrases when the clone has any,
+    otherwise a plain built-in line for that mood."""
+    conn = db.connect()
+    try:
+        phrases_rows = conn.execute(
+            "SELECT * FROM memories WHERE clone_id = ? AND kind = 'phrase' ORDER BY id ASC",
+            (room["clone_id"],),
+        ).fetchall()
+    finally:
+        conn.close()
+    if phrases_rows:
+        first = phrases_rows[0]
+        text = first["body"] or first["title"]
+        if text:
+            return text, (first["language"] or languages.DEFAULT_LANGUAGE)
+    return MOOD_ACKS[mood], languages.DEFAULT_LANGUAGE
+
+
+@app.post("/api/rooms/{room_id}/events", status_code=201)
+def post_room_event(room_id: int, body: RoomEventBody, request: Request, user: dict = Depends(auth.current_user)):
+    """Post one event to the room channel. Client kinds: message
+    (either side talking), whisper (owner only — a line the clone
+    speaks at once), reaction (one of the three reaction buttons),
+    mood (guest's tapped mood; the clone acknowledges out loud),
+    showtell (a caption for something being shown on a device in
+    the room; the clone answers honestly that it cannot make out
+    the picture). The server adds its own kinds: clone (co-pilot
+    and acknowledgement lines), mode, copilot, join, system."""
+    _rate("room_event_user", str(user["id"]), 600, 3600)
+    row = _room_participant(room_id, user)
+    if row["status"] != "open":
+        raise HTTPException(status_code=409, detail="This room has ended")
+    if body.kind not in ROOM_MESSAGE_KINDS:
+        raise HTTPException(status_code=422, detail="Unknown room event kind")
+    is_owner = row["owner_id"] == user["id"]
+    if not is_owner and row["guest_joined_at"] is None:
+        raise HTTPException(status_code=409, detail="Join the room first")
+    if body.kind == "whisper" and not is_owner:
+        raise HTTPException(status_code=403, detail="Whisper Mode is the owner's")
+    if body.kind in ("message", "whisper", "showtell") and not body.text:
+        raise HTTPException(status_code=422, detail="That event needs some text")
+    payload = body.payload or {}
+    if body.kind == "reaction":
+        if payload.get("emoji") not in ROOM_REACTIONS:
+            raise HTTPException(status_code=422, detail="Unknown reaction")
+        payload = {"emoji": payload["emoji"]}
+    elif body.kind == "mood":
+        if payload.get("mood") not in ROOM_MOODS:
+            raise HTTPException(status_code=422, detail="Unknown mood")
+        payload = {"mood": payload["mood"]}
+    else:
+        payload = None
+    conn = db.connect()
+    try:
+        event = _append_event(conn, room_id, user["id"], body.kind, body.text,
+                              body.language, payload)
+        extra = []
+        if body.kind == "mood":
+            conn.execute("UPDATE rooms SET mood = ? WHERE id = ?", (payload["mood"], room_id))
+            ack_text, ack_lang = _mood_ack_for(row, payload["mood"])
+            extra.append(_append_event(conn, room_id, None, "clone", ack_text, ack_lang,
+                                       {"reason": "mood", "mood": payload["mood"]}))
+        elif body.kind == "showtell":
+            extra.append(_append_event(conn, room_id, None, "clone", SHOWTELL_CLONE_LINE,
+                                       languages.DEFAULT_LANGUAGE, {"reason": "showtell"}))
+        elif body.kind == "message" and not is_owner and row["copilot_enabled"]:
+            answer, answer_lang = _clone_reply_for(row, body.text)
+            extra.append(_append_event(conn, room_id, None, "clone", answer, answer_lang,
+                                       {"reason": "copilot"}))
+        conn.commit()
+    finally:
+        conn.close()
+    return {"event": event, "clone_events": extra}
+
+
+@app.get("/api/rooms/{room_id}/events")
+def list_room_events(room_id: int, after: int = 0, user: dict = Depends(auth.current_user)):
+    """The polling read: every event after ``after`` (a sequence
+    number), in order, plus the current room view so one poll
+    carries transcript and state together."""
+    row = _room_participant(room_id, user)
+    conn = db.connect()
+    try:
+        rows = conn.execute(
+            "SELECT * FROM room_events WHERE room_id = ? AND seq > ? ORDER BY seq ASC LIMIT 200",
+            (room_id, after),
+        ).fetchall()
+    finally:
+        conn.close()
+    return {"events": [_event_dict(r) for r in rows], "room": _room_view(row, user)}
+
+
+class CopilotBody(BaseModel):
+    enabled: bool
+
+
+@app.post("/api/rooms/{room_id}/copilot")
+def set_room_copilot(room_id: int, body: CopilotBody, user: dict = Depends(auth.current_user)):
+    """Owner's switch: while it is on, the clone answers the
+    guest's messages itself, from the clone's saved Q&A memories,
+    with the honest fallback when nothing saved matches."""
+    row = _room_participant(room_id, user)
+    if row["owner_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="Co-pilot is the owner's switch")
+    if row["status"] != "open":
+        raise HTTPException(status_code=409, detail="This room has ended")
+    conn = db.connect()
+    try:
+        conn.execute(
+            "UPDATE rooms SET copilot_enabled = ? WHERE id = ?",
+            (1 if body.enabled else 0, room_id),
+        )
+        _append_event(conn, room_id, user["id"], "copilot",
+                      "Co-pilot answers are on." if body.enabled else "Co-pilot answers are off.")
+        conn.commit()
+        row = conn.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
+    finally:
+        conn.close()
+    return _room_view(row, user)
+
+
+class RoomModeBody(BaseModel):
+    mode: str = Field(max_length=10)
+
+
+@app.post("/api/rooms/{room_id}/mode")
+def set_room_mode(room_id: int, body: RoomModeBody, user: dict = Depends(auth.current_user)):
+    """Take Over / hand back. Owner only. In "live" mode the
+    owner's own camera and microphone panel is the main panel on
+    their screen and the guest's side shows a clear LIVE PERSON
+    state instead of the clone; switching back restores the clone.
+    The switch is written into the room transcript either way."""
+    row = _room_participant(room_id, user)
+    if row["owner_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="Take Over is the owner's")
+    if row["status"] != "open":
+        raise HTTPException(status_code=409, detail="This room has ended")
+    if body.mode not in ("clone", "live"):
+        raise HTTPException(status_code=422, detail="Unknown room mode")
+    text = (
+        "The owner took over — you are talking with the real person now."
+        if body.mode == "live" else "The owner handed back — the clone is on again."
+    )
+    conn = db.connect()
+    try:
+        conn.execute("UPDATE rooms SET mode = ? WHERE id = ?", (body.mode, room_id))
+        _append_event(conn, room_id, user["id"], "mode", text, None, {"mode": body.mode})
+        conn.commit()
+        row = conn.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
+    finally:
+        conn.close()
+    return _room_view(row, user)
+
+
+def _summary_dict(row) -> dict:
+    return dict(row)
+
+
+def _make_summary(conn, room, ended_by: int) -> dict:
+    created = _parse_stamp(room["created_at"])
+    duration = 0
+    if created is not None:
+        duration = max(0, int((datetime.now(timezone.utc) - created).total_seconds()))
+    counts = conn.execute(
+        "SELECT kind, COUNT(*) AS n FROM room_events WHERE room_id = ? GROUP BY kind",
+        (room["id"],),
+    ).fetchall()
+    by_kind = {r["kind"]: r["n"] for r in counts}
+    message_count = sum(by_kind.get(k, 0) for k in ("message", "whisper", "clone"))
+    conn.execute(
+        "INSERT OR IGNORE INTO room_summaries (room_id, owner_id, guest_id, clone_id, "
+        "duration_seconds, message_count, reaction_count, ended_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (room["id"], room["owner_id"], room["guest_id"], room["clone_id"],
+         duration, message_count, by_kind.get("reaction", 0), ended_by),
+    )
+    row = conn.execute("SELECT * FROM room_summaries WHERE room_id = ?", (room["id"],)).fetchone()
+    return _summary_dict(row)
+
+
+@app.post("/api/rooms/{room_id}/end")
+def end_room(room_id: int, user: dict = Depends(auth.current_user)):
+    """Either side can end the room. Ending writes the owner's
+    post-call summary — duration, how many lines were spoken,
+    how many reactions, who ended it — and closes the channel."""
+    row = _room_participant(room_id, user)
+    conn = db.connect()
+    try:
+        if row["status"] == "ended":
+            existing = conn.execute(
+                "SELECT * FROM room_summaries WHERE room_id = ?", (room_id,)
+            ).fetchone()
+            if existing is not None:
+                return _summary_dict(existing)
+        _append_event(conn, room_id, user["id"], "system", "The room ended.")
+        conn.execute(
+            "UPDATE rooms SET status = 'ended', ended_at = datetime('now'), ended_by = ?, "
+            "guest_speaking = 0 WHERE id = ?",
+            (user["id"], room_id),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
+        summary = _make_summary(conn, row, user["id"])
+        conn.commit()
+    finally:
+        conn.close()
+    return summary
+
+
+@app.get("/api/room-summaries")
+def list_room_summaries(user: dict = Depends(auth.current_user)):
+    """The owner's post-call summaries — the in-app version of the
+    summary after a call: how long, how much was said, how many
+    reactions, who ended it. Nothing is emailed or pushed."""
+    conn = db.connect()
+    try:
+        rows = conn.execute(
+            "SELECT s.*, u.email AS guest_email, u.display_name AS guest_name, "
+            "cl.name AS clone_name FROM room_summaries s "
+            "JOIN users u ON u.id = s.guest_id JOIN clones cl ON cl.id = s.clone_id "
+            "WHERE s.owner_id = ? ORDER BY s.id DESC LIMIT 50",
+            (user["id"],),
+        ).fetchall()
+    finally:
+        conn.close()
+    out = []
+    for r in rows:
+        item = _summary_dict(r)
+        item["guest"] = {"id": r["guest_id"], "email": r["guest_email"], "display_name": r["guest_name"]}
+        item["clone_name"] = r["clone_name"]
+        out.append(item)
+    return {"summaries": out}
+
+
+# ---------- proactive check-ins ----------
+#
+# A standing plan: on this weekday, at this local time, this clone
+# checks in on this person in the owner's circle, with this
+# message. The app keeps no background sender — nothing is pushed
+# or emailed. The owner's "due today" list is the delivery: tap a
+# due check-in and the capsule composer opens prefilled, or open a
+# room. Times are the RECIPIENT-side plan as the owner sets them:
+# the weekday and clock are read in the timezone offset stored
+# with the check-in.
+
+CHECKIN_WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
+class CheckinBody(BaseModel):
+    clone_id: int
+    recipient_id: int
+    weekday: int = Field(ge=0, le=6)
+    local_time: str = Field(max_length=5)
+    tz_offset_minutes: int = Field(default=0, ge=-840, le=840)
+    template_text: str = Field(min_length=1, max_length=1000)
+    language: str = Field(default=languages.DEFAULT_LANGUAGE, max_length=20)
+
+    @field_validator("local_time")
+    @classmethod
+    def _clean_time(cls, v):
+        v = _clean_text(v, strip=True)
+        try:
+            parsed = datetime.strptime(v, "%H:%M")
+        except ValueError:
+            raise ValueError("Time must be HH:MM")
+        return parsed.strftime("%H:%M")
+
+    @field_validator("template_text")
+    @classmethod
+    def _clean_text_field(cls, v):
+        return _require_non_blank(_clean_text(v, strip=True))
+
+    @field_validator("language")
+    @classmethod
+    def _clean_language(cls, v):
+        v = _clean_text(v, strip=True)
+        if not languages.is_allowed(v):
+            raise ValueError("Unsupported language")
+        return v
+
+
+def _checkin_dict(row, due_today: bool = False, time_reached: bool = False,
+                  local_date: str | None = None) -> dict:
+    item = dict(row)
+    item["weekday_name"] = CHECKIN_WEEKDAYS[row["weekday"]]
+    item["due_today"] = due_today
+    item["time_reached"] = time_reached
+    if local_date is not None:
+        item["local_date"] = local_date
+    return item
+
+
+@app.post("/api/checkins", status_code=201)
+def create_checkin(body: CheckinBody, request: Request, user: dict = Depends(auth.current_user)):
+    _rate("checkin_user", str(user["id"]), 60, 3600)
+    _own_clone(body.clone_id, user)
+    conn = db.connect()
+    try:
+        target = conn.execute("SELECT id FROM users WHERE id = ?", (body.recipient_id,)).fetchone()
+    finally:
+        conn.close()
+    if target is None:
+        raise HTTPException(status_code=422, detail="That recipient does not exist")
+    if not are_connected(user["id"], body.recipient_id):
+        raise HTTPException(status_code=422, detail="Check-ins can only be planned for people in your circle")
+    conn = db.connect()
+    try:
+        cur = conn.execute(
+            "INSERT INTO checkins (owner_id, clone_id, recipient_id, weekday, local_time, "
+            "tz_offset_minutes, template_text, language) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (user["id"], body.clone_id, body.recipient_id, body.weekday, body.local_time,
+             body.tz_offset_minutes, body.template_text.strip(), body.language),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM checkins WHERE id = ?", (cur.lastrowid,)).fetchone()
+    finally:
+        conn.close()
+    return _checkin_dict(row)
+
+
+@app.get("/api/checkins")
+def list_checkins(user: dict = Depends(auth.current_user)):
+    conn = db.connect()
+    try:
+        rows = conn.execute(
+            "SELECT * FROM checkins WHERE owner_id = ? ORDER BY weekday ASC, local_time ASC",
+            (user["id"],),
+        ).fetchall()
+    finally:
+        conn.close()
+    return {"checkins": [_checkin_dict(r) for r in rows]}
+
+
+@app.get("/api/checkins/due")
+def due_checkins(user: dict = Depends(auth.current_user)):
+    """Check-ins whose weekday is today in the timezone stored
+    with each check-in. ``time_reached`` says whether today's
+    planned clock time has arrived there yet."""
+    now_utc = datetime.now(timezone.utc)
+    conn = db.connect()
+    try:
+        rows = conn.execute(
+            "SELECT * FROM checkins WHERE owner_id = ? ORDER BY local_time ASC",
+            (user["id"],),
+        ).fetchall()
+    finally:
+        conn.close()
+    due = []
+    for row in rows:
+        local_now = now_utc + timedelta(minutes=row["tz_offset_minutes"])
+        if local_now.weekday() != row["weekday"]:
+            continue
+        reached = local_now.strftime("%H:%M") >= row["local_time"]
+        due.append(_checkin_dict(row, due_today=True, time_reached=reached,
+                                 local_date=local_now.date().isoformat()))
+    return {"checkins": due}
+
+
+@app.delete("/api/checkins/{checkin_id}")
+def delete_checkin(checkin_id: int, user: dict = Depends(auth.current_user)):
+    conn = db.connect()
+    try:
+        row = conn.execute("SELECT * FROM checkins WHERE id = ?", (checkin_id,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Check-in not found")
+        if row["owner_id"] != user["id"]:
+            raise HTTPException(status_code=403, detail="That check-in belongs to another account")
+        conn.execute("DELETE FROM checkins WHERE id = ?", (checkin_id,))
+        conn.commit()
+    finally:
+        conn.close()
+    return {"ok": True}
 
 
 # ---------- frontend ----------

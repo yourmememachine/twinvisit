@@ -29,8 +29,12 @@ const state = {
 
 /* ---------- session token storage ---------- */
 /* The token's one storage key. sessionStorage only — it survives a
-   reload of this tab and dies with the tab. Nothing else is ever
-   written to web storage. */
+   reload of this tab and dies with the tab. The token is never in
+   local storage. One unrelated exception exists, far below: the
+   connection-mode picture preference (Full / Light / Voice only)
+   is kept in local storage under its own key, CONN_MODE_KEY, so
+   the setting survives a reload. It holds nothing but that one
+   word — no token, no account data, nothing personal. */
 const TOKEN_KEY = "clonemelive_token";
 
 function saveToken(token) {
@@ -66,7 +70,7 @@ async function api(path, options = {}) {
 }
 
 function show(view) {
-  ["auth", "home", "create", "mirror", "talk", "clones", "privacy", "connections", "settings"].forEach((v) => {
+  ["auth", "home", "create", "mirror", "talk", "clones", "privacy", "connections", "settings", "live"].forEach((v) => {
     $("view-" + v).classList.toggle("hidden", v !== view);
   });
   window.scrollTo(0, 0);
@@ -75,6 +79,8 @@ function show(view) {
   if (view === "talk") loadClones().then(() => renderTalkHistory());
   if (view === "connections") { loadConnections(); loadInbox(); }
   if (view === "settings") loadVault();
+  if (view === "live") loadLive();
+  if (view !== "live") stopRoomPolling();
 }
 
 document.querySelectorAll("[data-go]").forEach((btn) => {
@@ -1240,6 +1246,691 @@ $("vault-export").addEventListener("click", async () => {
     URL.revokeObjectURL(url);
   } catch (e) { $("export-error").textContent = e.message; }
 });
+
+/* ---------- code-switching: per-language segments ---------- */
+/* The client twin of app/segments.py: a line that mixes scripts is
+   split into segments, and each segment is spoken with its own
+   language set on the utterance, so an English line with a Punjabi
+   phrase in it is not flattened into one language. Same script
+   ranges, same word hints (via detectLanguage), same rule that
+   letter-less runs (spaces, punctuation) belong to the segment
+   before them. Device voices vary by language: a segment carries
+   its language whether or not a matching voice exists. */
+function segmentScriptLanguage(ch) {
+  const cp = ch.codePointAt(0);
+  if (cp >= 0x0600 && cp <= 0x06FF) return "ٹڈڑںھے".includes(ch) ? "ur-PK" : "ar-SA";
+  const ranges = [
+    [0x0900, 0x097F, "hi-IN"], [0x0980, 0x09FF, "bn-IN"], [0x0A00, 0x0A7F, "pa-IN"],
+    [0x0A80, 0x0AFF, "gu-IN"], [0x0B80, 0x0BFF, "ta-IN"], [0x0C00, 0x0C7F, "te-IN"],
+    [0x0C80, 0x0CFF, "kn-IN"], [0x0D00, 0x0D7F, "ml-IN"], [0x3040, 0x30FF, "ja-JP"],
+    [0x4E00, 0x9FFF, "zh-CN"], [0xAC00, 0xD7AF, "ko-KR"], [0x0400, 0x04FF, "ru-RU"],
+  ];
+  for (const [lo, hi, code] of ranges) if (cp >= lo && cp <= hi) return code;
+  return null;
+}
+
+function splitSegments(text) {
+  const runs = [];
+  for (const ch of text) {
+    const lang = segmentScriptLanguage(ch);
+    if (runs.length && runs[runs.length - 1][0] === lang) runs[runs.length - 1][1] += ch;
+    else runs.push([lang, ch]);
+  }
+  const merged = [];
+  for (const [lang, chunk] of runs) {
+    if (lang === null && !/[^\W\d_]/u.test(chunk) && merged.length) merged[merged.length - 1][1] += chunk;
+    else merged.push([lang, chunk]);
+  }
+  const segments = [];
+  for (const [lang, chunk] of merged) {
+    const code = lang || detectLanguage(chunk);
+    if (segments.length && segments[segments.length - 1].language === code) segments[segments.length - 1].text += chunk;
+    else segments.push({ text: chunk, language: code });
+  }
+  return segments;
+}
+
+function speakOneSegment(text, clone, lang, tuning) {
+  return new Promise((resolve) => {
+    if (!("speechSynthesis" in window)) { resolve(); return; }
+    if (!deviceVoices.length) loadVoices();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = lang;
+    const voice = voiceForLanguage(lang) || deviceVoices.find((v) => v.default) || deviceVoices[0];
+    if (voice) utter.voice = voice;
+    const t = tuning || { rate: 1, pitch: 1 };
+    utter.pitch = Math.min(2, Math.max(0, (clone ? clone.pitch : 1) * (t.pitch || 1)));
+    utter.rate = Math.min(2, Math.max(0.5, (clone ? clone.speed : 1) * (t.rate || 1)));
+    utter.onend = utter.onerror = () => resolve();
+    speechSynthesis.speak(utter);
+  });
+}
+
+/* Speak a whole clone line, code-switched: segments in order, each
+   with its own language. When the caller names one language and
+   the line is a single segment, that language wins (a saved Q&A
+   answer is spoken in the language it was saved with). */
+async function speakCloneLine(text, clone, lang, tuning) {
+  if (!("speechSynthesis" in window)) return;
+  const segments = splitSegments(text);
+  if (lang && segments.length === 1) segments[0].language = lang;
+  speechSynthesis.cancel();
+  document.querySelectorAll(".clone-speaking").forEach((el) => el.classList.add("speaking"));
+  for (const seg of segments) await speakOneSegment(seg.text, clone, seg.language, tuning);
+  document.querySelectorAll(".clone-speaking").forEach((el) => el.classList.remove("speaking"));
+}
+
+/* ---------- on-device translator ---------- */
+/* Uses the browser's own built-in translator when it offers one
+   (Chrome's on-device Translator API). Nothing is sent anywhere:
+   there is no translation service in this app. When the browser
+   has no on-device translator, the honest answer is the line
+   itself, spoken as typed — and the note says exactly that. */
+const TRANSLATE_UNAVAILABLE = "On-device translation isn't available in this browser, so the line will be spoken exactly as typed.";
+
+async function translateOnDevice(text, targetLang) {
+  const target = (targetLang || "en-US").split("-")[0];
+  if (!("Translator" in window)) return { text, translated: false, note: TRANSLATE_UNAVAILABLE };
+  try {
+    let source = "en";
+    if ("LanguageDetector" in window) {
+      try {
+        const detector = await LanguageDetector.create();
+        const found = await detector.detect(text);
+        if (found && found.length && found[0].detectedLanguage) source = found[0].detectedLanguage;
+      } catch (e) { /* fall back to English as the source */ }
+    }
+    if (source === target) return { text, translated: true, note: "That line is already in the language you picked — spoken as typed." };
+    const availability = await Translator.availability({ sourceLanguage: source, targetLanguage: target });
+    if (availability === "unavailable") return { text, translated: false, note: TRANSLATE_UNAVAILABLE };
+    const translator = await Translator.create({ sourceLanguage: source, targetLanguage: target });
+    const out = await translator.translate(text);
+    return { text: out, translated: true, note: "Translated on this device — nothing was sent anywhere." };
+  } catch (e) {
+    return { text, translated: false, note: TRANSLATE_UNAVAILABLE };
+  }
+}
+
+fillLanguageSelect($("tr-target"), false);
+$("tr-target").value = "pa-IN";
+$("tr-say").addEventListener("click", async () => {
+  $("tr-error").textContent = "";
+  const clone = cloneById($("talk-clone-select").value);
+  if (!clone) { $("tr-error").textContent = "Create and activate a clone first."; return; }
+  const text = $("tr-text").value.trim();
+  if (!text) { $("tr-error").textContent = "Type a line first."; return; }
+  const target = $("tr-target").value;
+  const out = await translateOnDevice(text, target);
+  $("tr-note").textContent = out.note;
+  await speakCloneLine(out.text, clone, target);
+});
+
+/* ---------- connection mode (Full / Light / Voice only) ---------- */
+/* A picture preference for weak connections, remembered on THIS
+   device only, in local storage under this one key — the single
+   local-storage entry in the app, holding nothing but the word
+   full, light or voice. The sign-in token is never stored here
+   (see the token helpers at the top of this file). */
+const CONN_MODE_KEY = "clonemelive_conn_mode";
+const CONN_MODES = ["full", "light", "voice"];
+
+function savedConnMode() {
+  try {
+    const v = localStorage.getItem(CONN_MODE_KEY);
+    return CONN_MODES.includes(v) ? v : "full";
+  } catch (e) { return "full"; }
+}
+
+function applyConnMode() {
+  const mode = savedConnMode();
+  ["conn-mode-talk", "conn-mode-room"].forEach((id) => { const s = $(id); if (s) s.value = mode; });
+  // Talk stage: Light freezes the bobbing, Voice hides the stage.
+  $("talk-stage").classList.toggle("still", mode === "light");
+  $("talk-stage").classList.toggle("hidden", mode === "voice");
+  // Room clone pane: Full shows the mirror picture, Light the
+  // still figure, Voice no picture at all.
+  const pane = $("room-clone-pane");
+  pane.classList.toggle("hidden", mode === "voice");
+  const slow = ("connection" in navigator) && ["slow-2g", "2g", "3g"].includes(navigator.connection.effectiveType || "");
+  const note = slow && mode === "full"
+    ? "This device reports a slow connection right now — Light mode may run better."
+    : "";
+  $("conn-mode-talk-note").textContent = note;
+  $("conn-mode-room-note").textContent = note;
+  refreshRoomPanels();
+}
+
+["conn-mode-talk", "conn-mode-room"].forEach((id) => {
+  $(id).addEventListener("change", () => {
+    const mode = $(id).value;
+    try { localStorage.setItem(CONN_MODE_KEY, mode); } catch (e) { /* storage unavailable: page memory only */ }
+    applyConnMode();
+  });
+});
+
+/* ---------- live talk rooms ---------- */
+/* The room channel is polling, and the app says so: every couple
+   of seconds the client asks the server for events after the last
+   sequence number it saw, and a heartbeat stamps presence. Lines
+   the clone speaks arrive as events; each device speaks them with
+   its own device speech. */
+const MOOD_TUNING = {
+  calm: { rate: 0.9, pitch: 0.95 },
+  happy: { rate: 1.05, pitch: 1.15 },
+  tired: { rate: 0.8, pitch: 0.9 },
+  sad: { rate: 0.85, pitch: 0.88 },
+};
+const roomState = {
+  room: null,       // current room view from the server
+  clone: null,      // clone object for pitch/speed (owner side)
+  lastSeq: 0,
+  spokenSeqs: new Set(),
+  pollTimer: null,
+  heartbeatTimer: null,
+  stream: null,     // own camera stream in the room (device-local)
+  showStream: null, // show & tell rear camera (device-local)
+  mood: null,
+  firstPoll: true,
+};
+
+function fillLiveSelects() {
+  ["live-clone-select", "ci-clone"].forEach((id) => {
+    const sel = $(id);
+    sel.innerHTML = "";
+    state.clones.forEach((c) => {
+      const opt = document.createElement("option");
+      opt.value = c.id; opt.textContent = c.name + (c.status === "active" ? "" : " (not active)");
+      sel.appendChild(opt);
+    });
+    const act = activeClone();
+    if (act) sel.value = act.id;
+  });
+  ["live-guest-select", "ci-recipient"].forEach((id) => {
+    const sel = $(id);
+    sel.innerHTML = "";
+    (state.circle || []).forEach((c) => {
+      if (!c.other) return;
+      const opt = document.createElement("option");
+      opt.value = c.other.id; opt.textContent = personLabel(c.other);
+      sel.appendChild(opt);
+    });
+  });
+}
+fillLanguageSelect($("whisper-target"), false);
+$("whisper-target").value = "pa-IN";
+fillLanguageSelect($("ci-language"), false);
+$("ci-language").value = "en-US";
+
+async function loadLive() {
+  try {
+    await loadClones();
+    await loadConnections();
+    fillLiveSelects();
+    await refreshLobby();
+    await loadRooms();
+    await loadCheckins();
+    await loadSummaries();
+    applyConnMode();
+  } catch (e) { $("live-error").textContent = e.message; }
+}
+
+async function refreshLobby() {
+  const cloneId = $("live-clone-select").value;
+  const guestId = $("live-guest-select").value;
+  if (!cloneId || !guestId) {
+    $("lobby-status").textContent = "Pick a clone and a guest to see the lobby status.";
+    return;
+  }
+  try {
+    const out = await api("/api/clones/" + cloneId + "/lobby-confirm?other_id=" + guestId);
+    $("lobby-status").textContent =
+      "You confirmed: " + (out.owner_confirmed ? "yes" : "not yet") +
+      " · Your guest confirmed: " + (out.guest_confirmed ? "yes" : "not yet") +
+      (out.ready ? " · Ready — the room can open." : " · Both are needed before the first room.");
+  } catch (e) { $("lobby-status").textContent = e.message; }
+}
+$("live-clone-select").addEventListener("change", refreshLobby);
+$("live-guest-select").addEventListener("change", refreshLobby);
+
+$("lobby-confirm").addEventListener("click", async () => {
+  $("live-error").textContent = "";
+  const cloneId = $("live-clone-select").value;
+  const guestId = $("live-guest-select").value;
+  if (!cloneId || !guestId) { $("live-error").textContent = "Pick a clone and a guest first."; return; }
+  try {
+    await api("/api/clones/" + cloneId + "/lobby-confirm", { method: "POST", body: { other_id: Number(guestId) } });
+    refreshLobby();
+  } catch (e) { $("live-error").textContent = e.message; }
+});
+
+$("room-create").addEventListener("click", async () => {
+  $("live-error").textContent = "";
+  const cloneId = $("live-clone-select").value;
+  const guestId = $("live-guest-select").value;
+  if (!cloneId || !guestId) { $("live-error").textContent = "Pick a clone and a guest first."; return; }
+  try {
+    const view = await api("/api/rooms", { method: "POST", body: { clone_id: Number(cloneId), guest_id: Number(guestId) } });
+    enterRoom(view);
+    loadRooms();
+  } catch (e) { $("live-error").textContent = e.message; }
+});
+
+async function loadRooms() {
+  const list = $("room-list");
+  list.innerHTML = "";
+  try {
+    const out = await api("/api/rooms");
+    if (!out.rooms.length) { emptyItem(list, "No rooms yet."); return; }
+    out.rooms.forEach((r) => {
+      const li = document.createElement("li");
+      const span = document.createElement("span");
+      const other = r.you_are === "owner" ? r.guest : r.owner;
+      span.textContent = "Room with " + personLabel(other) + " · clone " + r.clone_name + " · " + r.status +
+        (r.you_are === "guest" && !r.guest_joined ? " · not joined yet" : "");
+      li.appendChild(span);
+      if (r.status === "open") {
+        const open = document.createElement("button");
+        open.className = "btn small"; open.textContent = r.you_are === "guest" && !r.guest_joined ? "Join" : "Open";
+        open.addEventListener("click", () => guestJoin(r, li));
+        li.appendChild(open);
+        if (r.you_are === "guest") {
+          const word = document.createElement("input");
+          word.type = "text"; word.placeholder = "Family safe-word (if the clone has one)"; word.maxLength = 80;
+          const confirmBtn = document.createElement("button");
+          confirmBtn.className = "btn small ghost"; confirmBtn.textContent = "Confirm I understand";
+          confirmBtn.addEventListener("click", async () => {
+            $("live-error").textContent = "";
+            try {
+              await api("/api/clones/" + r.clone_id + "/lobby-confirm", { method: "POST", body: { other_id: r.owner.id } });
+              alert("Your lobby confirmation is recorded.");
+            } catch (e) { $("live-error").textContent = e.message; }
+          });
+          li.append(word, confirmBtn);
+          li.dataset.safewordInput = "1";
+          li._wordInput = word;
+        }
+      }
+      list.appendChild(li);
+    });
+  } catch (e) { $("live-error").textContent = e.message; }
+}
+
+async function guestJoin(room, li) {
+  $("live-error").textContent = "";
+  if (room.you_are === "owner") { enterRoom(room); return; }
+  try {
+    let view;
+    try {
+      view = await api("/api/rooms/" + room.id + "/join", { method: "POST", body: {} });
+    } catch (e) {
+      if (!/Safe-word/.test(e.message)) throw e;
+      // The clone carries a family safe-word: prove it for a pass,
+      // then join holding that pass.
+      const word = li && li._wordInput ? li._wordInput.value : "";
+      if (!word) { $("live-error").textContent = "This clone has a family safe-word. Type it in the room's row above, then tap Join again."; return; }
+      const pass = await api("/api/clones/" + room.clone_id + "/safe-word/verify", { method: "POST", body: { safe_word: word } });
+      view = await api("/api/rooms/" + room.id + "/join", { method: "POST", body: { pass_token: pass.pass_token } });
+    }
+    enterRoom(view);
+    loadRooms();
+  } catch (e) { $("live-error").textContent = e.message; }
+}
+
+function roomClone() {
+  if (roomState.clone) return roomState.clone;
+  return cloneById(roomState.room ? roomState.room.clone_id : null);
+}
+
+function refreshRoomPanels() {
+  const r = roomState.room;
+  if (!r) return;
+  const mode = savedConnMode();
+  const livePerson = r.mode === "live";
+  $("room-live-person").classList.toggle("hidden", !livePerson);
+  const video = $("room-clone-video");
+  const figure = $("room-clone-figure");
+  const showVideo = mode === "full" && !livePerson && r.you_are === "owner" && !!roomState.stream;
+  video.classList.toggle("hidden", !showVideo);
+  figure.classList.toggle("hidden", showVideo || livePerson);
+  figure.classList.toggle("listening", !!r.guest_speaking && !livePerson);
+  $("room-you-label").textContent = livePerson && r.you_are === "owner" ? "You — live, as yourself" : "You";
+  $("room-takeover").classList.toggle("hidden", livePerson);
+  $("room-handback").classList.toggle("hidden", !livePerson);
+  $("room-presence").textContent =
+    (r.other_present ? "The other side is here now." : "The other side is not here right now.") +
+    (r.guest_joined ? "" : " Your guest has not joined yet.") +
+    (r.mood ? " Mood: " + r.mood + "." : "");
+}
+
+function enterRoom(view) {
+  stopRoomPolling();
+  roomState.room = view;
+  roomState.clone = view.you_are === "owner" ? cloneById(view.clone_id) : null;
+  roomState.lastSeq = 0;
+  roomState.spokenSeqs = new Set();
+  roomState.firstPoll = true;
+  roomState.mood = view.mood;
+  $("room-transcript").innerHTML = "";
+  $("room-title").textContent = "Room — " + view.clone_name + " with " +
+    personLabel(view.you_are === "owner" ? view.guest : view.owner);
+  $("room-copilot").checked = !!view.copilot_enabled;
+  $("room-owner-tools").classList.toggle("hidden", view.you_are !== "owner");
+  $("room-guest-tools").classList.toggle("hidden", view.you_are !== "guest");
+  $("live-room").classList.remove("hidden");
+  refreshRoomPanels();
+  pollRoom();
+  roomState.pollTimer = setInterval(pollRoom, 1500);
+  const beat = async () => { try { const v = await api("/api/rooms/" + view.id + "/heartbeat", { method: "POST" }); if (roomState.room && roomState.room.id === v.id) { roomState.room = v; refreshRoomPanels(); } } catch (e) { /* next beat */ } };
+  beat();
+  roomState.heartbeatTimer = setInterval(beat, 5000);
+}
+
+function stopRoomPolling() {
+  if (roomState.pollTimer) clearInterval(roomState.pollTimer);
+  if (roomState.heartbeatTimer) clearInterval(roomState.heartbeatTimer);
+  roomState.pollTimer = null; roomState.heartbeatTimer = null;
+}
+
+async function pollRoom() {
+  const r = roomState.room;
+  if (!r) return;
+  try {
+    const out = await api("/api/rooms/" + r.id + "/events?after=" + roomState.lastSeq);
+    roomState.room = out.room;
+    for (const ev of out.events) {
+      roomState.lastSeq = Math.max(roomState.lastSeq, ev.seq);
+      renderRoomEvent(ev);
+      if (!roomState.firstPoll && (ev.kind === "clone" || ev.kind === "whisper") && !roomState.spokenSeqs.has(ev.seq)) {
+        roomState.spokenSeqs.add(ev.seq);
+        speakRoomEvent(ev);
+      }
+      if (ev.kind === "mood" && ev.payload) roomState.mood = ev.payload.mood;
+    }
+    roomState.firstPoll = false;
+    refreshRoomPanels();
+    if (out.room.status === "ended") { stopRoomPolling(); $("room-presence").textContent = "This room has ended."; }
+  } catch (e) { /* a failed poll retries on the next tick */ }
+}
+
+function speakRoomEvent(ev) {
+  const tuning = roomState.mood ? MOOD_TUNING[roomState.mood] : null;
+  $("room-caption").textContent = ev.text;
+  speakCloneLine(ev.text, roomClone(), ev.language, tuning);
+}
+
+function renderRoomEvent(ev) {
+  const list = $("room-transcript");
+  const li = document.createElement("li");
+  const span = document.createElement("span");
+  const mine = roomState.room && ev.sender_id === (state.user && state.user.id);
+  if (ev.kind === "clone") span.textContent = "Clone: " + ev.text;
+  else if (ev.kind === "whisper") span.textContent = "Clone (whispered by the owner): " + ev.text;
+  else if (ev.kind === "reaction") span.textContent = (ev.payload ? ev.payload.emoji : "") + " reaction";
+  else if (ev.kind === "mood") span.textContent = "Mood set: " + (ev.payload ? ev.payload.mood : "");
+  else if (ev.kind === "showtell") span.textContent = "Showing: " + ev.text;
+  else if (ev.kind === "mode") span.textContent = ev.text;
+  else if (ev.kind === "message") span.textContent = (mine ? "You: " : "Them: ") + ev.text;
+  else span.textContent = ev.text;
+  li.appendChild(span);
+  list.appendChild(li);
+  if (ev.kind === "reaction" && ev.payload) {
+    const figure = $("room-clone-figure");
+    figure.classList.remove("reacting");
+    void figure.offsetWidth; // restart the animation
+    figure.classList.add("reacting");
+    const float = document.createElement("span");
+    float.className = "reaction-float";
+    float.textContent = ev.payload.emoji;
+    $("room-clone-pane").appendChild(float);
+    setTimeout(() => float.remove(), 1600);
+  }
+}
+
+async function postRoomEvent(kind, text, extra) {
+  const r = roomState.room;
+  if (!r) return null;
+  const out = await api("/api/rooms/" + r.id + "/events", {
+    method: "POST",
+    body: { kind, text: text || "", ...(extra || {}) },
+  });
+  // Speak my own just-posted clone lines at once, and mark every
+  // returned event spoken so the next poll does not repeat them.
+  [out.event, ...(out.clone_events || [])].forEach((ev) => {
+    roomState.lastSeq = Math.max(roomState.lastSeq, ev.seq);
+    renderRoomEvent(ev);
+    if (ev.kind === "clone" || ev.kind === "whisper") {
+      roomState.spokenSeqs.add(ev.seq);
+      speakRoomEvent(ev);
+    }
+  });
+  return out;
+}
+
+$("whisper-say").addEventListener("click", async () => {
+  $("room-error").textContent = "";
+  const text = $("whisper-text").value.trim();
+  if (!text) { $("room-error").textContent = "Type a line for the clone first."; return; }
+  try {
+    await postRoomEvent("whisper", text, { language: detectLanguage(text) });
+    $("whisper-text").value = "";
+  } catch (e) { $("room-error").textContent = e.message; }
+});
+
+$("whisper-translate").addEventListener("click", async () => {
+  $("room-error").textContent = "";
+  const text = $("whisper-text").value.trim();
+  if (!text) { $("room-error").textContent = "Type a line for the clone first."; return; }
+  const target = $("whisper-target").value;
+  const out = await translateOnDevice(text, target);
+  $("whisper-note").textContent = out.note;
+  try {
+    await postRoomEvent("whisper", out.text, { language: target });
+    $("whisper-text").value = "";
+  } catch (e) { $("room-error").textContent = e.message; }
+});
+
+$("guest-send").addEventListener("click", async () => {
+  $("room-error").textContent = "";
+  const text = $("guest-text").value.trim();
+  if (!text) { $("room-error").textContent = "Type a message first."; return; }
+  try {
+    await postRoomEvent("message", text, { language: detectLanguage(text) });
+    $("guest-text").value = "";
+  } catch (e) { $("room-error").textContent = e.message; }
+});
+
+const talkBtn = $("guest-talk-btn");
+["pointerdown"].forEach((evt) => talkBtn.addEventListener(evt, async () => {
+  if (!roomState.room) return;
+  try { const v = await api("/api/rooms/" + roomState.room.id + "/speaking", { method: "POST", body: { speaking: true } }); roomState.room = v; refreshRoomPanels(); } catch (e) { /* ignore */ }
+}));
+["pointerup", "pointerleave", "pointercancel"].forEach((evt) => talkBtn.addEventListener(evt, async () => {
+  if (!roomState.room) return;
+  try { const v = await api("/api/rooms/" + roomState.room.id + "/speaking", { method: "POST", body: { speaking: false } }); roomState.room = v; refreshRoomPanels(); } catch (e) { /* ignore */ }
+}));
+
+document.querySelectorAll("#mood-row [data-mood]").forEach((btn) => {
+  btn.addEventListener("click", async () => {
+    $("room-error").textContent = "";
+    try { await postRoomEvent("mood", "", { payload: { mood: btn.dataset.mood } }); roomState.mood = btn.dataset.mood; }
+    catch (e) { $("room-error").textContent = e.message; }
+  });
+});
+document.querySelectorAll("#reaction-row [data-reaction]").forEach((btn) => {
+  btn.addEventListener("click", async () => {
+    $("room-error").textContent = "";
+    try { await postRoomEvent("reaction", "", { payload: { emoji: btn.dataset.reaction } }); }
+    catch (e) { $("room-error").textContent = e.message; }
+  });
+});
+
+$("room-copilot").addEventListener("change", async () => {
+  if (!roomState.room) return;
+  try {
+    const v = await api("/api/rooms/" + roomState.room.id + "/copilot", { method: "POST", body: { enabled: $("room-copilot").checked } });
+    roomState.room = v;
+  } catch (e) { $("room-error").textContent = e.message; $("room-copilot").checked = !$("room-copilot").checked; }
+});
+
+$("room-takeover").addEventListener("click", async () => {
+  $("room-error").textContent = "";
+  try {
+    if (!roomState.stream) await startRoomCamera();
+    const v = await api("/api/rooms/" + roomState.room.id + "/mode", { method: "POST", body: { mode: "live" } });
+    roomState.room = v; refreshRoomPanels();
+  } catch (e) { $("room-error").textContent = e.message; }
+});
+$("room-handback").addEventListener("click", async () => {
+  $("room-error").textContent = "";
+  try {
+    const v = await api("/api/rooms/" + roomState.room.id + "/mode", { method: "POST", body: { mode: "clone" } });
+    roomState.room = v; refreshRoomPanels();
+  } catch (e) { $("room-error").textContent = e.message; }
+});
+
+async function startRoomCamera() {
+  try {
+    roomState.stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+    $("room-you-video").srcObject = roomState.stream;
+    if (roomState.room && roomState.room.you_are === "owner") $("room-clone-video").srcObject = roomState.stream;
+    refreshRoomPanels();
+  } catch (e) { $("room-error").textContent = "Camera permission is needed for your side of the room."; }
+}
+$("room-cam").addEventListener("click", startRoomCamera);
+
+/* ----- show & tell ----- */
+$("showtell-cam").addEventListener("click", async () => {
+  try {
+    roomState.showStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+    $("showtell-video").srcObject = roomState.showStream;
+    $("showtell-video").classList.remove("hidden");
+    $("showtell-img").classList.add("hidden");
+    $("showtell-note").textContent = "Your rear camera is showing here, on your device only.";
+  } catch (e) { $("showtell-note").textContent = "Camera permission is needed to show your rear camera."; }
+});
+$("showtell-file").addEventListener("change", () => {
+  const file = $("showtell-file").files[0];
+  if (!file) return;
+  $("showtell-img").src = URL.createObjectURL(file);
+  $("showtell-img").classList.remove("hidden");
+  $("showtell-video").classList.add("hidden");
+  $("showtell-note").textContent = "That photo is showing here, on your device only — it is not uploaded.";
+});
+$("showtell-send").addEventListener("click", async () => {
+  $("room-error").textContent = "";
+  const caption = $("showtell-caption").value.trim() || "Something on my camera";
+  try {
+    await postRoomEvent("showtell", caption);
+    $("showtell-note").textContent = "The other side got your caption, and the clone answered honestly about what it can and cannot make out.";
+  } catch (e) { $("room-error").textContent = e.message; }
+});
+
+$("room-end").addEventListener("click", async () => {
+  if (!roomState.room) return;
+  $("room-error").textContent = "";
+  try {
+    const summary = await api("/api/rooms/" + roomState.room.id + "/end", { method: "POST" });
+    stopRoomPolling();
+    $("live-room").classList.add("hidden");
+    roomState.room = null;
+    alert("Room ended. Summary: " + summary.duration_seconds + "s · " + summary.message_count + " lines · " + summary.reaction_count + " reactions.");
+    loadRooms(); loadSummaries();
+  } catch (e) { $("room-error").textContent = e.message; }
+});
+$("room-leave").addEventListener("click", () => {
+  stopRoomPolling();
+  $("live-room").classList.add("hidden");
+  roomState.room = null;
+});
+
+/* ----- proactive check-ins ----- */
+async function loadCheckins() {
+  const list = $("ci-list"), dueList = $("ci-due");
+  list.innerHTML = ""; dueList.innerHTML = "";
+  try {
+    const out = await api("/api/checkins");
+    if (!out.checkins.length) emptyItem(list, "No check-ins planned yet.");
+    out.checkins.forEach((c) => {
+      const li = document.createElement("li");
+      const span = document.createElement("span");
+      span.textContent = c.weekday_name + " " + c.local_time + " · clone check-in · " + c.template_text;
+      const del = document.createElement("button");
+      del.className = "btn small"; del.textContent = "Delete";
+      del.addEventListener("click", async () => { await api("/api/checkins/" + c.id, { method: "DELETE" }); loadCheckins(); });
+      li.append(span, del);
+      list.appendChild(li);
+    });
+    const due = await api("/api/checkins/due");
+    if (!due.checkins.length) emptyItem(dueList, "Nothing due today.");
+    due.checkins.forEach((c) => {
+      const li = document.createElement("li");
+      const span = document.createElement("span");
+      span.textContent = "Due today (" + c.local_date + ") at " + c.local_time + (c.time_reached ? " — its time has arrived" : " — later today") + " · " + c.template_text;
+      const open = document.createElement("button");
+      open.className = "btn small"; open.textContent = "Open capsule composer";
+      open.addEventListener("click", async () => {
+        const clone = cloneById(c.clone_id);
+        if (!clone) return;
+        show("clones");
+        await selectDetailClone(clone);
+        $("cap-text").value = c.template_text;
+        $("cap-kind").value = "call_reminder";
+        if (c.recipient_id) $("cap-recipient").value = String(c.recipient_id);
+        window.scrollTo(0, document.body.scrollHeight);
+      });
+      li.append(span, open);
+      dueList.appendChild(li);
+    });
+  } catch (e) { $("ci-error").textContent = e.message; }
+}
+
+$("ci-add").addEventListener("click", async () => {
+  $("ci-error").textContent = "";
+  const cloneId = $("ci-clone").value, recipientId = $("ci-recipient").value;
+  if (!cloneId || !recipientId) { $("ci-error").textContent = "Pick a clone and a person first."; return; }
+  if (!$("ci-time").value) { $("ci-error").textContent = "Pick a time."; return; }
+  try {
+    await api("/api/checkins", {
+      method: "POST",
+      body: {
+        clone_id: Number(cloneId),
+        recipient_id: Number(recipientId),
+        weekday: Number($("ci-weekday").value),
+        local_time: $("ci-time").value,
+        tz_offset_minutes: -new Date().getTimezoneOffset(),
+        template_text: $("ci-text").value,
+        language: $("ci-language").value,
+      },
+    });
+    $("ci-text").value = "";
+    loadCheckins();
+  } catch (e) { $("ci-error").textContent = e.message; }
+});
+
+/* ----- call summaries ----- */
+async function loadSummaries() {
+  const list = $("summary-list");
+  list.innerHTML = "";
+  try {
+    const out = await api("/api/room-summaries");
+    if (!out.summaries.length) { emptyItem(list, "No finished rooms yet."); return; }
+    out.summaries.forEach((s) => {
+      const li = document.createElement("li");
+      const span = document.createElement("span");
+      const mins = Math.floor(s.duration_seconds / 60), secs = s.duration_seconds % 60;
+      span.textContent = s.clone_name + " with " + personLabel(s.guest) + " · " +
+        mins + "m " + secs + "s · " + s.message_count + " lines · " + s.reaction_count +
+        " reactions · ended by " + (s.ended_by === s.owner_id ? "the owner" : "the guest");
+      li.appendChild(span);
+      list.appendChild(li);
+    });
+  } catch (e) { /* summaries are owner-side; an error leaves the list empty */ }
+}
+
+/* Talk view's clone stage carries the speaking animation hooks. */
+$("talk-stage").classList.add("clone-speaking");
+$("room-clone-figure").classList.add("clone-speaking");
+applyConnMode();
 
 /* ---------- boot ---------- */
 /* Restore the session after a reload: if this tab's session storage

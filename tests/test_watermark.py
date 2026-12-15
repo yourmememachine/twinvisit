@@ -132,8 +132,18 @@ def test_frontend_reads_no_query_flags_and_storage_is_token_only():
     # flag can reach the painter.
     for gate in ("URLSearchParams", "location.search"):
         assert gate not in JS, gate
-    # localStorage is never used anywhere in the client.
-    assert "localStorage" not in JS
+    # localStorage holds exactly one thing in the client — the
+    # connection-mode picture preference under its own key — so no
+    # stored flag can reach the painter from there either. Every
+    # localStorage call must be one of the two preference calls,
+    # and the painter itself consults no storage (checked above).
+    assert 'const CONN_MODE_KEY = "clonemelive_conn_mode";' in JS
+    ls_calls = re.findall(r"localStorage\.\w+\([^)]*\)", JS)
+    assert ls_calls, "the connection-mode preference must use localStorage"
+    for call in ls_calls:
+        assert re.fullmatch(
+            r"localStorage\.(?:getItem\(CONN_MODE_KEY"
+            r"|setItem\(CONN_MODE_KEY, [^)]*)\)", call), call
     # sessionStorage exists for exactly one thing — the session
     # token, under its one allowlisted key — so no stored flag can
     # reach the painter either. Every sessionStorage call in the

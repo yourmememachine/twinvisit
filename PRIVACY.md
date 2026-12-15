@@ -23,11 +23,20 @@ On the server, in your account only:
   you typed — detection happens on your device, in the browser, and
   nothing is sent anywhere for it), so your history can be shown,
   replayed in its own language, and exported.
+- Your connections, memories, capsules and safe-word hashes (Round
+  1 — see their sections below).
+- Live Talk room records (Round 2): the two participants, the
+  clone, the lobby confirmations with their timestamps, the room's
+  text channel (lines, moods, reactions and captions, in order),
+  and — after a room ends — the owner's short summary of it. Also
+  your check-in plans (a person, a weekday, a local time, a
+  message). See "Live Talk rooms, check-ins and summaries".
 
 Never stored on the server: mirror session recordings and consent
 camera recordings. Those are made in your browser and stay on your
 device unless you download them yourself. The server has no video
-upload endpoint at all.
+upload endpoint at all. Live Talk adds no upload either: camera
+pictures in a room are shown on each person's own device only.
 
 ## How long it is kept
 
@@ -92,6 +101,47 @@ and appears in that person's in-app inbox only when its delivery
 time arrives — never before. In this version delivery is inside
 the app only: nothing is emailed or pushed. You can edit or delete
 a capsule any time before it is delivered.
+
+## Live Talk rooms, check-ins and summaries
+
+**Rooms.** A Live Talk room is only ever between a clone's owner
+and one person in their circle. Before the first room between a
+guest and a clone, both sides record a one-time lobby
+confirmation — the owner confirming the clone is theirs, the
+guest confirming they understand they are talking with an AI
+twin — each with its timestamp. The clone's panel always carries
+an "AI Twin" badge while a room runs. What the server stores for
+a room is its text channel: the lines, moods, reactions and
+captions the two participants send, in order, so both sides see
+the same conversation — plus who opened and ended it. Camera
+pictures are never part of it: each person's camera view is shown
+on their own device and never uploaded, and the room is not a
+streamed video call. Each device speaks the clone's lines with
+its own device speech. If a clone has a family safe-word, the
+guest must hold a live conversation pass (see below) to join.
+Ending a room keeps a short summary for the owner — duration,
+number of lines, number of reactions, who ended it — and the
+room's text stays with the two accounts until the clone or an
+account is deleted.
+
+**Translation.** "Say it in another language" runs on your own
+device, using the browser's built-in on-device translator when
+it offers one. Your line is never sent to a translation service.
+When the browser has no on-device translator, the line is spoken
+exactly as typed, and the app says so instead of pretending it
+translated.
+
+**Check-ins.** A check-in is a plan you save — a person in your
+circle, a weekday, a local time, a message. Nothing is sent
+automatically: no push, no email. Your in-app "due today" list
+is the whole delivery, and what happens next (a capsule, a room)
+is your tap.
+
+**One small device preference.** Your connection-mode choice
+(Full / Light / Voice only) is remembered in this browser's
+local storage under one key, so the picture setting survives a
+reload. It holds nothing but that choice — your sign-in token is
+never in local storage (see Sessions below).
 
 ## Family vault and safe-words
 

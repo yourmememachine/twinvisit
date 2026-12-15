@@ -127,6 +127,68 @@ CREATE TABLE IF NOT EXISTS conversation_passes (
     expires_at TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS room_confirms (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    clone_id INTEGER NOT NULL REFERENCES clones(id),
+    guest_id INTEGER NOT NULL REFERENCES users(id),
+    owner_confirmed_at TEXT,
+    guest_confirmed_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(clone_id, guest_id)
+);
+CREATE TABLE IF NOT EXISTS rooms (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    guest_id INTEGER NOT NULL REFERENCES users(id),
+    clone_id INTEGER NOT NULL REFERENCES clones(id),
+    status TEXT NOT NULL DEFAULT 'open',
+    mode TEXT NOT NULL DEFAULT 'clone',
+    copilot_enabled INTEGER NOT NULL DEFAULT 0,
+    mood TEXT,
+    guest_speaking INTEGER NOT NULL DEFAULT 0,
+    guest_joined_at TEXT,
+    owner_seen_at TEXT,
+    guest_seen_at TEXT,
+    ended_at TEXT,
+    ended_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS room_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    room_id INTEGER NOT NULL REFERENCES rooms(id),
+    seq INTEGER NOT NULL,
+    sender_id INTEGER REFERENCES users(id),
+    kind TEXT NOT NULL,
+    text TEXT NOT NULL DEFAULT '',
+    language TEXT,
+    payload TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(room_id, seq)
+);
+CREATE TABLE IF NOT EXISTS room_summaries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    room_id INTEGER NOT NULL UNIQUE REFERENCES rooms(id),
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    guest_id INTEGER NOT NULL REFERENCES users(id),
+    clone_id INTEGER NOT NULL REFERENCES clones(id),
+    duration_seconds INTEGER NOT NULL DEFAULT 0,
+    message_count INTEGER NOT NULL DEFAULT 0,
+    reaction_count INTEGER NOT NULL DEFAULT 0,
+    ended_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS checkins (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    clone_id INTEGER NOT NULL REFERENCES clones(id),
+    recipient_id INTEGER NOT NULL REFERENCES users(id),
+    weekday INTEGER NOT NULL,
+    local_time TEXT NOT NULL,
+    tz_offset_minutes INTEGER NOT NULL DEFAULT 0,
+    template_text TEXT NOT NULL,
+    language TEXT NOT NULL DEFAULT 'en-US',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 """
 
 # Columns added after the first release; applied to older databases.

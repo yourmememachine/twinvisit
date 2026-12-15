@@ -54,3 +54,17 @@ video { width: 100%; border-radius: 12px; background: #000; }
 .bottom-nav { position: fixed; bottom: 0; left: 0; right: 0; display: flex; background: #1e1830; border-top: 1px solid #3a2d5c; z-index: 5; }
 .bottom-nav button { flex: 1; background: none; border: none; color: #cfc4e8; padding: 13px 2px; font-size: 13px; cursor: pointer; }
 dl div { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #3a2d5c; }
+/* Live Talk room */
+.ai-badge { position: absolute; right: 8px; top: 8px; background: #7c4dff; color: #fff; padding: 3px 8px; border-radius: 8px; font-size: 12px; font-weight: 700; }
+.clone-pane .talk-avatar { margin-top: 40px; }
+.talk-avatar.speaking { animation: bob .5s ease-in-out infinite alternate; }
+.talk-avatar.speaking .mouth { animation: talk .22s ease-in-out infinite alternate; }
+.talk-avatar.listening { animation: nod 1.1s ease-in-out infinite; }
+@keyframes nod { 0%, 100% { transform: rotate(0deg) translateY(0); } 30% { transform: rotate(2.5deg) translateY(3px); } 60% { transform: rotate(-1.5deg) translateY(1px); } }
+.talk-avatar.reacting { animation: react-bounce .55s ease-in-out 2; }
+@keyframes react-bounce { 0%, 100% { transform: translateY(0) scale(1); } 40% { transform: translateY(-12px) scale(1.06); } }
+.reaction-float { position: absolute; left: 50%; bottom: 18px; font-size: 30px; transform: translateX(-50%); animation: float-up 1.6s ease-out forwards; pointer-events: none; }
+@keyframes float-up { from { opacity: 1; transform: translate(-50%, 0); } to { opacity: 0; transform: translate(-50%, -90px); } }
+.talk-stage.still .talk-avatar, .talk-stage.still .mouth { animation: none !important; }
+#showtell-img { width: 100%; border-radius: 12px; }
+#room-clone-video { aspect-ratio: 3/4; object-fit: cover; }

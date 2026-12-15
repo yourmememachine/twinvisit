@@ -136,6 +136,78 @@ Home on the web (not yet purchased): clonemelive.com — see DEPLOY.md.
   removable only with your account password. An accepted connection
   must type the word before talking with that clone; a correct word
   earns a conversation pass that expires in 15 minutes.
+- **Live Talk rooms** — a call room for a clone's owner and ONE
+  accepted connection. Every gate is enforced server-side: both
+  signed in, an accepted connection, an active clone, both lobby
+  confirmations (below), and — when the clone has a safe-word — a
+  live conversation pass held by the guest, re-checked at join.
+  The channel is a polling event stream (join / heartbeat /
+  message endpoints, per-room sequence numbers): it carries text
+  events — lines, moods, reactions, captions — and each side's
+  device speaks the clone's lines with its own device speech.
+  Camera pictures stay on each device; the room is not a streamed
+  video call, and the app says so. The clone panel reuses the
+  Mirror view (the same painted-canvas watermark path serves
+  anything recordable) and carries a permanent "AI Twin" badge.
+- **Lobby confirmations (dual-party verification)** — before the
+  first room between a guest and a clone, the owner records "this
+  is my clone" and the guest records "I understand I am talking
+  with an AI twin", each timestamped, once per (clone, guest)
+  pair, enforced by the room create and join endpoints.
+- **Whisper Mode & Co-Pilot** — in a room, the owner types lines
+  the clone speaks at once (Whisper), or switches Co-Pilot on and
+  the clone answers the guest itself from the clone's saved Q&A
+  memories, with the same honest fallback as Ask My Clone.
+- **Take Over Call** — the owner can switch the room to "live me":
+  their own camera panel becomes the main panel, the guest's side
+  shows a clear LIVE PERSON state instead of the clone, and the
+  switch is written into the room transcript. Switching back
+  restores the clone.
+- **Translator Mode** — in Talk and in the room's whisper box,
+  "say it in another language": when the browser offers its
+  built-in on-device translator, the line is translated on the
+  device and spoken with the target language set; otherwise the
+  line is spoken exactly as typed and a plain note says on-device
+  translation is not available in this browser. No translation
+  service is ever contacted.
+- **Code-switching** — clone speech (Talk translator, room lines)
+  is split into per-language segments in-house (server helper at
+  `/api/talk/segments`, mirrored client-side): an English line
+  with a Punjabi phrase in Gurmukhi script is spoken as two
+  segments, each with its own language set.
+- **Emotion & reaction mirroring** — the guest taps a mood (Calm /
+  Happy / Tired / Sad); the clone's delivery adapts (speech rate
+  and pitch presets per mood) and it answers out loud — with one
+  of the owner's saved phrases when the clone has any, else a
+  plain built-in line. While the guest holds their talk button,
+  the clone panel shows listening behaviour (nodding); reaction
+  buttons (😂 ❤️ 👏) travel the room channel and the clone panel
+  animates. All animation is CSS/JS on the existing figure — no
+  external assets, and no claim of reading anyone's face or voice:
+  the mood is the one the guest tapped.
+- **Show & Tell** — a room member can share their rear camera or a
+  photo into their own side of the room view and send a caption
+  ("showing: …") through the channel. The clone replies honestly
+  that it can tell something is being shown but cannot make out
+  the picture. It is shared viewing plus captions — there is no
+  machine vision in the room.
+- **Proactive check-ins** — the owner plans a standing check-in
+  for a circle member (weekday + local time + timezone offset,
+  message template, clone). The "due today" list is computed in
+  the timezone stored with each check-in; tapping a due check-in
+  opens the capsule composer prefilled. After a room ends, the
+  owner gets a post-call summary (duration, lines spoken,
+  reactions, who ended it) in a Summaries list. Nothing is pushed
+  or emailed — the in-app lists are the delivery.
+- **Low-bandwidth fallback** — Talk and the room carry a
+  connection mode: Full (mirror/stage picture), Light (still
+  animated figure, no camera picture), Voice only (no picture,
+  speech only). A slow reported connection
+  (`navigator.connection.effectiveType`, when the browser offers
+  it) suggests Light. The last choice is kept per device in local
+  storage under one key holding only that word — the single
+  local-storage entry in the app; the sign-in token is never in
+  local storage.
 
 ## Honest scope
 
@@ -160,6 +232,20 @@ Home on the web (not yet purchased): clonemelive.com — see DEPLOY.md.
 - **Time capsules are delivered in-app only.** Nothing is emailed,
   pushed or sent anywhere else in this round; the recipient sees a
   capsule when they open their inbox after its time arrives.
+- **Live Talk is a text channel, not a video call.** The room
+  carries text events between the two browsers by polling; each
+  device speaks the clone's lines with device speech. Camera
+  pictures (the owner's mirror view, the guest's own preview,
+  show & tell) are displayed on each person's own device and are
+  never uploaded or streamed to the other side — the other side
+  sees captions and states, not your camera feed. No page claims
+  streamed video, a cloned voice, machine vision, face- or
+  emotion-reading, or a translation service: moods are tapped, not
+  sensed; show & tell is captions, not vision; translation is the
+  browser's on-device translator or an honest "spoken as typed".
+- **Check-ins send nothing by themselves.** A check-in is a plan;
+  its "delivery" is the owner's due-today list inside the app.
+  Post-call summaries likewise stay in the app.
 - **The vault is a privacy lock, not an encryption product.** Your
   data is stored as the rest of the app stores it — behind your
   account and its access checks — and is never used to train

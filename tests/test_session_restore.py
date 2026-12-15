@@ -16,7 +16,9 @@ The fix pinned here:
 - signing out, deleting the account, and completing a password
   reset all clear the stored token on that device;
 - sessionStorage is used for the token key and nothing else, and
-  localStorage is not used anywhere;
+  the token is never in localStorage — whose single entry in the
+  whole app is the connection-mode picture preference (Round 2),
+  under its own key, holding nothing but full/light/voice;
 - the docs state the new trade-off plainly and no longer claim the
   token lives only in page memory.
 
@@ -103,10 +105,21 @@ def test_password_reset_completion_clears_stored_token():
 
 # ----- storage discipline: sessionStorage for the token only -----
 
-def test_localstorage_is_never_used():
-    for name, text in (("app.js", JS), ("index.html", HTML),
-                       ("style.css", CSS)):
+def test_localstorage_holds_only_the_conn_mode_preference():
+    # HTML and CSS never touch local storage at all.
+    for name, text in (("index.html", HTML), ("style.css", CSS)):
         assert "localStorage" not in text, name
+    # In the client, every localStorage call is one of the two
+    # connection-mode preference calls, under its one key — and
+    # the token key never appears in any of them.
+    assert 'const CONN_MODE_KEY = "clonemelive_conn_mode";' in JS
+    calls = re.findall(r"localStorage\.\w+\([^)]*\)", JS)
+    assert calls, "the connection-mode preference must use localStorage"
+    for call in calls:
+        assert re.fullmatch(
+            r"localStorage\.(?:getItem\(CONN_MODE_KEY"
+            r"|setItem\(CONN_MODE_KEY, [^)]*)\)", call), call
+        assert "TOKEN_KEY" not in call and "token" not in call.lower()
 
 
 def test_sessionstorage_is_used_only_for_the_token_key():
