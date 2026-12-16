@@ -255,9 +255,9 @@ def test_memory_isolation(client):
     b_tok, _ = _register(client, "b@example.com")
     clone = _clone(client, a_tok)
     mid = _memory(client, a_tok, clone["id"]).json()["id"]
-    assert client.get(f"/api/clones/{clone['id']}/memories", headers=_h(b_tok)).status_code == 403
-    assert _memory(client, b_tok, clone["id"]).status_code == 403
-    assert client.delete(f"/api/memories/{mid}", headers=_h(b_tok)).status_code == 403
+    assert client.get(f"/api/clones/{clone['id']}/memories", headers=_h(b_tok)).status_code == 404
+    assert _memory(client, b_tok, clone["id"]).status_code == 404
+    assert client.delete(f"/api/memories/{mid}", headers=_h(b_tok)).status_code == 404
 
 
 def test_shared_memory_gating(client):
@@ -416,9 +416,11 @@ def test_capsule_circle_addressing_and_stranger_invisible(client):
     assert len(client.get("/api/capsules/inbox", headers=_h(b_tok)).json()["capsules"]) == 1
     # c is not in a's circle: a circle capsule is not for them.
     assert client.get("/api/capsules/inbox", headers=_h(c_tok)).json()["capsules"] == []
-    # And capsule rows are owner-only surfaces.
-    assert client.get(f"/api/clones/{clone['id']}/capsules", headers=_h(b_tok)).status_code == 403
-    assert client.delete(f"/api/capsules/{cap['id']}", headers=_h(b_tok)).status_code == 403
+    # And capsule rows are owner-only surfaces — answered with
+    # the same 404 as a missing capsule, so existence is not
+    # confirmed to another account.
+    assert client.get(f"/api/clones/{clone['id']}/capsules", headers=_h(b_tok)).status_code == 404
+    assert client.delete(f"/api/capsules/{cap['id']}", headers=_h(b_tok)).status_code == 404
 
 
 # ----- vault -----
@@ -533,8 +535,11 @@ def test_safeword_pass_expires_and_attempts_limited(client, monkeypatch):
         ((datetime.now(timezone.utc) - timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M:%S"), b_id))
     from app.main import check_conversation_pass
     assert check_conversation_pass(good["pass_token"], b_id, clone["id"]) is False
-    # Attempt limit: 5 tries per member per clone in the window.
-    monkeypatch.setenv("TWINVISIT_RL_SAFEWORD_VERIFY_USER_MAX", "3")
+    # Attempt limit: failed tries per member per clone are
+    # counted in the database (5 per 15 minutes by default; 3
+    # here) — the cap refuses further tries until the window
+    # passes.
+    monkeypatch.setenv("TWINVISIT_RL_SAFEWORD_VERIFY_MAX", "3")
     from app import ratelimit
     ratelimit.reset()
     codes = [

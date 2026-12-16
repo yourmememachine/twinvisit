@@ -176,9 +176,9 @@ def test_users_cannot_see_each_others_clones(client):
     t2 = _register(client, "two@example.com")
     clone = _make_clone(client, t1)
     assert client.get("/api/clones", headers=_headers(t2)).json()["clones"] == []
-    assert client.get(f"/api/clones/{clone['id']}", headers=_headers(t2)).status_code == 403
-    assert client.delete(f"/api/clones/{clone['id']}", headers=_headers(t2)).status_code == 403
-    assert client.post(f"/api/clones/{clone['id']}/voice-sample", files=_sample_files(), data=_sample_data(clone), headers=_headers(t2)).status_code == 403
+    assert client.get(f"/api/clones/{clone['id']}", headers=_headers(t2)).status_code == 404
+    assert client.delete(f"/api/clones/{clone['id']}", headers=_headers(t2)).status_code == 404
+    assert client.post(f"/api/clones/{clone['id']}/voice-sample", files=_sample_files(), data=_sample_data(clone), headers=_headers(t2)).status_code == 404
 
 
 def test_missing_clone_is_404(client):
@@ -249,8 +249,8 @@ def test_talk_isolation(client):
     t2 = _register(client, "two@example.com")
     clone = _activate(client, t1, _make_clone(client, t1))
     talk = client.post(f"/api/clones/{clone['id']}/talks", json={"text": "mine"}, headers=_headers(t1)).json()
-    assert client.get(f"/api/clones/{clone['id']}/talks", headers=_headers(t2)).status_code == 403
-    assert client.delete(f"/api/talks/{talk['id']}", headers=_headers(t2)).status_code == 403
+    assert client.get(f"/api/clones/{clone['id']}/talks", headers=_headers(t2)).status_code == 404
+    assert client.delete(f"/api/talks/{talk['id']}", headers=_headers(t2)).status_code == 404
 
 
 # ----- frontend smoke -----

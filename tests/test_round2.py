@@ -207,10 +207,13 @@ def test_room_create_requires_circle_active_clone_and_other_person(client):
     a_tok, a_id = _register(client, "a@example.com")
     b_tok, b_id = _register(client, "b@example.com")
     clone = _active_clone(client, a_tok)
-    # Not connected yet.
+    # Not connected yet: one unified answer (the same as a guest
+    # who does not exist), so the response never distinguishes
+    # "no such account" from "not in your circle".
     res = client.post("/api/rooms", json={"clone_id": clone["id"], "guest_id": b_id},
                       headers=_h(a_tok))
-    assert res.status_code == 403
+    assert res.status_code == 422
+    assert res.json()["detail"] == "That person cannot be added"
     _connect(client, a_tok, "b@example.com", b_tok)
     _confirm_both(client, a_tok, b_tok, clone["id"], b_id, a_id)
     # Guest cannot be yourself.
@@ -534,9 +537,10 @@ def test_checkin_due_today_logic(client):
     assert len(all_mine) == 2
     # The guest owns no check-ins and sees none due.
     assert client.get("/api/checkins/due", headers=_h(b_tok)).json()["checkins"] == []
-    # Delete works for the owner only.
+    # Delete works for the owner only; another account gets the
+    # same 404 as a missing check-in.
     bad = client.delete(f"/api/checkins/{res.json()['id']}", headers=_h(b_tok))
-    assert bad.status_code == 403
+    assert bad.status_code == 404
     gone = client.delete(f"/api/checkins/{res.json()['id']}", headers=_h(a_tok))
     assert gone.status_code == 200
 

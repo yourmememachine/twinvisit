@@ -283,16 +283,25 @@ def test_reset_failures_cap_across_codes(client, monkeypatch):
         res = client.post("/api/auth/password-reset/verify", json={
             "email": "a@example.com", "code": "000000", "new_password": "An0ther!Pass-7"})
         assert res.status_code == 400
-    # A fresh code does not reset the account's failure budget:
-    # even the CORRECT new code is refused until the window passes.
-    client.post("/api/auth/password-reset/request", json={"email": "a@example.com"})
+    # The account's cross-code failure budget (3 here) is spent.
+    # A wrong code still gets exactly the generic failure — the
+    # cap itself reveals nothing.
+    res = client.post("/api/auth/password-reset/verify", json={
+        "email": "a@example.com", "code": "000000", "new_password": "An0ther!Pass-7"})
+    assert res.status_code == 400
+    assert res.json()["detail"] == "That code is wrong or has expired."
+    # But the CORRECT code completes the reset even at the cap:
+    # the failures may all be an attacker's, and refusing the
+    # owner's mailbox proof for them would hand the attacker a
+    # 24-hour lockout of the account's recovery path. (The code
+    # below is the first one sent: a re-request inside the resend
+    # cooldown does not replace it.)
     code = _code_for("a@example.com", purpose="reset")
     res = client.post("/api/auth/password-reset/verify", json={
         "email": "a@example.com", "code": code, "new_password": "An0ther!Pass-7"})
-    assert res.status_code == 400
-    # The refusal is the same generic message as a wrong code:
-    # the cap itself reveals nothing.
-    assert res.json()["detail"] == "That code is wrong or has expired."
+    assert res.status_code == 200, res.text
+    assert "token" in client.post("/api/auth/login", json={
+        "email": "a@example.com", "password": "An0ther!Pass-7"}).json()
 
 
 # ----- 4. destructive step-up -----
@@ -503,13 +512,15 @@ def test_due_capsule_is_frozen_and_overflow_dates_refused(client):
     assert made.status_code == 201, made.text
     cap = made.json()
     # Delivery time passes (moved test-side, as if it arrived):
-    # from here the capsule is sealed.
+    # editing is sealed from here — but a capsule nobody has
+    # received yet can still be retracted by its owner, even
+    # when due (the deletion freeze applies once delivered).
     _db("UPDATE capsules SET deliver_at_utc = '2000-01-01 00:00:00' WHERE id = ?",
         (cap["id"],))
     assert client.patch(f"/api/capsules/{cap['id']}", json={"text": "edited"},
                         headers=_h(a_tok)).status_code == 409
     assert client.delete(f"/api/capsules/{cap['id']}",
-                         headers=_h(a_tok)).status_code == 409
+                         headers=_h(a_tok)).status_code == 200
     # Dates that overflow the representable range are a clean
     # client error, never a 500.
     under = client.post(f"/api/clones/{clone['id']}/capsules",

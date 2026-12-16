@@ -180,14 +180,14 @@ def test_idor_on_every_clone_surface(client):
     assert _upload(client, t1, clone).status_code == 200
     talk = client.post(f"/api/clones/{clone['id']}/talks", json={"text": "mine"}, headers=_headers(t1)).json()
     cid = clone["id"]
-    assert client.patch(f"/api/clones/{cid}", json={"pitch": 1.2}, headers=_headers(t2)).status_code == 403
-    assert client.get(f"/api/clones/{cid}/voice-sample", headers=_headers(t2)).status_code == 403
-    assert client.get(f"/api/clones/{cid}/talks/export", headers=_headers(t2)).status_code == 403
-    assert client.post(f"/api/clones/{cid}/talks", json={"text": "intrusion"}, headers=_headers(t2)).status_code == 403
+    assert client.patch(f"/api/clones/{cid}", json={"pitch": 1.2}, headers=_headers(t2)).status_code == 404
+    assert client.get(f"/api/clones/{cid}/voice-sample", headers=_headers(t2)).status_code == 404
+    assert client.get(f"/api/clones/{cid}/talks/export", headers=_headers(t2)).status_code == 404
+    assert client.post(f"/api/clones/{cid}/talks", json={"text": "intrusion"}, headers=_headers(t2)).status_code == 404
     assert client.post(f"/api/clones/{cid}/voice-sample", files={"file": ("s.wav", io.BytesIO(WAV_BYTES), "audio/wav")},
                        data={"phrase": clone["consent_phrase"], "recorded_in_browser": "true"},
-                       headers=_headers(t2)).status_code == 403
-    assert client.delete(f"/api/talks/{talk['id']}", headers=_headers(t2)).status_code == 403
+                       headers=_headers(t2)).status_code == 404
+    assert client.delete(f"/api/talks/{talk['id']}", headers=_headers(t2)).status_code == 404
 
 
 def test_mass_assignment_cannot_change_owner_status_or_phrase(client):
