@@ -21,6 +21,11 @@ account, nothing but the standard library:
 A fourth mode, "capture", exists only for the test suite: codes are
 appended to the in-process `outbox` list instead of being sent.
 Select a mode explicitly with TWINVISIT_MAIL_MODE=smtp|log|capture.
+Capture is honoured ONLY when TWINVISIT_ALLOW_CAPTURE=1 is also
+set (the test suite sets it): capture parks live codes in process
+memory, so the mode name alone must never be enough to switch a
+real deployment into it — with the flag missing, a capture request
+is treated as unconfigured and fails loudly like one.
 
 A code is NEVER returned in an API response, an error message, or
 any frontend state, in any mode — it only ever travels by email
@@ -45,6 +50,11 @@ class MailDeliveryError(Exception):
 
 def mode() -> str:
     forced = os.environ.get("TWINVISIT_MAIL_MODE", "").strip().lower()
+    if forced == "capture" and os.environ.get("TWINVISIT_ALLOW_CAPTURE", "").strip() != "1":
+        # Capture without the test flag is not a delivery channel:
+        # fall through to the unconfigured failure below rather
+        # than parking live codes in memory in a normal run.
+        return "unconfigured"
     if forced in ("smtp", "log", "capture"):
         return forced
     if os.environ.get("SMTP_HOST"):
@@ -59,6 +69,9 @@ def _message(to_email: str, code: str, purpose: str) -> EmailMessage:
     if purpose == "signup":
         subject = "Your TwinVisit sign-up code"
         action = "finish creating your account"
+    elif purpose == "login":
+        subject = "Your TwinVisit sign-in code"
+        action = "finish signing in"
     else:
         subject = "Your TwinVisit password reset code"
         action = "reset your password"

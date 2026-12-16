@@ -189,6 +189,36 @@ CREATE TABLE IF NOT EXISTS checkins (
     language TEXT NOT NULL DEFAULT 'en-US',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS login_challenges (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    handle_hash TEXT UNIQUE NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    code_hash TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    code_sent_at REAL NOT NULL,
+    code_expires_at REAL NOT NULL,
+    expires_at REAL NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS consent_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    clone_id INTEGER NOT NULL REFERENCES clones(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    kind TEXT NOT NULL,
+    phrase_hash TEXT NOT NULL,
+    client_ip TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_clones_user ON clones(user_id);
+CREATE INDEX IF NOT EXISTS idx_connections_pair ON connections(requester_id, addressee_id);
+CREATE INDEX IF NOT EXISTS idx_connections_pair_rev ON connections(addressee_id, requester_id);
+CREATE INDEX IF NOT EXISTS idx_room_events_room_seq ON room_events(room_id, seq);
+CREATE INDEX IF NOT EXISTS idx_capsules_recipient_due ON capsules(recipient_id, deliver_at_utc);
+CREATE INDEX IF NOT EXISTS idx_memories_clone ON memories(clone_id);
+CREATE INDEX IF NOT EXISTS idx_talks_clone ON talks(clone_id);
+CREATE INDEX IF NOT EXISTS idx_checkins_recipient ON checkins(recipient_id);
+CREATE INDEX IF NOT EXISTS idx_consent_events_clone ON consent_events(clone_id);
 """
 
 # Columns added after the first release; applied to older databases.
@@ -229,7 +259,7 @@ def connect() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
-    conn.execute("PRAGMA busy_timeout = 5000")
+    conn.execute("PRAGMA busy_timeout = 30000")
     conn.execute("PRAGMA secure_delete = ON")
     return conn
 

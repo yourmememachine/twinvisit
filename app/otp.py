@@ -109,3 +109,14 @@ def new_handle() -> str:
 
 def hash_handle(handle: str) -> str:
     return hashlib.sha256(handle.encode()).hexdigest()
+
+
+def phrase_hash(clone_id: int, phrase: str) -> str:
+    """Keyed hash of a clone's consent phrase, for the consent
+    ledger (see consent_events in app/db.py). The phrase space is
+    small — a few hundred thousand combinations — so a bare hash
+    could be reversed by enumeration; the keyed HMAC cannot,
+    without the server secret."""
+    return hmac.new(
+        _secret(), f"consent:{clone_id}:{phrase}".encode(), hashlib.sha256
+    ).hexdigest()

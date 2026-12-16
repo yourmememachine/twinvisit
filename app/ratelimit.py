@@ -58,3 +58,11 @@ def allow(scope: str, key: str, default_max: int, window_seconds: float) -> bool
 
 def reset() -> None:
     _hits.clear()
+
+
+def clear(scope: str, key: str) -> None:
+    """Forget one (scope, key) bucket entirely. Used when the
+    event the bucket guards against has been resolved by a
+    stronger proof (e.g. a completed email step-up clears the
+    sign-in failure count that triggered it)."""
+    _hits.pop((scope, key), None)
