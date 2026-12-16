@@ -596,3 +596,64 @@ def test_delete_clone_survives_rmtree_failure(client, monkeypatch):
     # same tolerance account deletion already had.
     assert res.status_code == 200, res.text
     assert _db("SELECT * FROM clones WHERE id = ?", (clone["id"],)) == []
+
+
+# ----- 11 + 13. redaction parity for former connections -----
+
+def _drop_connection(client, tok):
+    circle = client.get("/api/connections", headers=_h(tok)).json()["circle"]
+    assert len(circle) == 1
+    res = client.delete(f"/api/connections/{circle[0]['id']}", headers=_h(tok))
+    assert res.status_code == 200, res.text
+
+
+def test_vault_export_redacts_former_recipient_ids(client):
+    a_tok, a_id, b_tok, b_id, clone = _pair(client)
+    made = client.post(f"/api/clones/{clone['id']}/capsules", json={
+        "text": "For you, later.", "deliver_at": "2999-01-01T09:00",
+        "tz_offset_minutes": 0, "recipient_id": b_id}, headers=_h(a_tok))
+    assert made.status_code == 201, made.text
+    made = client.post("/api/checkins", json={
+        "clone_id": clone["id"], "recipient_id": b_id, "weekday": 0,
+        "local_time": "09:00", "template_text": "Thinking of you"},
+        headers=_h(a_tok))
+    assert made.status_code == 201, made.text
+
+    def _export():
+        res = client.post("/api/vault/export", json={"password": PW}, headers=_h(a_tok))
+        assert res.status_code == 200, res.text
+        return res.json()
+
+    # Still in the circle: the export names the recipient.
+    payload = _export()
+    assert payload["capsules"][0]["recipient_id"] == b_id
+    assert payload["checkins"][0]["recipient_id"] == b_id
+    # Out of the circle: capsules and check-ins get the same
+    # redaction the summaries already had — the exported copies
+    # stop identifying the person who left.
+    _drop_connection(client, a_tok)
+    payload = _export()
+    assert payload["capsules"][0]["recipient_id"] is None
+    assert payload["checkins"][0]["recipient_id"] is None
+    # The stored rows keep the owner's full record.
+    assert _db("SELECT recipient_id FROM capsules")[0]["recipient_id"] == b_id
+    assert _db("SELECT recipient_id FROM checkins")[0]["recipient_id"] == b_id
+
+
+def test_room_summary_list_redacts_former_guest_ended_by(client):
+    a_tok, a_id, b_tok, b_id, clone = _pair(client)
+    _db("INSERT INTO rooms (owner_id, guest_id, clone_id, status) VALUES (?, ?, ?, 'ended')",
+        (a_id, b_id, clone["id"]))
+    room_id = _db("SELECT id FROM rooms")[0]["id"]
+    _db("INSERT INTO room_summaries (room_id, owner_id, guest_id, clone_id, ended_by) "
+        "VALUES (?, ?, ?, ?, ?)", (room_id, a_id, b_id, clone["id"], b_id))
+    out = client.get("/api/room-summaries", headers=_h(a_tok))
+    assert out.status_code == 200, out.text
+    item = out.json()["summaries"][0]
+    assert item["guest_id"] == b_id and item["ended_by"] == b_id
+    _drop_connection(client, a_tok)
+    item = client.get("/api/room-summaries", headers=_h(a_tok)).json()["summaries"][0]
+    # The former guest is redacted from every field that carried
+    # them — including ended_by, which the export already nulled
+    # but this list did not.
+    assert item["guest_id"] is None and item["ended_by"] is None

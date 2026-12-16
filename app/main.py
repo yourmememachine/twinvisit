@@ -3197,10 +3197,12 @@ def vault_export(body: PasswordConfirmBody, user: dict = Depends(auth.current_us
     # applies: a guest who has left the owner's circle is no
     # longer identified in the export either — their account id
     # is nulled, and so is ended_by when it was them who ended
-    # the call. Only the exported copies change; the stored rows
-    # keep the owner's full record. (Capsules and check-ins name
-    # only the owner's own chosen recipients, so they export as
-    # they stand.)
+    # the call. Capsules and check-ins get the same treatment
+    # for their recipient: the plan itself (text, time) is the
+    # owner's record and stays, but a recipient who has left the
+    # circle is no longer identified in the exported copy. Only
+    # the exported copies change; the stored rows keep the
+    # owner's full record.
     exported_summaries = []
     for s in summaries:
         item = dict(s)
@@ -3208,14 +3210,26 @@ def vault_export(body: PasswordConfirmBody, user: dict = Depends(auth.current_us
             item["guest_id"] = None
             item["ended_by"] = None
         exported_summaries.append(item)
+    exported_capsules = []
+    for c in capsules:
+        item = dict(c)
+        if item["recipient_id"] is not None and item["recipient_id"] not in still_connected:
+            item["recipient_id"] = None
+        exported_capsules.append(item)
+    exported_checkins = []
+    for c in checkins:
+        item = dict(c)
+        if item["recipient_id"] is not None and item["recipient_id"] not in still_connected:
+            item["recipient_id"] = None
+        exported_checkins.append(item)
     payload = {
         "exported_for": {"id": profile["id"], "email": profile["email"], "display_name": profile["display_name"]},
         "no_training_attested_at": profile["no_training_attested_at"],
         "clones": [_clone_dict(c) for c in clones],
         "memories": [dict(m) for m in memories],
-        "capsules": [dict(c) for c in capsules],
+        "capsules": exported_capsules,
         "talks": [dict(t) for t in talks],
-        "checkins": [dict(c) for c in checkins],
+        "checkins": exported_checkins,
         "room_summaries": exported_summaries,
     }
     return Response(
@@ -4458,6 +4472,11 @@ def list_room_summaries(user: dict = Depends(auth.current_user)):
             item["guest_id"] = None
             item["guest_email"] = ""
             item["guest_name"] = "Former connection"
+            # ended_by names them too when they hung up: the
+            # vault export already nulled it, and this list now
+            # matches — no surface may keep identifying a person
+            # who left through a field the others redacted.
+            item["ended_by"] = None
         item["clone_name"] = r["clone_name"]
         out.append(item)
     return {"summaries": out}

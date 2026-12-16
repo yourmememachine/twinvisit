@@ -449,9 +449,9 @@ def test_append_event_retries_past_five_lost_races(client):
         conn.close()
 
 
-# ----- 8. shared-memory read is bounded -----
+# ----- 8. shared-memory read is bounded by the quota -----
 
-def test_shared_memories_capped_at_500(client):
+def test_shared_memories_bounded_by_quota_not_500(client):
     tok, uid = _register(client, "a@example.com")
     clone = _active_clone(client, tok)
     from app import db
@@ -468,7 +468,9 @@ def test_shared_memories_capped_at_500(client):
         conn.close()
     res = client.get(f"/api/clones/{clone['id']}/shared-memories", headers=_h(tok))
     assert res.status_code == 200, res.text
-    assert len(res.json()["memories"]) == 500
+    # The read bound is the per-clone quota (1,000), not the old
+    # fixed 500 that silently hid stored entries past it.
+    assert len(res.json()["memories"]) == 505
     # Ask still matches over the bounded read.
     res = client.post(f"/api/clones/{clone['id']}/ask",
                       json={"question": "Question number 12"}, headers=_h(tok))
