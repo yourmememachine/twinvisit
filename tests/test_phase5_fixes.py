@@ -189,3 +189,67 @@ def test_ratelimit_bucket_pruned_once_empty():
     # And the scope still works afterwards.
     assert ratelimit.allow("probe", "k", 2, 60) is True
     assert ratelimit.hits("probe", "k", 60) == 1
+
+
+# ----- 1. password-reset guessing gate -----
+
+def _request_reset(client, email="a@example.com"):
+    return client.post("/api/auth/password-reset/request", json={"email": email})
+
+
+def _verify_reset(client, code, email="a@example.com", new_password="An0ther!Pass-7"):
+    return client.post("/api/auth/password-reset/verify", json={
+        "email": email, "code": code, "new_password": new_password})
+
+
+def test_reset_failures_are_db_counted_and_gate_issuance(client, monkeypatch):
+    monkeypatch.setenv("TWINVISIT_RL_RESET_FAIL_ACCOUNT_MAX", "3")
+    monkeypatch.setenv("TWINVISIT_OTP_RESEND_COOLDOWN_SECONDS", "0")
+    _register(client, "a@example.com")
+    assert _request_reset(client).status_code == 200
+    code = _code_for("a@example.com", "reset")
+    # Issuance is on the record, in the database.
+    issued = _db("SELECT kind FROM reset_events")
+    assert [r["kind"] for r in issued] == ["issued"]
+    # Three wrong codes: each is counted, in the database.
+    for _ in range(3):
+        assert _verify_reset(client, _wrong_code(code)).status_code == 400
+    failed = _db("SELECT kind FROM reset_events WHERE kind = 'failed'")
+    assert len(failed) == 3
+    # The gate is the database, not process memory: clearing the
+    # in-memory limiters changes nothing.
+    from app import ratelimit
+    ratelimit.reset()
+    # At the cap, a fresh code is NOT issued — and the answer is
+    # still the same generic one, so the gate reveals nothing.
+    res = _request_reset(client)
+    assert res.status_code == 200
+    assert res.json()["detail"] == "If that email has an account, a code is on its way."
+    assert len(_mails_for("a@example.com", "reset")) == 1  # no new code email
+    # The code issued before the failures still completes: the
+    # gate is on issuance, never on a correct code — the owner
+    # cannot be locked out by someone else's guessing.
+    assert _verify_reset(client, code).status_code == 200
+    # Completion cleared the account's reset events.
+    assert _db("SELECT * FROM reset_events") == []
+
+
+def test_reset_completion_emails_a_notice(client):
+    _register(client, "a@example.com")
+    _request_reset(client)
+    code = _code_for("a@example.com", "reset")
+    assert _verify_reset(client, code).status_code == 200
+    subjects = [n["subject"] for n in _notices_for("a@example.com")]
+    assert "Your TwinVisit password was reset" in subjects
+
+
+def test_account_deletion_clears_reset_events(client):
+    tok, _uid = _register(client, "a@example.com")
+    _request_reset(client)
+    code = _code_for("a@example.com", "reset")
+    assert _verify_reset(client, _wrong_code(code)).status_code == 400
+    assert _db("SELECT * FROM reset_events") != []
+    gone = client.request("DELETE", "/api/auth/me",
+                          json={"password": PW}, headers=_h(tok))
+    assert gone.status_code == 200, gone.text
+    assert _db("SELECT * FROM reset_events") == []

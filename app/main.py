@@ -767,6 +767,40 @@ def register_resend(body: RegisterResendBody, request: Request):
     return {"ok": True, "status": "otp_sent"}
 
 
+def _reset_event_counts(conn, user_id: int, now: float) -> tuple[int, int]:
+    """(codes issued in the last hour, failed code tries in the
+    last day) for one account's password resets.
+
+    Counted in the database, not in process memory — the same
+    reasoning as _login_challenge_counts: these counts guard a
+    flow an attacker can drive for hours, and a counter that
+    resets when the server restarts would hand them a fresh
+    allowance at every restart."""
+    issued = conn.execute(
+        "SELECT COUNT(*) FROM reset_events "
+        "WHERE user_id = ? AND kind = 'issued' AND created_at > ?",
+        (user_id, now - 3600),
+    ).fetchone()[0]
+    failed = conn.execute(
+        "SELECT COUNT(*) FROM reset_events "
+        "WHERE user_id = ? AND kind = 'failed' AND created_at > ?",
+        (user_id, now - 86400),
+    ).fetchone()[0]
+    return issued, failed
+
+
+def _record_reset_event(conn, user_id: int, kind: str, now: float) -> None:
+    conn.execute(
+        "INSERT INTO reset_events (user_id, kind, created_at) VALUES (?, ?, ?)",
+        (user_id, kind, now),
+    )
+    # Prune this account's events once neither window can see them.
+    conn.execute(
+        "DELETE FROM reset_events WHERE user_id = ? AND created_at <= ?",
+        (user_id, now - 86400),
+    )
+
+
 @app.post("/api/auth/password-reset/request")
 def password_reset_request(body: ResetRequestBody, request: Request):
     """Forgot-password step 1. The answer is ALWAYS the same generic
@@ -782,6 +816,7 @@ def password_reset_request(body: ResetRequestBody, request: Request):
     now = time.time()
     code = None
     reset_id = None
+    reset_user_id = None
     conn = db.connect()
     try:
         _cleanup_otp_rows(conn, now)
@@ -797,15 +832,31 @@ def password_reset_request(body: ResetRequestBody, request: Request):
                 and now - existing["code_sent_at"] < otp.resend_cooldown_seconds()
             )
             if not cooled:
-                conn.execute("DELETE FROM password_resets WHERE email = ?", (email,))
-                cur = conn.execute(
-                    "INSERT INTO password_resets "
-                    "(user_id, email, code_hash, code_sent_at, code_expires_at) "
-                    "VALUES (?, ?, '', ?, ?)",
-                    (user["id"], email, now, now),
-                )
-                code = _issue_code(conn, "password_resets", cur.lastrowid, now)
-                reset_id = cur.lastrowid
+                # Issuance gate: once this account's failed reset
+                # tries reach the cap (25 per day by default,
+                # counted in the database), no NEW code is issued
+                # until the window passes. Without it, each fresh
+                # code — five requests an hour — carried five
+                # fresh guesses, so the per-code try cap never
+                # bounded the total guessing at all. The gate is
+                # on issuance only: a code already issued still
+                # verifies, so the owner is never locked out by
+                # someone else's failures. And the answer stays
+                # the generic one either way — a refused issuance
+                # is indistinguishable from a sent code.
+                _issued, failed = _reset_event_counts(conn, user["id"], now)
+                if failed < ratelimit.limit_for("reset_fail_account", 25):
+                    conn.execute("DELETE FROM password_resets WHERE email = ?", (email,))
+                    cur = conn.execute(
+                        "INSERT INTO password_resets "
+                        "(user_id, email, code_hash, code_sent_at, code_expires_at) "
+                        "VALUES (?, ?, '', ?, ?)",
+                        (user["id"], email, now, now),
+                    )
+                    code = _issue_code(conn, "password_resets", cur.lastrowid, now)
+                    reset_id = cur.lastrowid
+                    reset_user_id = user["id"]
+                    _record_reset_event(conn, user["id"], "issued", now)
         conn.commit()
     finally:
         conn.close()
@@ -824,6 +875,13 @@ def password_reset_request(body: ResetRequestBody, request: Request):
             conn = db.connect()
             try:
                 conn.execute("DELETE FROM password_resets WHERE id = ?", (reset_id,))
+                # The code never left the building, so the
+                # issuance does not count on the account's record.
+                conn.execute(
+                    "DELETE FROM reset_events WHERE user_id = ? "
+                    "AND kind = 'issued' AND created_at = ?",
+                    (reset_user_id, now),
+                )
                 conn.commit()
             finally:
                 conn.close()
@@ -855,18 +913,22 @@ def password_reset_verify(body: ResetVerifyBody, request: Request):
         if ok and not otp.code_matches("password_resets", row["id"], body.code, row["code_hash"]):
             ok = False
             # Same atomic counting as sign-up (see the helper),
-            # plus a cross-code account counter. The counter is a
-            # signal, never a gate: the code is checked FIRST and
-            # a correct code completes the reset no matter how
-            # many failures came before it — those failures may
-            # all be an attacker's, and refusing the owner's
-            # correct code for them would hand the attacker a
-            # 24-hour lockout lever against the account. Wrong
-            # codes count toward the cap (25 per 24 hours); at or
-            # past it they get exactly what every wrong code gets,
-            # the same generic failure, so the cap reveals nothing.
+            # plus a cross-code account counter kept in the
+            # database. The counter gates the ISSUANCE of new
+            # codes (see password_reset_request), never the
+            # verification of a code already issued: the code is
+            # checked FIRST and a correct code completes the
+            # reset no matter how many failures came before it —
+            # those failures may all be an attacker's, and
+            # refusing the owner's correct code for them would
+            # hand the attacker a 24-hour lockout lever against
+            # the account. Wrong codes count toward the cap (25
+            # per 24 hours); at or past it they get exactly what
+            # every wrong code gets, the same generic failure, so
+            # the cap reveals nothing. (The event insert rides
+            # the same transaction the helper commits.)
+            _record_reset_event(conn, user["id"], "failed", now)
             _record_code_failure(conn, "password_resets", row["id"])
-            ratelimit.note("reset_fail_account", email)
         if not ok:
             raise HTTPException(status_code=400, detail=_RESET_FAILED)
         if passwords.is_common(body.new_password):
@@ -887,13 +949,31 @@ def password_reset_verify(body: ResetVerifyBody, request: Request):
         # A reset signs the account out everywhere: any session an
         # attacker (or a lost device) holds stops working now.
         conn.execute("DELETE FROM sessions WHERE user_id = ?", (user["id"],))
+        # A completed reset is a mailbox proof: it also clears
+        # the account's reset-event record, so the failure count
+        # that gated issuance starts over.
+        conn.execute("DELETE FROM reset_events WHERE user_id = ?", (user["id"],))
         conn.commit()
     finally:
         conn.close()
-    # A completed reset is a mailbox proof: it also clears the
-    # accumulated failure counters that guard this account.
-    ratelimit.clear("reset_fail_account", email)
+    # A completed reset also clears the in-memory cross-source
+    # sign-in failure counter that guards this account.
     ratelimit.clear("login_account_all", email)
+    # The owner hears that the reset completed: if it was not
+    # them, their mailbox itself may be compromised, and silence
+    # would leave them signed out everywhere with no idea why.
+    # Best-effort — the reset already happened either way.
+    mailer.send_notice(
+        email,
+        "Your TwinVisit password was reset",
+        "The password on your TwinVisit account was just reset "
+        "with an emailed code, and every signed-in session was "
+        "signed out.\n\n"
+        "If this was you, no action is needed. If it was not "
+        "you, someone may have access to your email account — "
+        "secure that account first, then reset your TwinVisit "
+        "password again.\n",
+    )
     return {"ok": True}
 
 
@@ -1554,6 +1634,7 @@ def delete_account(
             # failures (theirs as the guesser, and other members'
             # failures against the deleter's clones).
             conn.execute("DELETE FROM login_challenge_events WHERE user_id = ?", (uid,))
+            conn.execute("DELETE FROM reset_events WHERE user_id = ?", (uid,))
             conn.execute("DELETE FROM password_confirm_attempts WHERE user_id = ?", (uid,))
             conn.execute(
                 "DELETE FROM safeword_failures WHERE user_id = ? OR clone_id IN "
