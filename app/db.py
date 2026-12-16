@@ -112,6 +112,7 @@ CREATE TABLE IF NOT EXISTS capsules (
     language TEXT NOT NULL DEFAULT 'en-US',
     deliver_at_utc TEXT NOT NULL,
     tz_offset_minutes INTEGER NOT NULL DEFAULT 0,
+    tz_name TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS capsule_deliveries (
@@ -185,6 +186,7 @@ CREATE TABLE IF NOT EXISTS checkins (
     weekday INTEGER NOT NULL,
     local_time TEXT NOT NULL,
     tz_offset_minutes INTEGER NOT NULL DEFAULT 0,
+    tz_name TEXT,
     template_text TEXT NOT NULL,
     language TEXT NOT NULL DEFAULT 'en-US',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -241,6 +243,11 @@ _MIGRATIONS = {
         # hash (same format as passwords) — never the word itself.
         "safe_word_hash": "TEXT",
     },
+    # Optional IANA timezone name alongside the fixed offset, so
+    # delivery and due times can follow daylight saving in the
+    # named zone; rows without one keep the offset behaviour.
+    "capsules": {"tz_name": "TEXT"},
+    "checkins": {"tz_name": "TEXT"},
 }
 
 

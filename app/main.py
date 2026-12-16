@@ -26,11 +26,13 @@ import re
 import os
 import secrets
 import shutil
+import sqlite3
 import threading
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse, Response
@@ -60,6 +62,20 @@ def max_clones_per_user() -> int:
 
 def max_sample_bytes_per_user() -> int:
     return _env_int("TWINVISIT_MAX_SAMPLE_BYTES_PER_USER", 25 * 1024 * 1024)
+
+
+def connection_reask_days() -> int:
+    """Cooling-off period after a connection is declined or
+    removed, before the same pair can be asked again."""
+    return _env_int("TWINVISIT_CONNECTION_REASK_DAYS", 30)
+
+
+def max_talks_per_clone() -> int:
+    return _env_int("TWINVISIT_MAX_TALKS_PER_CLONE", 1000)
+
+
+def max_memories_per_clone() -> int:
+    return _env_int("TWINVISIT_MAX_MEMORIES_PER_CLONE", 1000)
 
 
 # ---------- audio sniffing ----------
@@ -1680,8 +1696,24 @@ def request_connection(body: ConnectionRequestBody, request: Request, user: dict
                 raise HTTPException(status_code=409, detail="That person is already in your circle")
             if existing["status"] == "pending":
                 raise HTTPException(status_code=409, detail="A request is already open between you")
-            # Declined or removed: a fresh request reopens the pair,
-            # with the caller as the requester this time.
+            # Declined or removed: the pair can be asked again,
+            # with the caller as the requester this time — but not
+            # at once. A closed connection stays closed for a
+            # cooling-off period (30 days by default), so a
+            # declined request cannot be re-sent in a loop until
+            # it wears the other person down. The closure time is
+            # the row's updated_at, stamped when it was closed.
+            closed_at = _parse_stamp(existing["updated_at"])
+            if closed_at is not None:
+                reopen_at = closed_at + timedelta(days=connection_reask_days())
+                if datetime.now(timezone.utc) < reopen_at:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=(
+                            "This connection was closed recently. You can ask again after "
+                            f"{reopen_at.date().isoformat()}."
+                        ),
+                    )
             conn.execute(
                 "UPDATE connections SET requester_id = ?, addressee_id = ?, status = 'pending', "
                 "updated_at = datetime('now') WHERE id = ?",
@@ -2083,12 +2115,37 @@ def ask_clone(clone_id: int, body: AskBody, request: Request, user: dict = Depen
 
 CAPSULE_KINDS = ("message", "call_reminder")
 
+_TZ_NAME_CACHE: frozenset | None = None
 
-def _parse_deliver_at(value: str, tz_offset_minutes: int) -> datetime:
+
+def _clean_tz_name(value):
+    """Validate an optional IANA timezone name (e.g.
+    "America/Vancouver") against the system's zone database.
+    Returns the name, or None when none was given. An unknown
+    name is refused at the door — a typo'd zone would otherwise
+    silently compute delivery times in the wrong place."""
+    if value is None:
+        return None
+    value = _clean_text(value, strip=True)
+    if not value:
+        return None
+    global _TZ_NAME_CACHE
+    if _TZ_NAME_CACHE is None:
+        from zoneinfo import available_timezones
+
+        _TZ_NAME_CACHE = frozenset(available_timezones())
+    if value not in _TZ_NAME_CACHE:
+        raise ValueError("Unknown timezone")
+    return value
+
+
+def _parse_deliver_at(value: str, tz_offset_minutes: int, tz_name: str | None = None) -> datetime:
     """Parse the owner's chosen delivery moment into an aware UTC
     datetime. A value with its own offset is honoured; a naive
-    value is read in the owner's timezone (given as minutes east of
-    UTC) and converted."""
+    value is read in the owner's timezone and converted. The
+    timezone is the stored IANA zone when one is set — so a
+    "9:00 on her birthday" stays 9:00 local across a daylight
+    saving change — and the fixed offset otherwise."""
     text = value.strip()
     parsed = None
     try:
@@ -2102,9 +2159,18 @@ def _parse_deliver_at(value: str, tz_offset_minutes: int) -> datetime:
                 continue
     if parsed is None:
         raise HTTPException(status_code=422, detail="Delivery time is not a recognisable date and time")
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone(timedelta(minutes=tz_offset_minutes)))
-    return parsed.astimezone(timezone.utc)
+    try:
+        if parsed.tzinfo is None:
+            if tz_name:
+                parsed = parsed.replace(tzinfo=ZoneInfo(tz_name))
+            else:
+                parsed = parsed.replace(tzinfo=timezone(timedelta(minutes=tz_offset_minutes)))
+        return parsed.astimezone(timezone.utc)
+    except (OverflowError, ValueError):
+        # Extreme dates (year 1 with a positive offset, year 9999
+        # with a negative one) overflow the conversion instead of
+        # parsing cleanly — that is a 422, not a server error.
+        raise HTTPException(status_code=422, detail="Delivery time is out of range")
 
 
 def _fmt_utc(moment: datetime) -> str:
@@ -2118,6 +2184,14 @@ class CapsuleBody(BaseModel):
     language: str = Field(default=languages.DEFAULT_LANGUAGE, max_length=20)
     deliver_at: str = Field(max_length=40)
     tz_offset_minutes: int = Field(default=0, ge=-840, le=840)
+    # Optional IANA zone name; when present it, not the fixed
+    # offset, decides what the naive deliver_at means (DST-safe).
+    tz_name: str | None = Field(default=None, max_length=64)
+
+    @field_validator("tz_name")
+    @classmethod
+    def _clean_tz(cls, v):
+        return _clean_tz_name(v)
 
     @field_validator("text")
     @classmethod
@@ -2146,6 +2220,12 @@ class CapsulePatch(BaseModel):
     language: str | None = Field(default=None, max_length=20)
     deliver_at: str | None = Field(default=None, max_length=40)
     tz_offset_minutes: int | None = Field(default=None, ge=-840, le=840)
+    tz_name: str | None = Field(default=None, max_length=64)
+
+    @field_validator("tz_name")
+    @classmethod
+    def _clean_tz(cls, v):
+        return _clean_tz_name(v)
 
     @field_validator("text")
     @classmethod
@@ -2193,21 +2273,25 @@ def _capsule_dict(row, delivered: bool = False) -> dict:
 @app.post("/api/clones/{clone_id}/capsules", status_code=201)
 def create_capsule(clone_id: int, body: CapsuleBody, request: Request, user: dict = Depends(auth.current_user)):
     _rate("capsule_user", str(user["id"]), 60, 3600)
-    _own_clone(clone_id, user)
+    clone = _own_clone(clone_id, user)
+    # A capsule is the clone speaking at a future moment; a draft
+    # clone has not completed its consent recording and cannot
+    # send — the same active gate the other clone surfaces apply.
+    _require_active(clone)
     if body.kind not in CAPSULE_KINDS:
         raise HTTPException(status_code=422, detail="Unknown capsule kind")
     _capsule_recipient_check(user, body.recipient_id)
-    when = _parse_deliver_at(body.deliver_at, body.tz_offset_minutes)
+    when = _parse_deliver_at(body.deliver_at, body.tz_offset_minutes, body.tz_name)
     if when <= datetime.now(timezone.utc):
         raise HTTPException(status_code=422, detail="Delivery time must be in the future")
     conn = db.connect()
     try:
         cur = conn.execute(
             "INSERT INTO capsules (clone_id, owner_id, recipient_id, kind, text, language, "
-            "deliver_at_utc, tz_offset_minutes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "deliver_at_utc, tz_offset_minutes, tz_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 clone_id, user["id"], body.recipient_id, body.kind, body.text.strip(),
-                body.language, _fmt_utc(when), body.tz_offset_minutes,
+                body.language, _fmt_utc(when), body.tz_offset_minutes, body.tz_name,
             ),
         )
         conn.commit()
@@ -2218,14 +2302,20 @@ def create_capsule(clone_id: int, body: CapsuleBody, request: Request, user: dic
 
 
 @app.get("/api/clones/{clone_id}/capsules")
-def list_capsules(clone_id: int, user: dict = Depends(auth.current_user)):
+def list_capsules(
+    clone_id: int,
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    user: dict = Depends(auth.current_user),
+):
     _own_clone(clone_id, user)
     conn = db.connect()
     try:
         rows = conn.execute(
             "SELECT c.*, EXISTS(SELECT 1 FROM capsule_deliveries d WHERE d.capsule_id = c.id) "
-            "AS delivered FROM capsules c WHERE c.clone_id = ? ORDER BY c.deliver_at_utc ASC",
-            (clone_id,),
+            "AS delivered FROM capsules c WHERE c.clone_id = ? ORDER BY c.deliver_at_utc ASC "
+            "LIMIT ? OFFSET ?",
+            (clone_id, limit, offset),
         ).fetchall()
     finally:
         conn.close()
@@ -2257,6 +2347,11 @@ def patch_capsule(capsule_id: int, body: CapsulePatch, user: dict = Depends(auth
         conn.close()
     if delivered is not None:
         raise HTTPException(status_code=409, detail="That capsule has already been delivered and can no longer be changed")
+    if capsule["deliver_at_utc"] <= _fmt_utc(datetime.now(timezone.utc)):
+        # Its moment has arrived, opened or not: the letter is
+        # effectively sent, and editing a sent letter would
+        # rewrite what the recipient is about to read.
+        raise HTTPException(status_code=409, detail="That capsule's delivery time has passed and it can no longer be changed")
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
     if "recipient_id" in body.model_fields_set:
         _capsule_recipient_check(user, body.recipient_id)
@@ -2265,11 +2360,12 @@ def patch_capsule(capsule_id: int, body: CapsulePatch, user: dict = Depends(auth
         raise HTTPException(status_code=422, detail="Nothing to update")
     if "kind" in updates and updates["kind"] not in CAPSULE_KINDS:
         raise HTTPException(status_code=422, detail="Unknown capsule kind")
-    if "deliver_at" in updates or "tz_offset_minutes" in updates:
+    if "deliver_at" in updates or "tz_offset_minutes" in updates or "tz_name" in updates:
         offset = updates.get("tz_offset_minutes", capsule["tz_offset_minutes"])
+        zone = updates.get("tz_name", capsule.get("tz_name"))
         raw = updates.get("deliver_at")
         if raw is not None:
-            when = _parse_deliver_at(raw, offset)
+            when = _parse_deliver_at(raw, offset, zone)
             if when <= datetime.now(timezone.utc):
                 raise HTTPException(status_code=422, detail="Delivery time must be in the future")
             updates["deliver_at_utc"] = _fmt_utc(when)
@@ -2289,7 +2385,9 @@ def patch_capsule(capsule_id: int, body: CapsulePatch, user: dict = Depends(auth
 
 @app.delete("/api/capsules/{capsule_id}")
 def delete_capsule(capsule_id: int, user: dict = Depends(auth.current_user)):
-    _own_capsule(capsule_id, user)
+    capsule = _own_capsule(capsule_id, user)
+    if capsule["deliver_at_utc"] <= _fmt_utc(datetime.now(timezone.utc)):
+        raise HTTPException(status_code=409, detail="That capsule's delivery time has passed and it can no longer be deleted")
     conn = db.connect()
     try:
         conn.execute("DELETE FROM capsule_deliveries WHERE capsule_id = ?", (capsule_id,))
@@ -2301,7 +2399,11 @@ def delete_capsule(capsule_id: int, user: dict = Depends(auth.current_user)):
 
 
 @app.get("/api/capsules/inbox")
-def capsule_inbox(user: dict = Depends(auth.current_user)):
+def capsule_inbox(
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    user: dict = Depends(auth.current_user),
+):
     """The recipient's view: capsules whose time has arrived,
     addressed to them directly or to a circle they belong to.
     Fetching marks them delivered — for this recipient only.
@@ -2319,13 +2421,13 @@ def capsule_inbox(user: dict = Depends(auth.current_user)):
             "SELECT c.*, u.email AS owner_email, u.display_name AS owner_name, "
             "cl.name AS clone_name FROM capsules c "
             "JOIN users u ON u.id = c.owner_id JOIN clones cl ON cl.id = c.clone_id "
-            "WHERE c.deliver_at_utc <= ? AND ("
+            "WHERE c.deliver_at_utc <= ? AND cl.status = 'active' AND ("
             "  c.recipient_id = ? OR c.recipient_id IS NULL) AND EXISTS("
             "    SELECT 1 FROM connections cn WHERE cn.status = 'accepted' AND "
             "    ((cn.requester_id = c.owner_id AND cn.addressee_id = ?) OR "
             "     (cn.requester_id = ? AND cn.addressee_id = c.owner_id)))"
-            " ORDER BY c.deliver_at_utc ASC",
-            (now, user["id"], user["id"], user["id"]),
+            " ORDER BY c.deliver_at_utc ASC LIMIT ? OFFSET ?",
+            (now, user["id"], user["id"], user["id"], limit, offset),
         ).fetchall()
         out = []
         for row in rows:
@@ -2513,6 +2615,27 @@ def _require_current_password(user: dict, password: str) -> None:
         raise HTTPException(status_code=401, detail="Current password is wrong")
 
 
+def _end_open_rooms_for_clone(conn, clone_id: int, ended_by: int) -> None:
+    """End every open room of one clone, writing each room's
+    summary the way a normal end does. Used when the clone's
+    safe-word changes: anyone already inside a room got there
+    under the old word (or no word), so rotation must evict
+    them from live rooms, not only retire their passes."""
+    rows = conn.execute(
+        "SELECT * FROM rooms WHERE clone_id = ? AND status = 'open'", (clone_id,)
+    ).fetchall()
+    for room in rows:
+        _append_event(conn, room["id"], None, "system",
+                      "The room ended because the family safe-word changed.")
+        conn.execute(
+            "UPDATE rooms SET status = 'ended', ended_at = datetime('now'), "
+            "ended_by = ?, guest_speaking = 0 WHERE id = ?",
+            (ended_by, room["id"]),
+        )
+        fresh = conn.execute("SELECT * FROM rooms WHERE id = ?", (room["id"],)).fetchone()
+        _make_summary(conn, fresh, ended_by)
+
+
 @app.put("/api/clones/{clone_id}/safe-word")
 def set_safe_word(clone_id: int, body: SafeWordSetBody, request: Request, user: dict = Depends(auth.current_user)):
     _rate("safeword_set_user", str(user["id"]), 10, 3600)
@@ -2524,8 +2647,12 @@ def set_safe_word(clone_id: int, body: SafeWordSetBody, request: Request, user: 
             "UPDATE clones SET safe_word_hash = ? WHERE id = ?",
             (auth.hash_password(body.safe_word.strip()), clone_id),
         )
-        # Changing the word retires every pass it already earned.
+        # Changing the word retires every pass it already earned,
+        # and ends every open room (see the helper): a guest
+        # inside a live room is evicted at rotation, not at the
+        # next join.
         conn.execute("DELETE FROM conversation_passes WHERE clone_id = ?", (clone_id,))
+        _end_open_rooms_for_clone(conn, clone_id, user["id"])
         conn.commit()
         row = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
     finally:
@@ -2541,6 +2668,10 @@ def remove_safe_word(clone_id: int, body: SafeWordRemoveBody, user: dict = Depen
     try:
         conn.execute("UPDATE clones SET safe_word_hash = NULL WHERE id = ?", (clone_id,))
         conn.execute("DELETE FROM conversation_passes WHERE clone_id = ?", (clone_id,))
+        # Removing the word is a gate change too: rooms that were
+        # opened under it end, so nobody keeps a session the new
+        # (absent) word never vetted.
+        _end_open_rooms_for_clone(conn, clone_id, user["id"])
         conn.commit()
         row = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
     finally:
@@ -2715,15 +2846,28 @@ def _room_view(row, user: dict) -> dict:
 
 def _append_event(conn, room_id: int, sender_id, kind: str, text: str = "",
                   language: str | None = None, payload: dict | None = None) -> dict:
-    cur = conn.execute(
-        "INSERT INTO room_events (room_id, seq, sender_id, kind, text, language, payload) "
-        "VALUES (?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM room_events WHERE room_id = ?), "
-        "?, ?, ?, ?, ?)",
-        (room_id, room_id, sender_id, kind, text, language,
-         json.dumps(payload, ensure_ascii=False) if payload is not None else None),
-    )
-    row = conn.execute("SELECT * FROM room_events WHERE id = ?", (cur.lastrowid,)).fetchone()
-    return _event_dict(row)
+    payload_json = json.dumps(payload, ensure_ascii=False) if payload is not None else None
+    # The sequence number is allocated as MAX(seq)+1 under the
+    # schema's UNIQUE(room_id, seq) constraint. Two posts racing on
+    # separate connections can compute the same seq; the constraint
+    # stops any duplicate from landing, but the losing post used to
+    # fail outright. Retry the insert a bounded number of times,
+    # recomputing seq on every attempt: a lost race becomes a
+    # slightly later sequence number instead of a lost message.
+    last_error = None
+    for _attempt in range(5):
+        try:
+            cur = conn.execute(
+                "INSERT INTO room_events (room_id, seq, sender_id, kind, text, language, payload) "
+                "VALUES (?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM room_events WHERE room_id = ?), "
+                "?, ?, ?, ?, ?)",
+                (room_id, room_id, sender_id, kind, text, language, payload_json),
+            )
+            row = conn.execute("SELECT * FROM room_events WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return _event_dict(row)
+        except sqlite3.IntegrityError as exc:
+            last_error = exc
+    raise last_error
 
 
 def _event_dict(row) -> dict:
@@ -2809,6 +2953,11 @@ def lobby_confirm(clone_id: int, body: LobbyConfirmBody, user: dict = Depends(au
             raise HTTPException(status_code=422, detail="For a guest, the other person must be the clone's owner")
         if not are_connected(clone["user_id"], user["id"]):
             raise HTTPException(status_code=403, detail="Lobby confirmations are only for people in the owner's circle")
+        # The guest's half is an acknowledgement about meeting the
+        # clone; a draft clone has not completed its consent
+        # recording, so there is nothing to acknowledge yet — the
+        # same active gate the owner's surfaces apply.
+        _require_active(dict(clone))
         guest_id = user["id"]
         column = "guest_confirmed_at"
     conn = db.connect()
@@ -2895,23 +3044,29 @@ def create_room(body: RoomCreateBody, request: Request, user: dict = Depends(aut
 
 
 @app.get("/api/rooms")
-def list_rooms(user: dict = Depends(auth.current_user)):
+def list_rooms(
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    user: dict = Depends(auth.current_user),
+):
+    # The circle check runs INSIDE the query: a removed guest's
+    # rooms are filtered out before the LIMIT applies, so they
+    # can neither appear nor push the owner's visible rooms out
+    # of the page — and the list costs one query, not one
+    # connection check per room.
     conn = db.connect()
     try:
         rows = conn.execute(
-            "SELECT * FROM rooms WHERE owner_id = ? OR guest_id = ? "
-            "ORDER BY (status = 'open') DESC, id DESC LIMIT 50",
-            (user["id"], user["id"]),
+            "SELECT * FROM rooms r WHERE (r.owner_id = ? OR (r.guest_id = ? AND EXISTS("
+            "  SELECT 1 FROM connections cn WHERE cn.status = 'accepted' AND "
+            "  ((cn.requester_id = r.owner_id AND cn.addressee_id = r.guest_id) OR "
+            "   (cn.requester_id = r.guest_id AND cn.addressee_id = r.owner_id))))) "
+            "ORDER BY (r.status = 'open') DESC, r.id DESC LIMIT ? OFFSET ?",
+            (user["id"], user["id"], limit, offset),
         ).fetchall()
     finally:
         conn.close()
-    # A removed guest's rooms vanish from their list too (see
-    # _room_participant): the owner's own rooms are unaffected.
-    visible = [
-        r for r in rows
-        if r["owner_id"] == user["id"] or are_connected(r["owner_id"], user["id"])
-    ]
-    return {"rooms": [_room_view(r, user) for r in visible]}
+    return {"rooms": [_room_view(r, user) for r in rows]}
 
 
 @app.get("/api/rooms/{room_id}")
@@ -2979,6 +3134,10 @@ def room_heartbeat(room_id: int, user: dict = Depends(auth.current_user)):
     row = _room_participant(room_id, user)
     if row["status"] != "open":
         raise HTTPException(status_code=409, detail="This room has ended")
+    if row["guest_id"] == user["id"] and row["guest_joined_at"] is None:
+        # Presence from a guest who never joined is not presence:
+        # the same join-first door the event reads apply.
+        raise HTTPException(status_code=409, detail="Join the room first")
     column = "owner_seen_at" if row["owner_id"] == user["id"] else "guest_seen_at"
     conn = db.connect()
     try:
@@ -3004,6 +3163,8 @@ def room_speaking(room_id: int, body: SpeakingBody, user: dict = Depends(auth.cu
         raise HTTPException(status_code=403, detail="Only the guest holds the talk button")
     if row["status"] != "open":
         raise HTTPException(status_code=409, detail="This room has ended")
+    if row["guest_joined_at"] is None:
+        raise HTTPException(status_code=409, detail="Join the room first")
     conn = db.connect()
     try:
         conn.execute(
@@ -3060,13 +3221,25 @@ def _clone_reply_for(room, question: str):
 def _mood_ack_for(room, mood: str):
     """The clone's spoken acknowledgement when the guest taps a
     mood: one of the owner's saved phrases when the clone has any,
-    otherwise a plain built-in line for that mood."""
+    otherwise a plain built-in line for that mood.
+
+    The saved phrases are memory content, so they are used only
+    while the owner shares this clone's memory with their circle
+    — the same switch that gates shared memories and co-pilot
+    answers. With sharing off, the acknowledgement falls back to
+    the built-in line: a guest must never hear the owner's saved
+    words through a side door the switch was meant to close."""
     conn = db.connect()
     try:
-        phrases_rows = conn.execute(
-            "SELECT * FROM memories WHERE clone_id = ? AND kind = 'phrase' ORDER BY id ASC",
-            (room["clone_id"],),
-        ).fetchall()
+        clone_row = conn.execute(
+            "SELECT share_memory FROM clones WHERE id = ?", (room["clone_id"],)
+        ).fetchone()
+        phrases_rows = []
+        if clone_row is not None and clone_row["share_memory"]:
+            phrases_rows = conn.execute(
+                "SELECT * FROM memories WHERE clone_id = ? AND kind = 'phrase' ORDER BY id ASC",
+                (room["clone_id"],),
+            ).fetchall()
     finally:
         conn.close()
     if phrases_rows:
@@ -3118,12 +3291,23 @@ def post_room_event(room_id: int, body: RoomEventBody, request: Request, user: d
         extra = []
         if body.kind == "mood":
             conn.execute("UPDATE rooms SET mood = ? WHERE id = ?", (payload["mood"], room_id))
-            ack_text, ack_lang = _mood_ack_for(row, payload["mood"])
-            extra.append(_append_event(conn, room_id, None, "clone", ack_text, ack_lang,
-                                       {"reason": "mood", "mood": payload["mood"]}))
+            # The clone acknowledges a mood only while the clone is
+            # the one talking. In Take Over ("live") mode the real
+            # person has the floor: the mood is recorded, but no
+            # clone line is appended — the clone must not speak
+            # while the guest is talking with the person.
+            if row["mode"] == "clone":
+                ack_text, ack_lang = _mood_ack_for(row, payload["mood"])
+                extra.append(_append_event(conn, room_id, None, "clone", ack_text, ack_lang,
+                                           {"reason": "mood", "mood": payload["mood"]}))
         elif body.kind == "showtell":
-            extra.append(_append_event(conn, room_id, None, "clone", SHOWTELL_CLONE_LINE,
-                                       languages.DEFAULT_LANGUAGE, {"reason": "showtell"}))
+            # Same rule as moods: in Take Over mode the caption is
+            # recorded and the person answers it themselves; the
+            # clone's honest "I can't make it out" line is spoken
+            # only while the clone is on.
+            if row["mode"] == "clone":
+                extra.append(_append_event(conn, room_id, None, "clone", SHOWTELL_CLONE_LINE,
+                                           languages.DEFAULT_LANGUAGE, {"reason": "showtell"}))
         elif body.kind == "message" and not is_owner and row["copilot_enabled"] and row["mode"] == "clone":
             # Co-pilot speaks only while the clone is the one
             # talking: in Take Over ("live") mode the real person
@@ -3323,12 +3507,33 @@ def list_room_summaries(user: dict = Depends(auth.current_user)):
             "WHERE s.owner_id = ? ORDER BY s.id DESC LIMIT 50",
             (user["id"],),
         ).fetchall()
+        # One batched circle check for the whole page: which of
+        # these guests is the owner still connected to?
+        conn_rows = conn.execute(
+            "SELECT requester_id, addressee_id FROM connections "
+            "WHERE status = 'accepted' AND (requester_id = ? OR addressee_id = ?)",
+            (user["id"], user["id"]),
+        ).fetchall()
     finally:
         conn.close()
+    still_connected = {
+        r["addressee_id"] if r["requester_id"] == user["id"] else r["requester_id"]
+        for r in conn_rows
+    }
     out = []
     for r in rows:
         item = _summary_dict(r)
-        item["guest"] = {"id": r["guest_id"], "email": r["guest_email"], "display_name": r["guest_name"]}
+        if r["guest_id"] in still_connected:
+            item["guest"] = {"id": r["guest_id"], "email": r["guest_email"], "display_name": r["guest_name"]}
+        else:
+            # The summary itself is the owner's record of the call
+            # (duration, counts, clone) and stays — but a person
+            # who has left the circle is no longer identified in
+            # it: their current email and name are redacted from
+            # every field that carried them.
+            item["guest"] = {"id": r["guest_id"], "email": "", "display_name": "Former connection"}
+            item["guest_email"] = ""
+            item["guest_name"] = "Former connection"
         item["clone_name"] = r["clone_name"]
         out.append(item)
     return {"summaries": out}
@@ -3354,8 +3559,16 @@ class CheckinBody(BaseModel):
     weekday: int = Field(ge=0, le=6)
     local_time: str = Field(max_length=5)
     tz_offset_minutes: int = Field(default=0, ge=-840, le=840)
+    # Optional IANA zone name; when present, "today" and the local
+    # clock are read in that zone (DST-safe) instead of the offset.
+    tz_name: str | None = Field(default=None, max_length=64)
     template_text: str = Field(min_length=1, max_length=1000)
     language: str = Field(default=languages.DEFAULT_LANGUAGE, max_length=20)
+
+    @field_validator("tz_name")
+    @classmethod
+    def _clean_tz(cls, v):
+        return _clean_tz_name(v)
 
     @field_validator("local_time")
     @classmethod
@@ -3409,9 +3622,9 @@ def create_checkin(body: CheckinBody, request: Request, user: dict = Depends(aut
     try:
         cur = conn.execute(
             "INSERT INTO checkins (owner_id, clone_id, recipient_id, weekday, local_time, "
-            "tz_offset_minutes, template_text, language) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "tz_offset_minutes, tz_name, template_text, language) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (user["id"], body.clone_id, body.recipient_id, body.weekday, body.local_time,
-             body.tz_offset_minutes, body.template_text.strip(), body.language),
+             body.tz_offset_minutes, body.tz_name, body.template_text.strip(), body.language),
         )
         conn.commit()
         row = conn.execute("SELECT * FROM checkins WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -3421,12 +3634,17 @@ def create_checkin(body: CheckinBody, request: Request, user: dict = Depends(aut
 
 
 @app.get("/api/checkins")
-def list_checkins(user: dict = Depends(auth.current_user)):
+def list_checkins(
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    user: dict = Depends(auth.current_user),
+):
     conn = db.connect()
     try:
         rows = conn.execute(
-            "SELECT * FROM checkins WHERE owner_id = ? ORDER BY weekday ASC, local_time ASC",
-            (user["id"],),
+            "SELECT * FROM checkins WHERE owner_id = ? ORDER BY weekday ASC, local_time ASC "
+            "LIMIT ? OFFSET ?",
+            (user["id"], limit, offset),
         ).fetchall()
     finally:
         conn.close()
@@ -3449,7 +3667,17 @@ def due_checkins(user: dict = Depends(auth.current_user)):
         conn.close()
     due = []
     for row in rows:
-        local_now = now_utc + timedelta(minutes=row["tz_offset_minutes"])
+        # "Today" is read in the check-in's own timezone: the
+        # stored IANA zone when one is set (so the weekday and the
+        # clock follow daylight saving), the fixed offset
+        # otherwise (rows written before zones existed).
+        if row["tz_name"]:
+            try:
+                local_now = now_utc.astimezone(ZoneInfo(row["tz_name"]))
+            except Exception:
+                local_now = now_utc + timedelta(minutes=row["tz_offset_minutes"])
+        else:
+            local_now = now_utc + timedelta(minutes=row["tz_offset_minutes"])
         if local_now.weekday() != row["weekday"]:
             continue
         reached = local_now.strftime("%H:%M") >= row["local_time"]
