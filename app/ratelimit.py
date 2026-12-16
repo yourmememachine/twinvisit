@@ -34,9 +34,21 @@ def _prune(bucket, window_seconds: float, now: float) -> None:
 def hits(scope: str, key: str, window_seconds: float) -> int:
     """How many hits a (scope, key) bucket holds in the window,
     WITHOUT recording a new one. Lets a caller check a counter that
-    only some outcomes should feed (e.g. failed sign-ins only)."""
-    bucket = _hits[(scope, key)]
+    only some outcomes should feed (e.g. failed sign-ins only).
+
+    A read must not create state: the login route peeks at the
+    failure counter for every attempt, keyed by the submitted
+    email, so a read that materialised a bucket would grow this
+    dict by one entry per distinct address anyone ever typed —
+    forever. Unknown keys read as zero and stay unknown, and a
+    bucket that prunes to empty is dropped for the same reason."""
+    bucket = _hits.get((scope, key))
+    if bucket is None:
+        return 0
     _prune(bucket, window_seconds, time.monotonic())
+    if not bucket:
+        _hits.pop((scope, key), None)
+        return 0
     return len(bucket)
 
 
@@ -48,9 +60,15 @@ def note(scope: str, key: str) -> None:
 def allow(scope: str, key: str, default_max: int, window_seconds: float) -> bool:
     limit = _max_for(scope, default_max)
     now = time.monotonic()
-    bucket = _hits[(scope, key)]
+    bucket = _hits.get((scope, key))
+    if bucket is None:
+        bucket = _hits[(scope, key)]
     _prune(bucket, window_seconds, now)
     if len(bucket) >= limit:
+        if not bucket:
+            # Refused by a zero limit with nothing recorded: do
+            # not leave the empty bucket behind either.
+            _hits.pop((scope, key), None)
         return False
     bucket.append(now)
     return True
