@@ -1778,20 +1778,22 @@ def create_talk(clone_id: int, body: TalkBody, request: Request, user: dict = De
     _require_active(clone)
     conn = db.connect()
     try:
-        # Per-clone count quota: talk lines are unbounded writing
-        # otherwise — one clone could accumulate rows forever.
-        count = conn.execute(
-            "SELECT COUNT(*) AS n FROM talks WHERE clone_id = ?", (clone_id,)
-        ).fetchone()["n"]
-        if count >= max_talks_per_clone():
+        # Per-clone count quota as ONE statement: the count and
+        # the insert are the same operation, so two parallel
+        # writers cannot both pass a count-then-insert check
+        # against the same pre-insert total. rowcount 0 means
+        # the quota refused the row.
+        cur = conn.execute(
+            "INSERT INTO talks (clone_id, user_id, text, language) "
+            "SELECT ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM talks WHERE clone_id = ?) < ?",
+            (clone_id, user["id"], body.text.strip(), body.language,
+             clone_id, max_talks_per_clone()),
+        )
+        if cur.rowcount == 0:
             raise HTTPException(
                 status_code=409,
                 detail=f"Talk line limit reached ({max_talks_per_clone()} per clone). Delete some lines first.",
             )
-        cur = conn.execute(
-            "INSERT INTO talks (clone_id, user_id, text, language) VALUES (?, ?, ?, ?)",
-            (clone_id, user["id"], body.text.strip(), body.language),
-        )
         conn.commit()
         row = conn.execute("SELECT * FROM talks WHERE id = ?", (cur.lastrowid,)).fetchone()
     finally:
@@ -2197,24 +2199,24 @@ def create_memory(clone_id: int, body: MemoryBody, request: Request, user: dict 
     ref_id = _validate_memory(body, clone, user)
     conn = db.connect()
     try:
-        # Per-clone count quota, same reasoning as talk lines.
-        count = conn.execute(
-            "SELECT COUNT(*) AS n FROM memories WHERE clone_id = ?", (clone_id,)
-        ).fetchone()["n"]
-        if count >= max_memories_per_clone():
+        # Per-clone count quota as ONE statement, like talk lines:
+        # the count and the insert are the same operation.
+        cur = conn.execute(
+            "INSERT INTO memories (clone_id, user_id, kind, title, body, question, answer, "
+            "language, event_date, voice_sample_clone_id) "
+            "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? "
+            "WHERE (SELECT COUNT(*) FROM memories WHERE clone_id = ?) < ?",
+            (
+                clone_id, user["id"], body.kind, body.title.strip(), body.body.strip(),
+                body.question.strip(), body.answer.strip(), body.language,
+                body.event_date, ref_id, clone_id, max_memories_per_clone(),
+            ),
+        )
+        if cur.rowcount == 0:
             raise HTTPException(
                 status_code=409,
                 detail=f"Memory limit reached ({max_memories_per_clone()} per clone). Delete some memories first.",
             )
-        cur = conn.execute(
-            "INSERT INTO memories (clone_id, user_id, kind, title, body, question, answer, "
-            "language, event_date, voice_sample_clone_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                clone_id, user["id"], body.kind, body.title.strip(), body.body.strip(),
-                body.question.strip(), body.answer.strip(), body.language,
-                body.event_date, ref_id,
-            ),
-        )
         conn.commit()
         row = conn.execute("SELECT * FROM memories WHERE id = ?", (cur.lastrowid,)).fetchone()
     finally:
@@ -3254,6 +3256,32 @@ def _room_participant(room_id: int, user: dict, check_circle: bool = True):
     return row
 
 
+def _room_for_write(conn, room_id: int, user: dict, *, guest_circle: bool = False):
+    """Re-read a room on the connection that is about to WRITE to
+    it, re-checking the two facts a mutation depends on: the room
+    has not ended, and (for a guest, with guest_circle) the pair
+    is still connected.
+
+    The room endpoints first check these on the row
+    _room_participant read, then open a fresh connection to
+    write — and in between, the other side can end the room or
+    remove the connection. Checking again here, on the write
+    connection, closes that gap: what the write acts on is what
+    the write just saw. Refusals mirror _room_participant's
+    shapes (404 for a guest outside the circle, 409 for an
+    ended room)."""
+    row = conn.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
+    if row is None or user["id"] not in (row["owner_id"], row["guest_id"]):
+        raise HTTPException(status_code=404, detail="Room not found")
+    if guest_circle and user["id"] == row["guest_id"]:
+        link = _connection_between(conn, row["owner_id"], row["guest_id"])
+        if link is None or link["status"] != "accepted":
+            raise HTTPException(status_code=404, detail="Room not found")
+    if row["status"] != "open":
+        raise HTTPException(status_code=409, detail="This room has ended")
+    return row
+
+
 def _room_view(row, user: dict) -> dict:
     conn = db.connect()
     try:
@@ -3562,7 +3590,19 @@ def join_room(room_id: int, body: RoomJoinBody, request: Request, user: dict = D
             raise HTTPException(status_code=403, detail="Safe-word required")
     conn = db.connect()
     try:
-        if row["guest_joined_at"] is None:
+        # Re-check on the write connection: the room may have
+        # ended, or the connection been removed, since the door
+        # checks above ran. The circle refusal keeps join's own
+        # wording (see _room_participant's note on check_circle).
+        fresh = conn.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
+        if fresh is None:
+            raise HTTPException(status_code=404, detail="Room not found")
+        if fresh["status"] != "open":
+            raise HTTPException(status_code=409, detail="This room has ended")
+        link = _connection_between(conn, fresh["owner_id"], user["id"])
+        if link is None or link["status"] != "accepted":
+            raise HTTPException(status_code=403, detail="You are no longer in this person's circle")
+        if fresh["guest_joined_at"] is None:
             conn.execute(
                 "UPDATE rooms SET guest_joined_at = datetime('now'), guest_seen_at = datetime('now') WHERE id = ?",
                 (room_id,),
@@ -3592,6 +3632,10 @@ def room_heartbeat(room_id: int, user: dict = Depends(auth.current_user)):
     column = "owner_seen_at" if row["owner_id"] == user["id"] else "guest_seen_at"
     conn = db.connect()
     try:
+        # Re-check on the write connection (see _room_for_write).
+        fresh = _room_for_write(conn, room_id, user, guest_circle=True)
+        if fresh["guest_id"] == user["id"] and fresh["guest_joined_at"] is None:
+            raise HTTPException(status_code=409, detail="Join the room first")
         conn.execute(f"UPDATE rooms SET {column} = datetime('now') WHERE id = ?", (room_id,))
         conn.commit()
         row = conn.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
@@ -3618,6 +3662,8 @@ def room_speaking(room_id: int, body: SpeakingBody, user: dict = Depends(auth.cu
         raise HTTPException(status_code=409, detail="Join the room first")
     conn = db.connect()
     try:
+        # Re-check on the write connection (see _room_for_write).
+        _room_for_write(conn, room_id, user, guest_circle=True)
         conn.execute(
             "UPDATE rooms SET guest_speaking = ? WHERE id = ?",
             (1 if body.speaking else 0, room_id),
@@ -3737,6 +3783,11 @@ def post_room_event(room_id: int, body: RoomEventBody, request: Request, user: d
         payload = None
     conn = db.connect()
     try:
+        # Re-check on the write connection (see _room_for_write):
+        # the room may have ended, or the guest been removed from
+        # the circle, since the checks above ran. The decisions
+        # below read the fresh row, not the earlier one.
+        fresh = _room_for_write(conn, room_id, user, guest_circle=True)
         event = _append_event(conn, room_id, user["id"], body.kind, body.text,
                               body.language, payload)
         extra = []
@@ -3747,8 +3798,8 @@ def post_room_event(room_id: int, body: RoomEventBody, request: Request, user: d
             # person has the floor: the mood is recorded, but no
             # clone line is appended — the clone must not speak
             # while the guest is talking with the person.
-            if row["mode"] == "clone":
-                ack_text, ack_lang = _mood_ack_for(row, payload["mood"])
+            if fresh["mode"] == "clone":
+                ack_text, ack_lang = _mood_ack_for(fresh, payload["mood"])
                 extra.append(_append_event(conn, room_id, None, "clone", ack_text, ack_lang,
                                            {"reason": "mood", "mood": payload["mood"]}))
         elif body.kind == "showtell":
@@ -3756,10 +3807,10 @@ def post_room_event(room_id: int, body: RoomEventBody, request: Request, user: d
             # recorded and the person answers it themselves; the
             # clone's honest "I can't make it out" line is spoken
             # only while the clone is on.
-            if row["mode"] == "clone":
+            if fresh["mode"] == "clone":
                 extra.append(_append_event(conn, room_id, None, "clone", SHOWTELL_CLONE_LINE,
                                            languages.DEFAULT_LANGUAGE, {"reason": "showtell"}))
-        elif body.kind == "message" and not is_owner and row["copilot_enabled"] and row["mode"] == "clone":
+        elif body.kind == "message" and not is_owner and fresh["copilot_enabled"] and fresh["mode"] == "clone":
             # Co-pilot speaks only while the clone is the one
             # talking: in Take Over ("live") mode the real person
             # has the floor and the clone stays silent. And it
@@ -3844,6 +3895,8 @@ def set_room_copilot(room_id: int, body: CopilotBody, user: dict = Depends(auth.
         raise HTTPException(status_code=409, detail="This room has ended")
     conn = db.connect()
     try:
+        # Re-check on the write connection (see _room_for_write).
+        _room_for_write(conn, room_id, user)
         conn.execute(
             "UPDATE rooms SET copilot_enabled = ? WHERE id = ?",
             (1 if body.enabled else 0, room_id),
@@ -3881,6 +3934,8 @@ def set_room_mode(room_id: int, body: RoomModeBody, user: dict = Depends(auth.cu
     )
     conn = db.connect()
     try:
+        # Re-check on the write connection (see _room_for_write).
+        _room_for_write(conn, room_id, user)
         conn.execute("UPDATE rooms SET mode = ? WHERE id = ?", (body.mode, room_id))
         _append_event(conn, room_id, user["id"], "mode", text, None, {"mode": body.mode})
         conn.commit()
@@ -3923,7 +3978,19 @@ def end_room(room_id: int, user: dict = Depends(auth.current_user)):
     row = _room_participant(room_id, user)
     conn = db.connect()
     try:
-        if row["status"] == "ended":
+        # Re-read on the write connection: the other side may
+        # have ended the room first (then the existing summary is
+        # the answer), or a guest may have been removed from the
+        # circle since the check above (then the room is simply
+        # not theirs to act on — the same 404 as everywhere).
+        fresh = conn.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
+        if fresh is None or user["id"] not in (fresh["owner_id"], fresh["guest_id"]):
+            raise HTTPException(status_code=404, detail="Room not found")
+        if user["id"] == fresh["guest_id"]:
+            link = _connection_between(conn, fresh["owner_id"], fresh["guest_id"])
+            if link is None or link["status"] != "accepted":
+                raise HTTPException(status_code=404, detail="Room not found")
+        if fresh["status"] == "ended":
             existing = conn.execute(
                 "SELECT * FROM room_summaries WHERE room_id = ?", (room_id,)
             ).fetchone()
@@ -3980,9 +4047,10 @@ def list_room_summaries(user: dict = Depends(auth.current_user)):
             # The summary itself is the owner's record of the call
             # (duration, counts, clone) and stays — but a person
             # who has left the circle is no longer identified in
-            # it: their current email and name are redacted from
-            # every field that carried them.
-            item["guest"] = {"id": r["guest_id"], "email": "", "display_name": "Former connection"}
+            # it: their account id, email and name are redacted
+            # from every field that carried them, flat or nested.
+            item["guest"] = {"id": None, "email": "", "display_name": "Former connection"}
+            item["guest_id"] = None
             item["guest_email"] = ""
             item["guest_name"] = "Former connection"
         item["clone_name"] = r["clone_name"]
