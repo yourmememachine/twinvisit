@@ -19,6 +19,7 @@ const state = {
   authMode: "login",
   pendingId: "", // sign-up awaiting its emailed code (page memory only)
   pendingEmail: "",
+  challengeId: "", // sign-in step-up awaiting its emailed code (page memory only)
   mirrorStream: null,
   recorder: null,
   recordedChunks: [],
@@ -125,6 +126,7 @@ function showAuthPanel(panel) {
   $("auth-main").classList.toggle("hidden", panel !== "main");
   $("auth-otp").classList.toggle("hidden", panel !== "otp");
   $("auth-reset").classList.toggle("hidden", panel !== "reset");
+  $("auth-stepup").classList.toggle("hidden", panel !== "stepup");
 }
 
 function setAuthMode(mode) {
@@ -151,6 +153,17 @@ $("auth-submit").addEventListener("click", async () => {
     };
     if (state.authMode === "login") {
       const out = await api("/api/auth/login", { method: "POST", body });
+      if (out.status === "step_up_required") {
+        // The password was right, but the account has seen many
+        // failed attempts: the server wants the emailed code
+        // before it issues a session (see /api/auth/login/verify).
+        state.challengeId = out.challenge_id;
+        $("stepup-email").textContent = out.email;
+        $("stepup-code").value = "";
+        $("stepup-error").textContent = "";
+        showAuthPanel("stepup");
+        return;
+      }
       saveToken(out.token); state.user = out.user;
       onSignedIn();
       return;
@@ -179,6 +192,24 @@ $("otp-verify").addEventListener("click", async () => {
     state.pendingId = ""; state.pendingEmail = "";
     onSignedIn();
   } catch (e) { $("otp-error").textContent = e.message; }
+});
+
+$("stepup-verify").addEventListener("click", async () => {
+  $("stepup-error").textContent = "";
+  try {
+    const out = await api("/api/auth/login/verify", {
+      method: "POST",
+      body: { challenge_id: state.challengeId, code: $("stepup-code").value },
+    });
+    saveToken(out.token); state.user = out.user;
+    state.challengeId = "";
+    onSignedIn();
+  } catch (e) { $("stepup-error").textContent = e.message; }
+});
+
+$("stepup-back").addEventListener("click", () => {
+  state.challengeId = "";
+  showAuthPanel("main");
 });
 
 $("otp-resend").addEventListener("click", async () => {
@@ -255,8 +286,13 @@ $("logout-btn").addEventListener("click", async () => {
 $("delete-account-btn").addEventListener("click", async () => {
   $("account-error").textContent = "";
   if (!confirm("Delete your account, all clones, talk lines and voice sample files? This cannot be undone.")) return;
+  // Deleting an account steps up: the server requires the
+  // account password with the request, so a borrowed unlocked
+  // session cannot delete the account on its own.
+  const pw = prompt("Type your account password to confirm deletion:");
+  if (pw === null) return;
   try {
-    await api("/api/auth/me", { method: "DELETE" });
+    await api("/api/auth/me", { method: "DELETE", body: { password: pw } });
     clearToken(); state.user = null; state.clones = [];
     $("account-bar").classList.add("hidden");
     $("bottom-nav").classList.add("hidden");
@@ -298,7 +334,9 @@ function renderCloneList() {
     del.className = "btn small"; del.textContent = "Delete";
     del.addEventListener("click", async () => {
       if (!confirm("Delete this clone and its saved files?")) return;
-      await api("/api/clones/" + c.id, { method: "DELETE" });
+      const pw = prompt("Type your account password to confirm deleting this clone:");
+      if (pw === null) return;
+      await api("/api/clones/" + c.id, { method: "DELETE", body: { password: pw } });
       if (detailCloneId === c.id) { detailCloneId = null; $("clone-detail").classList.add("hidden"); }
       loadClones().then(renderCloneList);
     });
@@ -504,7 +542,7 @@ let pose = null, poseRunning = false;
 function setupPose(videoEl, canvas) {
   if (typeof Pose === "undefined") return; // tracking library did not load: styled mirror fallback
   try {
-    pose = new Pose({ locateFile: (f) => "https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/" + f });
+    pose = new Pose({ locateFile: (f) => "/vendor/mediapipe-pose/" + f });
     pose.setOptions({ modelComplexity: 0, smoothLandmarks: true });
     pose.onResults((results) => {
       state.poseLandmarks = results.poseLandmarks || null;
@@ -1169,6 +1207,10 @@ $("cap-add").addEventListener("click", async () => {
     language: $("cap-language").value,
     deliver_at: when,
     tz_offset_minutes: -new Date().getTimezoneOffset(),
+    // The browser's own IANA zone, so a "9:00 on her birthday"
+    // capsule stays 9:00 local across a daylight-saving change;
+    // the fixed offset rides along for older servers.
+    tz_name: Intl.DateTimeFormat().resolvedOptions().timeZone || null,
   };
   try {
     await api("/api/clones/" + detailCloneId + "/capsules", { method: "POST", body });
@@ -1239,7 +1281,11 @@ $("vault-attest").addEventListener("click", async () => {
 $("vault-export").addEventListener("click", async () => {
   $("export-error").textContent = "";
   try {
-    const data = await api("/api/vault/export");
+    // The export is the whole account in one file: the server
+    // requires the account password with the request.
+    const pw = prompt("Type your account password to download your vault export:");
+    if (pw === null) return;
+    const data = await api("/api/vault/export", { method: "POST", body: { password: pw } });
     const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
     const a = document.createElement("a");
     a.href = url; a.download = "twinvisit-vault.json"; a.click();
@@ -1898,6 +1944,7 @@ $("ci-add").addEventListener("click", async () => {
         weekday: Number($("ci-weekday").value),
         local_time: $("ci-time").value,
         tz_offset_minutes: -new Date().getTimezoneOffset(),
+        tz_name: Intl.DateTimeFormat().resolvedOptions().timeZone || null,
         template_text: $("ci-text").value,
         language: $("ci-language").value,
       },

@@ -257,13 +257,20 @@ async def security_headers(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
+    # HSTS: once a browser has seen this app over HTTPS, it
+    # refuses plain HTTP for a year. (On a plain-HTTP local test
+    # copy the header is simply ignored by browsers.)
+    response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
-        "script-src 'self' https://cdn.jsdelivr.net; "
+        # The pose-tracking library is vendored under /vendor
+        # (pinned version, SRI-checked at the script tag): no
+        # third-party host is a script or connection source.
+        "script-src 'self'; "
         "style-src 'self'; "
         "img-src 'self' data: blob:; "
         "media-src 'self' blob:; "
-        "connect-src 'self' https://cdn.jsdelivr.net blob:; "
+        "connect-src 'self' blob:; "
         "worker-src 'self' blob:; "
         "object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
     )
@@ -3789,7 +3796,22 @@ def delete_checkin(checkin_id: int, user: dict = Depends(auth.current_user)):
 
 @app.get("/health")
 def health():
-    return {"ok": True, "app": "TwinVisit"}
+    # The health check proves the app can reach its database,
+    # not just that the process is up: a server whose data file
+    # is gone or locked is not healthy, and says so (503).
+    try:
+        conn = db.connect()
+        try:
+            conn.execute("SELECT 1").fetchone()
+        finally:
+            conn.close()
+    except Exception:
+        return Response(
+            json.dumps({"ok": False, "app": "TwinVisit", "db": "unreachable"}),
+            status_code=503,
+            media_type="application/json",
+        )
+    return {"ok": True, "app": "TwinVisit", "db": "ok"}
 
 
 app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")

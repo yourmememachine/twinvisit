@@ -1,0 +1,12 @@
+MediaPipe Pose, version 0.5.1675469404 (the @mediapipe/pose
+package), vendored here so the app is fully self-hosted: the
+browser loads the tracking library, its WebAssembly binaries and
+the lite/full landmark models from this server only, and no
+third-party host sees the request.
+
+Licensed under the Apache License, Version 2.0 — see LICENSE.txt
+in this folder for the full text.
+
+pose_landmark_heavy.tflite is not vendored: the app runs the
+tracker at model complexity 0 (lite), and the full model is
+included for completeness of the mid setting.

@@ -55,9 +55,11 @@ Home on the web (not yet purchased): twinvisit.com — see DEPLOY.md.
   sample under a server-generated filename.
 - **Mirror Mode** — live split screen, You | Your Clone, using the
   device camera. The clone side is a flipped, styled mirror of your
-  feed. When the pose-tracking library loads from its CDN (pinned
-  version, integrity-checked), a skeleton of dots follows you on the
-  clone side; if it does not load, the styled mirror still works.
+  feed. The pose-tracking library is bundled with the app under
+  `static/vendor/` (pinned version, integrity-checked, loaded
+  from this server only), and when it loads, a skeleton of dots
+  follows you on the clone side; if it does not load, the styled
+  mirror still works.
   Session recordings are drawn frame by frame from the clone view —
   clone feed, pose dots and the "TwinVisit" watermark are painted
   onto a canvas and the canvas is recorded — so the downloaded file
@@ -149,7 +151,7 @@ Home on the web (not yet purchased): twinvisit.com — see DEPLOY.md.
   video call, and the app says so. The clone panel reuses the
   Mirror view (the same painted-canvas watermark path serves
   anything recordable) and carries a permanent "AI Twin" badge.
-- **Lobby confirmations (dual-party verification)** — before the
+- **Lobby confirmations (dual-party confirmation)** — before the
   first room between a guest and a clone, the owner records "this
   is my clone" and the guest records "I understand I am talking
   with an AI twin", each timestamped, once per (clone, guest)
@@ -257,8 +259,9 @@ Home on the web (not yet purchased): twinvisit.com — see DEPLOY.md.
   email that has no account answers "no account with that email",
   the same documented trade-off as sign-up's 409. There is no way
   to list, search or browse accounts.
-- Pose tracking loads from a public CDN at runtime. Offline, Mirror
-  Mode falls back to the styled mirror feed.
+- Pose tracking is bundled with the app (see `static/vendor/`);
+  if its files fail to load, Mirror Mode falls back to the styled
+  mirror feed.
 - This is a local-first build: one server process, one SQLite file,
   one uploads folder. It is ready to run and to demo, and DEPLOY.md
   describes the path to a public host.
@@ -293,7 +296,37 @@ Home on the web (not yet purchased): twinvisit.com — see DEPLOY.md.
   15 minutes across all sources**, a last resort set far above
   any plausible load for one host rather than a normal-path
   limit. (Registration is bounded the same way: a global cap of
-  200 accounts per hour.)
+  200 accounts per hour.) The per-source limits count failures
+  only — successful sign-ins are free.
+- **Distributed guessing steps up, never locks out.** Pair
+  counters cannot see an attacker who rotates source addresses,
+  so failed attempts also feed a cross-source counter per
+  account (25 failures per hour across all sources). Past it, a
+  correct password no longer issues a session directly: the
+  owner must type a 6-digit code emailed to the account address
+  (the sign-in step-up, `POST /api/auth/login/verify`). It is a
+  challenge the owner can always pass — not a lockout an
+  attacker can aim at them — and completing it clears the
+  counter. Reset codes carry the matching defence: failed tries
+  are capped per account across all codes (25 per 24 hours), not
+  just per code.
+- **Password quality.** Sign-up, password reset and password
+  change refuse any password on a bundled list of ~12,500 common
+  passwords harvested from published breach corpora
+  (`app/common_passwords.txt`).
+- **Destructive actions step up.** Deleting the account,
+  deleting a clone and downloading the vault export each require
+  the account password in the request, on top of the session —
+  a borrowed unlocked session cannot do irreversible damage
+  alone. Signed-in owners can also list their sessions, revoke
+  any one of them, or revoke all but the current one, and change
+  their password (which invalidates every other session).
+- **Consent ledger.** Clone creation and activation append to an
+  append-only `consent_events` table: the clone, the account, the
+  event kind, the source address and a keyed hash of the consent
+  phrase (never the phrase itself). No endpoint edits the ledger;
+  an account deletion erases the owner's rows with the rest of
+  their data.
 - **Deletion inside the database file.** The database runs with
   SQLite `secure_delete` on, so deleted rows are zeroed instead of
   left readable in free pages, and account/clone deletions are

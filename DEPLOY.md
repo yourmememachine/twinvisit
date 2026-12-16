@@ -151,7 +151,10 @@ In every mode a code is never returned by the API or shown in the
 app; it only ever travels by email (or into the server's own log
 in log mode). `TWINVISIT_MAIL_MODE=smtp|log|capture` can force a
 mode (`capture` exists only for the automated tests, which never
-touch the network).
+touch the network — and capture is honoured only when
+`TWINVISIT_ALLOW_CAPTURE=1` is also set, so the mode name alone
+can never switch a real deployment into parking live codes in
+memory).
 
 **Code-hash secret.** Stored code hashes are HMAC-SHA256 keyed by
 a server secret. Set `TWINVISIT_OTP_SECRET` to a long random value
