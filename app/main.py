@@ -3594,6 +3594,36 @@ def create_room(body: RoomCreateBody, request: Request, user: dict = Depends(aut
     _require_confirmed(body.clone_id, body.guest_id)
     conn = db.connect()
     try:
+        # Both gates are re-verified HERE, on the connection that
+        # writes the room: the checks above ran on connections
+        # that have since closed, and a connection removed — or a
+        # lobby confirmation withdrawn — in between must not slip
+        # a room through on a stale read. The refusals are the
+        # same ones the pre-checks give.
+        link = _connection_between(conn, user["id"], body.guest_id)
+        if link is None or link["status"] != "accepted":
+            raise HTTPException(status_code=422, detail="That person cannot be added")
+        confirm = conn.execute(
+            "SELECT owner_confirmed_at, guest_confirmed_at FROM room_confirms "
+            "WHERE clone_id = ? AND guest_id = ?",
+            (body.clone_id, body.guest_id),
+        ).fetchone()
+        if (
+            confirm is None
+            or not confirm["owner_confirmed_at"]
+            or not confirm["guest_confirmed_at"]
+        ):
+            missing = []
+            if confirm is None or not confirm["owner_confirmed_at"]:
+                missing.append("the owner has not confirmed this is their clone")
+            if confirm is None or not confirm["guest_confirmed_at"]:
+                missing.append(
+                    "the guest has not confirmed they understand they are talking with an AI twin"
+                )
+            raise HTTPException(
+                status_code=409,
+                detail="Lobby confirmations are not complete: " + "; ".join(missing),
+            )
         cur = conn.execute(
             "INSERT INTO rooms (owner_id, guest_id, clone_id, owner_seen_at) "
             "VALUES (?, ?, ?, datetime('now'))",
