@@ -2769,11 +2769,30 @@ def patch_capsule(capsule_id: int, body: CapsulePatch, user: dict = Depends(auth
         offset = updates.get("tz_offset_minutes", capsule["tz_offset_minutes"])
         zone = updates.get("tz_name", capsule.get("tz_name"))
         raw = updates.get("deliver_at")
-        if raw is not None:
-            when = _parse_deliver_at(raw, offset, zone)
-            if when <= datetime.now(timezone.utc):
-                raise HTTPException(status_code=422, detail="Delivery time must be in the future")
-            updates["deliver_at_utc"] = _fmt_utc(when)
+        if raw is None:
+            # A timezone-only change: the moment the owner picked
+            # is a wall-clock time ("9:00 on her birthday"), so the
+            # stored UTC instant must move with the zone instead of
+            # staying pinned to the old zone's reading of it. Read
+            # the wall time back out of the stored instant in the
+            # OLD zone (or the old fixed offset), then let the
+            # parse below read it in the new one — the same code
+            # path a fresh deliver_at takes, gap rule included.
+            stored = datetime.strptime(
+                capsule["deliver_at_utc"], "%Y-%m-%d %H:%M:%S"
+            ).replace(tzinfo=timezone.utc)
+            old_zone = capsule.get("tz_name")
+            if old_zone:
+                wall = stored.astimezone(ZoneInfo(old_zone))
+            else:
+                wall = stored.astimezone(
+                    timezone(timedelta(minutes=capsule["tz_offset_minutes"]))
+                )
+            raw = wall.strftime("%Y-%m-%dT%H:%M:%S")
+        when = _parse_deliver_at(raw, offset, zone)
+        if when <= datetime.now(timezone.utc):
+            raise HTTPException(status_code=422, detail="Delivery time must be in the future")
+        updates["deliver_at_utc"] = _fmt_utc(when)
         updates.pop("deliver_at", None)
     if "text" in updates:
         updates["text"] = updates["text"].strip()
