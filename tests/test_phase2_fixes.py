@@ -393,8 +393,9 @@ def test_password_change_and_account_delete_send_notices(client):
     assert done.status_code == 200, done.text
     subjects = [n["subject"] for n in _notices_for("a@example.com")]
     assert "Your TwinVisit password was changed" in subjects
-    # Deletion: the notice is sent before the account row goes,
-    # so it is in the outbox even though the account is gone.
+    # Deletion: the notice is sent once the deletion has
+    # committed, to the address captured beforehand, so it is in
+    # the outbox even though the account is gone.
     gone = client.request("DELETE", "/api/auth/me",
                           json={"password": "An0ther!Pass-7"}, headers=_h(tok))
     assert gone.status_code == 200, gone.text
