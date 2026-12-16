@@ -38,6 +38,7 @@ from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, 
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
+from starlette.concurrency import run_in_threadpool
 
 from . import auth, db, languages, mailer, otp, passwords, phrases, ratelimit, segments
 
@@ -1643,6 +1644,66 @@ def delete_clone(
     return {"ok": True}
 
 
+def _store_voice_sample(clone: dict, user: dict, client_key: str, data: bytes, suffix: str):
+    """The locked half of a voice-sample upload: quota check,
+    atomic file write and the database update, under one lock so
+    parallel uploads cannot each pass the quota check against
+    the same pre-write total (the supported deployment is one
+    process). All of it is blocking file and database work, so
+    the async endpoint runs this in a thread rather than
+    stalling the event loop with it."""
+    clone_id = clone["id"]
+    with _sample_quota_lock:
+        existing = 0
+        if clone.get("voice_sample_path") and Path(clone["voice_sample_path"]).exists():
+            existing = Path(clone["voice_sample_path"]).stat().st_size
+        projected = db.user_upload_bytes(user["id"]) - existing + len(data)
+        if projected > max_sample_bytes_per_user():
+            raise HTTPException(status_code=413, detail="Voice sample storage limit for this account reached")
+        folder = db.uploads_dir(user["id"], clone_id)
+        target = folder / f"sample{suffix}"  # server-generated name only
+        # Atomic replacement: the new sample is written to a temp
+        # file in the same folder and renamed over the target, so
+        # the stored path never points at a missing or half-written
+        # file — a crash mid-write leaves the OLD sample intact.
+        # Only after the rename are the other files (the previous
+        # sample under a different suffix, any stray temp) removed.
+        tmp = folder / f".sample-{secrets.token_hex(6)}.tmp"
+        tmp.write_bytes(bytes(data))
+        os.replace(tmp, target)
+        for old in folder.iterdir():
+            if old != target:
+                old.unlink()
+        conn = db.connect()
+        try:
+            # This upload is the ONLY path that activates a clone:
+            # there is deliberately no text-only consent endpoint,
+            # because the phrase is shown to the owner (they read it
+            # aloud), so typing it back would prove nothing. The
+            # first consent timestamp stands — re-recording a sample
+            # later must not rewrite when consent was first given.
+            conn.execute(
+                "UPDATE clones SET voice_sample_path = ?, voice_sample_name = ?, "
+                "status = 'active', "
+                "consent_confirmed_at = COALESCE(consent_confirmed_at, datetime('now')) "
+                "WHERE id = ?",
+                (str(target), target.name, clone_id),
+            )
+            # The activation joins the consent ledger (append-only;
+            # the phrase is recorded as its keyed hash only).
+            conn.execute(
+                "INSERT INTO consent_events (clone_id, user_id, kind, phrase_hash, client_ip) "
+                "VALUES (?, ?, 'activated', ?, ?)",
+                (clone_id, user["id"], otp.phrase_hash(clone_id, clone["consent_phrase"]),
+                 client_key),
+            )
+            conn.commit()
+            row = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
+        finally:
+            conn.close()
+    return row
+
+
 @app.post("/api/clones/{clone_id}/voice-sample")
 async def upload_voice_sample(
     clone_id: int,
@@ -1692,59 +1753,12 @@ async def upload_voice_sample(
     if sniffed is None:
         raise HTTPException(status_code=422, detail="That recording is not recognisable audio")
     suffix, _media = sniffed
-    # Per-user storage quota: replacing this clone's sample does not
-    # count its current bytes against the user twice. The quota
-    # check, the file write and the row update run under one lock so
-    # parallel uploads cannot each pass the check against the same
-    # pre-write total (the supported deployment is one process).
-    with _sample_quota_lock:
-        existing = 0
-        if clone.get("voice_sample_path") and Path(clone["voice_sample_path"]).exists():
-            existing = Path(clone["voice_sample_path"]).stat().st_size
-        projected = db.user_upload_bytes(user["id"]) - existing + len(data)
-        if projected > max_sample_bytes_per_user():
-            raise HTTPException(status_code=413, detail="Voice sample storage limit for this account reached")
-        folder = db.uploads_dir(user["id"], clone_id)
-        target = folder / f"sample{suffix}"  # server-generated name only
-        # Atomic replacement: the new sample is written to a temp
-        # file in the same folder and renamed over the target, so
-        # the stored path never points at a missing or half-written
-        # file — a crash mid-write leaves the OLD sample intact.
-        # Only after the rename are the other files (the previous
-        # sample under a different suffix, any stray temp) removed.
-        tmp = folder / f".sample-{secrets.token_hex(6)}.tmp"
-        tmp.write_bytes(bytes(data))
-        os.replace(tmp, target)
-        for old in folder.iterdir():
-            if old != target:
-                old.unlink()
-        conn = db.connect()
-        try:
-            # This upload is the ONLY path that activates a clone:
-            # there is deliberately no text-only consent endpoint,
-            # because the phrase is shown to the owner (they read it
-            # aloud), so typing it back would prove nothing. The
-            # first consent timestamp stands — re-recording a sample
-            # later must not rewrite when consent was first given.
-            conn.execute(
-                "UPDATE clones SET voice_sample_path = ?, voice_sample_name = ?, "
-                "status = 'active', "
-                "consent_confirmed_at = COALESCE(consent_confirmed_at, datetime('now')) "
-                "WHERE id = ?",
-                (str(target), target.name, clone_id),
-            )
-            # The activation joins the consent ledger (append-only;
-            # the phrase is recorded as its keyed hash only).
-            conn.execute(
-                "INSERT INTO consent_events (clone_id, user_id, kind, phrase_hash, client_ip) "
-                "VALUES (?, ?, 'activated', ?, ?)",
-                (clone_id, user["id"], otp.phrase_hash(clone_id, clone["consent_phrase"]),
-                 _client_key(request)),
-            )
-            conn.commit()
-            row = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
-        finally:
-            conn.close()
+    # The streaming read above is async; the storage half (quota
+    # check, file write, database update, all under the quota
+    # lock) is blocking work, so it runs in a thread.
+    row = await run_in_threadpool(
+        _store_voice_sample, clone, user, _client_key(request), bytes(data), suffix
+    )
     return _clone_dict(row)
 
 
