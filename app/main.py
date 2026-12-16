@@ -125,6 +125,15 @@ def _assert_one_worker() -> None:
 @asynccontextmanager
 async def _lifespan(_app):
     _assert_one_worker()
+    if mailer.mode() == "unconfigured":
+        # Loud on purpose: with no SMTP and no explicitly chosen
+        # log mode, sign-up and reset codes cannot be delivered at
+        # all, and every such request will fail until it is fixed.
+        _log.error(
+            "EMAIL DELIVERY IS NOT CONFIGURED: set SMTP_HOST for real "
+            "delivery, or TWINVISIT_MAIL_MODE=log for a local test copy. "
+            "Sign-up and password-reset codes cannot be sent until then."
+        )
     db.init_db()
     yield
 
@@ -139,6 +148,11 @@ app = FastAPI(title="TwinVisit", lifespan=_lifespan, docs_url=None, redoc_url=No
 # the body is parsed or spooled anywhere.
 _JSON_BODY_LIMIT = 64 * 1024
 _SAMPLE_BODY_LIMIT = 6 * 1024 * 1024
+
+
+class _BodyTooLarge(Exception):
+    """Internal signal: a streamed (chunked) request body crossed
+    the size limit mid-read. The middleware turns it into a 413."""
 
 
 class _RequestSizeLimitMiddleware:
@@ -158,31 +172,61 @@ class _RequestSizeLimitMiddleware:
         headers = dict(scope.get("headers") or [])
         declared = headers.get(b"content-length", b"")
         if declared.isdigit() and int(declared) > limit:
-            body = b'{"detail":"Request body too large"}'
-            await send(
-                {
-                    "type": "http.response.start",
-                    "status": 413,
-                    "headers": [
-                        (b"content-type", b"application/json"),
-                        (b"content-length", str(len(body)).encode()),
-                    ],
-                }
-            )
-            await send({"type": "http.response.body", "body": body})
-            return
+            return await self._too_large(send)
         counted = 0
+        state = {"overflow": False, "started": False, "answered_413": False}
 
         async def counting_receive():
             nonlocal counted
+            if state["overflow"]:
+                raise _BodyTooLarge()
             message = await receive()
             if message["type"] == "http.request":
                 counted += len(message.get("body", b""))
                 if counted > limit:
-                    raise RuntimeError("request body too large")
+                    # Chunked bodies carry no length to check up
+                    # front; refuse with a real 413 (below) instead
+                    # of blowing up the connection.
+                    state["overflow"] = True
+                    raise _BodyTooLarge()
             return message
 
-        return await self.app(scope, counting_receive, send)
+        async def tracking_send(message):
+            if state["overflow"]:
+                # The app may swallow the signal and try to answer
+                # anyway (a body-parse 400, typically): whatever it
+                # sends is replaced by the one honest answer, 413.
+                if not state["answered_413"]:
+                    state["answered_413"] = True
+                    await self._too_large(send)
+                return
+            if message["type"] == "http.response.start":
+                state["started"] = True
+            await send(message)
+
+        try:
+            return await self.app(scope, counting_receive, tracking_send)
+        except _BodyTooLarge:
+            if not state["started"] and not state["answered_413"]:
+                return await self._too_large(send)
+            if state["answered_413"]:
+                return
+            raise
+
+    @staticmethod
+    async def _too_large(send):
+        body = b'{"detail":"Request body too large"}'
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 413,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode()),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})
 
 
 app.add_middleware(_RequestSizeLimitMiddleware)
@@ -213,18 +257,28 @@ async def security_headers(request: Request, call_next):
 # ---------- request bodies ----------
 
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+# Long-text variant: newline and tab are legitimate inside a
+# story, a letter or a talk line, so only those two are let
+# through; every other control character (CR included) is refused.
+_CONTROL_CHARS_MULTILINE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
-def _clean_text(value, strip=False):
-    """Reject control characters (NUL, CR/LF, escapes) in user text.
+def _clean_text(value, strip=False, multiline=False):
+    """Reject control characters in user text.
 
     Stored values flow into pages, downloads and the talk-line
-    export; a newline in a talk line could forge export entries and
-    a NUL byte corrupts downstream handling, so C0/DEL characters
-    are refused at the door instead of stored.
+    export; a NUL byte corrupts downstream handling and stray
+    control characters have no place in stored text, so C0/DEL
+    characters are refused at the door instead of stored. Fields
+    that hold long text (stories, memories, capsule letters, talk
+    lines) pass multiline=True: paragraph breaks and tabs are part
+    of writing, and only those two characters are excused. Short
+    fields — names, emails, single-line labels — stay strictly
+    single-line.
     """
     if isinstance(value, str):
-        if _CONTROL_CHARS.search(value):
+        pattern = _CONTROL_CHARS_MULTILINE if multiline else _CONTROL_CHARS
+        if pattern.search(value):
             raise ValueError("Text contains control characters")
         if strip:
             value = value.strip()
@@ -341,15 +395,6 @@ class ClonePatch(BaseModel):
         return _require_non_blank(_clean_text(v, strip=True)) if v is not None else v
 
 
-class ConsentBody(BaseModel):
-    phrase: str = Field(max_length=200)
-
-    @field_validator("phrase")
-    @classmethod
-    def _clean(cls, v):
-        return _clean_text(v)
-
-
 class TalkBody(BaseModel):
     text: str = Field(min_length=1, max_length=500)
     # The language the clone speaks this line in, as a BCP-47 code
@@ -360,7 +405,7 @@ class TalkBody(BaseModel):
     @field_validator("text")
     @classmethod
     def _clean(cls, v):
-        return _require_non_blank(_clean_text(v, strip=True))
+        return _require_non_blank(_clean_text(v, strip=True, multiline=True))
 
     @field_validator("language")
     @classmethod
@@ -377,17 +422,63 @@ def _client_key(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+_EMAIL_LOCAL_OK = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$")
+_EMAIL_LABEL_OK = re.compile(r"^[A-Za-z0-9-]+$")
+
+
+def _valid_email(value) -> bool:
+    """Strict single-address check for every path that accepts an
+    email. Exactly one "@", no spaces, commas or control characters
+    anywhere (a comma would let one submitted string name several
+    recipients), a non-empty local part, and a domain of real
+    labels with at least one dot. Deliberately narrower than the
+    full RFC: an address TwinVisit cannot write to in this shape is
+    refused at the door instead of failing later — or worse,
+    delivering somewhere unintended."""
+    if not isinstance(value, str):
+        return False
+    email = value.strip()
+    if not email or len(email) > 254 or email.count("@") != 1:
+        return False
+    if any(ch.isspace() or ch in ",;<>" for ch in email):
+        return False
+    if _CONTROL_CHARS.search(email):
+        return False
+    local, domain = email.split("@")
+    if not local or len(local) > 64 or not _EMAIL_LOCAL_OK.match(local):
+        return False
+    if local.startswith(".") or local.endswith(".") or ".." in local:
+        return False
+    labels = domain.split(".")
+    if len(labels) < 2:
+        return False
+    for label in labels:
+        if not label or len(label) > 63 or not _EMAIL_LABEL_OK.match(label):
+            return False
+        if label.startswith("-") or label.endswith("-"):
+            return False
+    return True
+
+
 def _rate(scope: str, key: str, default_max: int, window_seconds: float) -> None:
     if not ratelimit.allow(scope, key, default_max, window_seconds):
         raise HTTPException(status_code=429, detail="Too many attempts. Please wait and try again.")
 
 
-def _clone_dict(row) -> dict:
+def _clone_dict(row, viewer_id: int | None = None) -> dict:
     item = dict(row)
     item["has_voice_sample"] = bool(item.pop("voice_sample_path", None))
     # The safe-word itself is never exposed — only whether one is set.
     item["safe_word_set"] = bool(item.pop("safe_word_hash", None))
     item["share_memory"] = bool(item.get("share_memory", 0))
+    if viewer_id is not None and viewer_id != item.get("user_id"):
+        # A non-owner's view (the shared-clones list is the one such
+        # surface) never carries the consent phrase or the stored
+        # sample's filename. The phrase is the owner's to read aloud
+        # into their own recording; in anyone else's hands it is
+        # just a secret leaked for no reason.
+        item.pop("consent_phrase", None)
+        item.pop("voice_sample_name", None)
     return item
 
 
@@ -434,6 +525,24 @@ def _issue_code(conn, table: str, row_id: int, now: float) -> str:
     return code
 
 
+def _record_code_failure(conn, table: str, row_id: int) -> None:
+    """Count one wrong code try, atomically.
+
+    The increment is a single UPDATE (attempts = attempts + 1), so
+    the database — not a value read into Python earlier — does the
+    counting: parallel guesses each move the counter exactly once
+    and cannot slip past the cap in a read-modify-write gap. When
+    the counter reaches the cap the row is deleted in the same
+    transaction, which is what "the fifth wrong try kills the code"
+    means for both flows. `table` is only ever one of the two
+    internal OTP table names."""
+    conn.execute(f"UPDATE {table} SET attempts = attempts + 1 WHERE id = ?", (row_id,))
+    row = conn.execute(f"SELECT attempts FROM {table} WHERE id = ?", (row_id,)).fetchone()
+    if row is not None and row["attempts"] >= otp.max_attempts():
+        conn.execute(f"DELETE FROM {table} WHERE id = ?", (row_id,))
+    conn.commit()
+
+
 @app.post("/api/auth/register", status_code=201)
 def register(body: RegisterBody, request: Request):
     """Sign-up step 1: validate, hold a PENDING registration, and
@@ -447,7 +556,7 @@ def register(body: RegisterBody, request: Request):
     _rate("register_global", "all", 200, 3600)
     email = body.email.strip().lower()
     _rate("register_email", email, 5, 3600)
-    if "@" not in email or "." not in email:
+    if not _valid_email(email):
         raise HTTPException(status_code=422, detail="Enter a valid email")
     if not body.age_confirmed:
         raise HTTPException(
@@ -528,16 +637,10 @@ def register_verify(body: RegisterVerifyBody, request: Request):
                 detail="That code has expired. Ask for a new code and try again.",
             )
         if not otp.code_matches("pending_registrations", row["id"], body.code, row["code_hash"]):
-            attempts = row["attempts"] + 1
-            if attempts >= otp.max_attempts():
-                # Fifth wrong try: the pending registration is dead.
-                conn.execute("DELETE FROM pending_registrations WHERE id = ?", (row["id"],))
-            else:
-                conn.execute(
-                    "UPDATE pending_registrations SET attempts = ? WHERE id = ?",
-                    (attempts, row["id"]),
-                )
-            conn.commit()
+            # Atomic increment-and-maybe-kill (see the helper): a
+            # read-modify-write here let parallel guesses each see
+            # the same count and exceed the cap together.
+            _record_code_failure(conn, "pending_registrations", row["id"])
             raise HTTPException(status_code=400, detail=_CODE_WRONG)
         try:
             cur = conn.execute(
@@ -619,7 +722,7 @@ def password_reset_request(body: ResetRequestBody, request: Request):
     try:
         _cleanup_otp_rows(conn, now)
         user = None
-        if "@" in email and "." in email:
+        if _valid_email(email):
             user = conn.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
         if user is not None:
             existing = conn.execute(
@@ -681,15 +784,8 @@ def password_reset_verify(body: ResetVerifyBody, request: Request):
         )
         if ok and not otp.code_matches("password_resets", row["id"], body.code, row["code_hash"]):
             ok = False
-            attempts = row["attempts"] + 1
-            if attempts >= otp.max_attempts():
-                conn.execute("DELETE FROM password_resets WHERE id = ?", (row["id"],))
-            else:
-                conn.execute(
-                    "UPDATE password_resets SET attempts = ? WHERE id = ?",
-                    (attempts, row["id"]),
-                )
-            conn.commit()
+            # Same atomic counting as sign-up (see the helper).
+            _record_code_failure(conn, "password_resets", row["id"])
         if not ok:
             raise HTTPException(status_code=400, detail=_RESET_FAILED)
         conn.execute(
@@ -709,16 +805,31 @@ def password_reset_verify(body: ResetVerifyBody, request: Request):
 @app.post("/api/auth/login")
 def login(body: LoginBody, request: Request):
     email = body.email.strip().lower()
-    _rate("login_ip", _client_key(request), 20, 900)
-    # Global backstop — also the CPU bound. Every login attempt costs
-    # one PBKDF2 verification (~0.25s of CPU at 600k rounds, paid on
-    # the unknown-email path too, for timing equalisation), so an
-    # uncapped login route would be a CPU-exhaustion lever. 300
-    # attempts per 15 minutes across ALL sources caps that at about
-    # 75 CPU-seconds per window (~8% of one core) no matter how the
-    # per-IP keys are multiplied. See "Security notes" in README.md.
-    _rate("login_global", "all", 300, 900)
-    _rate("login_account", email, 10, 900)
+    ip = _client_key(request)
+    _rate("login_ip", ip, 20, 900)
+    # Global backstop — a last resort, not a normal-path limit. It
+    # exists because every login attempt costs one PBKDF2
+    # verification (~0.25s of CPU at 600k rounds, paid on the
+    # unknown-email path too, for timing equalisation), so a truly
+    # uncapped login route would be a CPU-exhaustion lever. It is
+    # set far above any plausible legitimate load for one host
+    # (3,000 attempts per 15 minutes); the operative throttles are
+    # the per-source cap above and the failure counter below.
+    _rate("login_global", "all", 3000, 900)
+    # Failure throttling is keyed by (account, source) pair and fed
+    # ONLY by failed attempts. The earlier shape — every attempt
+    # counted against the account alone — let anyone who knew an
+    # email lock its owner out of signing in from anywhere by
+    # burning the account's allowance from one address. A pair
+    # counter means failures from one source can only slow that
+    # same source down; the owner signing in from their usual
+    # address is never blocked by someone else's guessing, and a
+    # successful sign-in costs no allowance at all.
+    pair = f"{email}|{ip}"
+    if ratelimit.hits("login_account", pair, 900) >= ratelimit.limit_for("login_account", 10):
+        raise HTTPException(
+            status_code=429, detail="Too many attempts. Please wait and try again."
+        )
     conn = db.connect()
     try:
         row = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
@@ -727,8 +838,10 @@ def login(body: LoginBody, request: Request):
     if row is None:
         # Equalise timing with the wrong-password path (see auth).
         auth.verify_password(body.password, auth.DUMMY_HASH)
+        ratelimit.note("login_account", pair)
         raise HTTPException(status_code=401, detail="Email or password is wrong")
     if not auth.verify_password(body.password, row["password_hash"]):
+        ratelimit.note("login_account", pair)
         raise HTTPException(status_code=401, detail="Email or password is wrong")
     token = auth.create_session(row["id"])
     return {"token": token, "user": {"id": row["id"], "email": row["email"], "display_name": row["display_name"]}}
@@ -748,63 +861,108 @@ def logout(token: str = Depends(auth.bearer_token), user: dict = Depends(auth.cu
 
 @app.delete("/api/auth/me")
 def delete_account(user: dict = Depends(auth.current_user)):
-    """Delete the whole account: every row and every stored file."""
+    """Delete the whole account: every row of the deleter's own,
+    and every stored file.
+
+    Rows shared with other people are handled by ownership, not by
+    presence: the deleter's own records go entirely, but a record
+    that belongs to someone else is never erased by this delete —
+    a capsule another person wrote stays in their outbox history,
+    a room they own (and its summary) stays in their records. The
+    deleter's place inside those records is anonymised instead:
+    references to the deleter are pointed at one placeholder
+    account created for the purpose (a "Deleted account" shell
+    with a random, unusable address and no sign-in), purely
+    because the schema's foreign keys need a row to point at. The
+    deleter's participation rows — deliveries, conversation
+    passes, lobby confirmations, connections, authorship of their
+    room messages — are removed or cleared outright.
+    """
     folder = db.data_dir() / "uploads" / f"user_{user['id']}"
     conn = db.connect()
     try:
+        cur = conn.execute(
+            "INSERT INTO users (email, display_name, password_hash) VALUES (?, ?, ?)",
+            (
+                f"deleted-{secrets.token_hex(8)}@deleted.invalid",
+                "Deleted account",
+                "deleted-account-no-login",
+            ),
+        )
+        gone = cur.lastrowid
+        uid = user["id"]
+        # The deleter's own rooms, with their events and summaries.
         conn.execute(
             "DELETE FROM room_events WHERE room_id IN "
-            "(SELECT id FROM rooms WHERE owner_id = ? OR guest_id = ?)",
-            (user["id"], user["id"]),
+            "(SELECT id FROM rooms WHERE owner_id = ?)",
+            (uid,),
         )
         conn.execute(
-            "DELETE FROM room_summaries WHERE owner_id = ? OR guest_id = ?",
-            (user["id"], user["id"]),
+            "DELETE FROM room_summaries WHERE owner_id = ? OR room_id IN "
+            "(SELECT id FROM rooms WHERE owner_id = ?)",
+            (uid, uid),
         )
-        conn.execute("DELETE FROM rooms WHERE owner_id = ? OR guest_id = ?", (user["id"], user["id"]))
+        conn.execute("DELETE FROM rooms WHERE owner_id = ?", (uid,))
+        # Other people's records keep standing; the deleter's name
+        # inside them is replaced by the placeholder.
+        conn.execute("UPDATE rooms SET guest_id = ? WHERE guest_id = ?", (gone, uid))
+        conn.execute("UPDATE rooms SET ended_by = NULL WHERE ended_by = ?", (uid,))
         conn.execute(
-            "DELETE FROM room_confirms WHERE guest_id = ? OR clone_id IN "
-            "(SELECT id FROM clones WHERE user_id = ?)",
-            (user["id"], user["id"]),
+            "UPDATE room_summaries SET guest_id = ? WHERE guest_id = ?", (gone, uid)
         )
         conn.execute(
-            "DELETE FROM checkins WHERE owner_id = ? OR recipient_id = ?",
-            (user["id"], user["id"]),
+            "UPDATE room_summaries SET ended_by = NULL WHERE ended_by = ?", (uid,)
         )
         conn.execute(
-            "DELETE FROM capsule_deliveries WHERE user_id = ? OR capsule_id IN "
-            "(SELECT id FROM capsules WHERE owner_id = ?)",
-            (user["id"], user["id"]),
+            "UPDATE room_events SET sender_id = NULL WHERE sender_id = ?", (uid,)
         )
-        conn.execute("DELETE FROM capsules WHERE owner_id = ? OR recipient_id = ?", (user["id"], user["id"]))
-        # Rows are cleared by clone as well as by user: a guest's
+        conn.execute(
+            "UPDATE capsules SET recipient_id = ? WHERE recipient_id = ?", (gone, uid)
+        )
+        conn.execute(
+            "UPDATE checkins SET recipient_id = ? WHERE recipient_id = ?", (gone, uid)
+        )
+        # The deleter's participation, then their own rows. Rows
+        # are cleared by clone as well as by user: a guest's
         # conversation pass names the OWNER's clone (clone_id), not
         # the owner, so a user-only delete left those rows behind
         # and the clones delete below failed its foreign key.
         conn.execute(
+            "DELETE FROM room_confirms WHERE guest_id = ? OR clone_id IN "
+            "(SELECT id FROM clones WHERE user_id = ?)",
+            (uid, uid),
+        )
+        conn.execute("DELETE FROM checkins WHERE owner_id = ?", (uid,))
+        conn.execute(
+            "DELETE FROM capsule_deliveries WHERE user_id = ? OR capsule_id IN "
+            "(SELECT id FROM capsules WHERE owner_id = ?)",
+            (uid, uid),
+        )
+        conn.execute("DELETE FROM capsules WHERE owner_id = ?", (uid,))
+        conn.execute(
             "DELETE FROM memories WHERE user_id = ? OR clone_id IN "
             "(SELECT id FROM clones WHERE user_id = ?)",
-            (user["id"], user["id"]),
+            (uid, uid),
         )
         conn.execute(
             "DELETE FROM conversation_passes WHERE user_id = ? OR clone_id IN "
             "(SELECT id FROM clones WHERE user_id = ?)",
-            (user["id"], user["id"]),
+            (uid, uid),
         )
         conn.execute(
             "DELETE FROM connections WHERE requester_id = ? OR addressee_id = ?",
-            (user["id"], user["id"]),
+            (uid, uid),
         )
         conn.execute(
             "DELETE FROM talks WHERE user_id = ? OR clone_id IN "
             "(SELECT id FROM clones WHERE user_id = ?)",
-            (user["id"], user["id"]),
+            (uid, uid),
         )
-        conn.execute("DELETE FROM clones WHERE user_id = ?", (user["id"],))
-        conn.execute("DELETE FROM sessions WHERE user_id = ?", (user["id"],))
-        conn.execute("DELETE FROM password_resets WHERE user_id = ?", (user["id"],))
+        conn.execute("DELETE FROM clones WHERE user_id = ?", (uid,))
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
+        conn.execute("DELETE FROM password_resets WHERE user_id = ?", (uid,))
         conn.execute("DELETE FROM pending_registrations WHERE email = ?", (user["email"],))
-        conn.execute("DELETE FROM users WHERE id = ?", (user["id"],))
+        conn.execute("DELETE FROM users WHERE id = ?", (uid,))
         conn.commit()
     finally:
         conn.close()
@@ -920,24 +1078,6 @@ def delete_clone(clone_id: int, user: dict = Depends(auth.current_user)):
     return {"ok": True}
 
 
-@app.post("/api/clones/{clone_id}/consent")
-def confirm_consent(clone_id: int, body: ConsentBody, user: dict = Depends(auth.current_user)):
-    clone = _own_clone(clone_id, user)
-    if phrases.normalize(body.phrase) != phrases.normalize(clone["consent_phrase"]):
-        raise HTTPException(status_code=400, detail="That is not the exact consent phrase for this clone")
-    conn = db.connect()
-    try:
-        conn.execute(
-            "UPDATE clones SET status = 'active', consent_confirmed_at = datetime('now') WHERE id = ?",
-            (clone_id,),
-        )
-        conn.commit()
-        row = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
-    finally:
-        conn.close()
-    return _clone_dict(row)
-
-
 @app.post("/api/clones/{clone_id}/voice-sample")
 async def upload_voice_sample(
     clone_id: int,
@@ -1006,9 +1146,17 @@ async def upload_voice_sample(
         target.write_bytes(bytes(data))
         conn = db.connect()
         try:
+            # This upload is the ONLY path that activates a clone:
+            # there is deliberately no text-only consent endpoint,
+            # because the phrase is shown to the owner (they read it
+            # aloud), so typing it back would prove nothing. The
+            # first consent timestamp stands — re-recording a sample
+            # later must not rewrite when consent was first given.
             conn.execute(
                 "UPDATE clones SET voice_sample_path = ?, voice_sample_name = ?, "
-                "status = 'active', consent_confirmed_at = datetime('now') WHERE id = ?",
+                "status = 'active', "
+                "consent_confirmed_at = COALESCE(consent_confirmed_at, datetime('now')) "
+                "WHERE id = ?",
                 (str(target), target.name, clone_id),
             )
             conn.commit()
@@ -1185,6 +1333,10 @@ def request_connection(body: ConnectionRequestBody, request: Request, user: dict
     _rate("conn_request_user", str(user["id"]), 20, 3600)
     _rate("conn_request_ip", _client_key(request), 30, 3600)
     email = body.email.strip().lower()
+    if not _valid_email(email):
+        # Same answer as an unknown address: a malformed string is
+        # simply an address with no account here.
+        raise HTTPException(status_code=404, detail="No account with that email was found")
     if email == user["email"]:
         raise HTTPException(status_code=422, detail="You cannot send a connection request to yourself")
     conn = db.connect()
@@ -1324,10 +1476,16 @@ class MemoryBody(BaseModel):
     event_date: str | None = Field(default=None, max_length=10)
     voice_sample_clone_id: int | None = Field(default=None)
 
-    @field_validator("title", "body", "question", "answer")
+    @field_validator("title")
     @classmethod
     def _clean(cls, v):
         return _clean_text(v, strip=True)
+
+    @field_validator("body", "question", "answer")
+    @classmethod
+    def _clean_long(cls, v):
+        # A story or an answer is writing: paragraphs are allowed.
+        return _clean_text(v, strip=True, multiline=True)
 
     @field_validator("language")
     @classmethod
@@ -1433,10 +1591,14 @@ def delete_memory(memory_id: int, user: dict = Depends(auth.current_user)):
     return {"ok": True}
 
 
-def _shared_memories(clone_id: int, user: dict) -> list:
+def _shared_memories(clone_id: int, user: dict, pass_token: str | None = None) -> list:
     """The narrow shared view: Q&A and story entries of a clone,
     only for an accepted connection of the owner, and only while
-    the owner keeps that clone's share switch on."""
+    the owner keeps that clone's share switch on. A draft clone is
+    not reachable here at all, and when the clone carries a family
+    safe-word the reader must hold a live conversation pass —
+    exactly the gate Ask My Clone applies, so the two reading
+    paths can never disagree about who may read."""
     conn = db.connect()
     try:
         clone = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
@@ -1449,11 +1611,15 @@ def _shared_memories(clone_id: int, user: dict) -> list:
             ).fetchall()
             return rows
         _require_connection(clone["user_id"], user)
+        _require_active(dict(clone))
         if not clone["share_memory"]:
             raise HTTPException(
                 status_code=403,
                 detail="This clone's owner has not shared its memory with their circle",
             )
+        if clone["safe_word_hash"]:
+            if not pass_token or not check_conversation_pass(pass_token, user["id"], clone_id):
+                raise HTTPException(status_code=403, detail="Safe-word required")
         rows = conn.execute(
             "SELECT * FROM memories WHERE clone_id = ? AND kind IN ('qa', 'story') ORDER BY id ASC",
             (clone_id,),
@@ -1464,8 +1630,8 @@ def _shared_memories(clone_id: int, user: dict) -> list:
 
 
 @app.get("/api/clones/{clone_id}/shared-memories")
-def shared_memories(clone_id: int, user: dict = Depends(auth.current_user)):
-    return {"memories": [_memory_dict(r) for r in _shared_memories(clone_id, user)]}
+def shared_memories(clone_id: int, pass_token: str | None = None, user: dict = Depends(auth.current_user)):
+    return {"memories": [_memory_dict(r) for r in _shared_memories(clone_id, user, pass_token)]}
 
 
 @app.get("/api/users/{other_id}/shared-clones")
@@ -1477,13 +1643,17 @@ def shared_clones_of(other_id: int, user: dict = Depends(auth.current_user)):
     _require_connection(other_id, user)
     conn = db.connect()
     try:
+        # Only ACTIVE clones are listed: a draft has not completed
+        # its consent recording, so it is not reachable by the
+        # circle in any shape.
         rows = conn.execute(
-            "SELECT * FROM clones WHERE user_id = ? AND share_memory = 1 ORDER BY id ASC",
+            "SELECT * FROM clones WHERE user_id = ? AND share_memory = 1 "
+            "AND status = 'active' ORDER BY id ASC",
             (other_id,),
         ).fetchall()
     finally:
         conn.close()
-    return {"clones": [_clone_dict(r) for r in rows]}
+    return {"clones": [_clone_dict(r, viewer_id=user["id"]) for r in rows]}
 
 
 # ----- ask my clone -----
@@ -1525,7 +1695,7 @@ class AskBody(BaseModel):
     @field_validator("question")
     @classmethod
     def _clean(cls, v):
-        return _require_non_blank(_clean_text(v, strip=True))
+        return _require_non_blank(_clean_text(v, strip=True, multiline=True))
 
     @field_validator("pass_token")
     @classmethod
@@ -1550,10 +1720,8 @@ def ask_clone(clone_id: int, body: AskBody, request: Request, user: dict = Depen
     if clone is None:
         raise HTTPException(status_code=404, detail="Clone not found")
     if clone["user_id"] != user["id"]:
-        entries = _shared_memories(clone_id, user)  # enforces circle + share switch
-        if clone["safe_word_hash"]:
-            if not body.pass_token or not check_conversation_pass(body.pass_token, user["id"], clone_id):
-                raise HTTPException(status_code=403, detail="Safe-word required")
+        # Enforces circle + active + share switch + safe-word pass.
+        entries = _shared_memories(clone_id, user, body.pass_token)
     else:
         conn = db.connect()
         try:
@@ -1621,7 +1789,13 @@ class CapsuleBody(BaseModel):
     deliver_at: str = Field(max_length=40)
     tz_offset_minutes: int = Field(default=0, ge=-840, le=840)
 
-    @field_validator("text", "deliver_at")
+    @field_validator("text")
+    @classmethod
+    def _clean_long(cls, v):
+        # A capsule is a letter: paragraphs are allowed.
+        return _require_non_blank(_clean_text(v, strip=True, multiline=True))
+
+    @field_validator("deliver_at")
     @classmethod
     def _clean(cls, v):
         return _require_non_blank(_clean_text(v, strip=True))
@@ -1643,7 +1817,12 @@ class CapsulePatch(BaseModel):
     deliver_at: str | None = Field(default=None, max_length=40)
     tz_offset_minutes: int | None = Field(default=None, ge=-840, le=840)
 
-    @field_validator("text", "deliver_at")
+    @field_validator("text")
+    @classmethod
+    def _clean_long(cls, v):
+        return _require_non_blank(_clean_text(v, strip=True, multiline=True)) if v is not None else v
+
+    @field_validator("deliver_at")
     @classmethod
     def _clean(cls, v):
         return _require_non_blank(_clean_text(v, strip=True)) if v is not None else v
@@ -1796,7 +1975,13 @@ def capsule_inbox(user: dict = Depends(auth.current_user)):
     """The recipient's view: capsules whose time has arrived,
     addressed to them directly or to a circle they belong to.
     Fetching marks them delivered — for this recipient only.
-    A capsule is never visible here before its time."""
+    A capsule is never visible here before its time.
+
+    Delivery re-checks the circle at the moment of delivery, for
+    BOTH addressing shapes: a capsule written while two people
+    were connected is not delivered after either of them removes
+    the connection. Removal is immediate, and a future-dated
+    letter does not outlive the relationship it was written in."""
     now = _fmt_utc(datetime.now(timezone.utc))
     conn = db.connect()
     try:
@@ -1805,11 +1990,11 @@ def capsule_inbox(user: dict = Depends(auth.current_user)):
             "cl.name AS clone_name FROM capsules c "
             "JOIN users u ON u.id = c.owner_id JOIN clones cl ON cl.id = c.clone_id "
             "WHERE c.deliver_at_utc <= ? AND ("
-            "  c.recipient_id = ? OR (c.recipient_id IS NULL AND EXISTS("
+            "  c.recipient_id = ? OR c.recipient_id IS NULL) AND EXISTS("
             "    SELECT 1 FROM connections cn WHERE cn.status = 'accepted' AND "
             "    ((cn.requester_id = c.owner_id AND cn.addressee_id = ?) OR "
-            "     (cn.requester_id = ? AND cn.addressee_id = c.owner_id))))"
-            ") ORDER BY c.deliver_at_utc ASC",
+            "     (cn.requester_id = ? AND cn.addressee_id = c.owner_id)))"
+            " ORDER BY c.deliver_at_utc ASC",
             (now, user["id"], user["id"], user["id"]),
         ).fetchall()
         out = []
@@ -2045,6 +2230,7 @@ def verify_safe_word(clone_id: int, body: SafeWordVerifyBody, request: Request, 
         raise HTTPException(status_code=404, detail="Clone not found")
     if clone["user_id"] != user["id"]:
         _require_connection(clone["user_id"], user)
+        _require_active(dict(clone))
     if clone["safe_word_hash"]:
         if not auth.verify_password(body.safe_word.strip(), clone["safe_word_hash"]):
             raise HTTPException(status_code=403, detail=_SAFE_WORD_FAILED)
@@ -2073,7 +2259,7 @@ class SegmentsBody(BaseModel):
     @field_validator("text")
     @classmethod
     def _clean(cls, v):
-        return _require_non_blank(_clean_text(v, strip=True))
+        return _require_non_blank(_clean_text(v, strip=True, multiline=True))
 
 
 @app.post("/api/talk/segments")
@@ -2129,12 +2315,24 @@ def _room_row(room_id: int):
         conn.close()
 
 
-def _room_participant(room_id: int, user: dict):
+def _room_participant(room_id: int, user: dict, check_circle: bool = True):
     """The room, when the caller is its owner or its guest. Anyone
     else gets the same 404 as a missing room — other people's calls
-    are not discoverable."""
+    are not discoverable.
+
+    With check_circle on (the default, used by every room endpoint
+    except join, which words its own refusal), a guest who has been
+    removed from the owner's circle gets that same 404: removal is
+    immediate, and it ends access to rooms that are already open,
+    not just the power to create or join new ones."""
     row = _room_row(room_id)
     if row is None or user["id"] not in (row["owner_id"], row["guest_id"]):
+        raise HTTPException(status_code=404, detail="Room not found")
+    if (
+        check_circle
+        and user["id"] == row["guest_id"]
+        and not are_connected(row["owner_id"], row["guest_id"])
+    ):
         raise HTTPException(status_code=404, detail="Room not found")
     return row
 
@@ -2305,6 +2503,11 @@ def lobby_confirm_status(clone_id: int, other_id: int, user: dict = Depends(auth
     if clone is None:
         raise HTTPException(status_code=404, detail="Clone not found")
     if clone["user_id"] == user["id"]:
+        # The owner's half is only for people actually in their
+        # circle — the same check the POST applies. Without it this
+        # read leaked confirmation state for arbitrary user ids.
+        if not are_connected(user["id"], other_id):
+            raise HTTPException(status_code=403, detail="That lobby is not yours to see")
         guest_id = other_id
     elif other_id == clone["user_id"] and are_connected(clone["user_id"], user["id"]):
         guest_id = user["id"]
@@ -2366,7 +2569,13 @@ def list_rooms(user: dict = Depends(auth.current_user)):
         ).fetchall()
     finally:
         conn.close()
-    return {"rooms": [_room_view(r, user) for r in rows]}
+    # A removed guest's rooms vanish from their list too (see
+    # _room_participant): the owner's own rooms are unaffected.
+    visible = [
+        r for r in rows
+        if r["owner_id"] == user["id"] or are_connected(r["owner_id"], user["id"])
+    ]
+    return {"rooms": [_room_view(r, user) for r in visible]}
 
 
 @app.get("/api/rooms/{room_id}")
@@ -2390,7 +2599,10 @@ def join_room(room_id: int, body: RoomJoinBody, request: Request, user: dict = D
     clone carries a family safe-word — a live conversation pass
     the guest earned by proving the word."""
     _rate("room_join_user", str(user["id"]), 30, 3600)
-    row = _room_participant(room_id, user)
+    # check_circle=False: joining words its own refusal below (the
+    # explicit "no longer in this person's circle" 403), instead of
+    # the silent 404 every other room endpoint gives a removed guest.
+    row = _room_participant(room_id, user, check_circle=False)
     if row["owner_id"] == user["id"]:
         return _room_view(row, user)  # the owner is in from creation
     if row["status"] != "open":
@@ -2429,6 +2641,8 @@ def room_heartbeat(room_id: int, user: dict = Depends(auth.current_user)):
     side reads it from the room view. Polling carries this — there
     is no socket and the copy says so."""
     row = _room_participant(room_id, user)
+    if row["status"] != "open":
+        raise HTTPException(status_code=409, detail="This room has ended")
     column = "owner_seen_at" if row["owner_id"] == user["id"] else "guest_seen_at"
     conn = db.connect()
     try:
@@ -2476,7 +2690,7 @@ class RoomEventBody(BaseModel):
     @field_validator("text")
     @classmethod
     def _clean(cls, v):
-        return _clean_text(v, strip=True)
+        return _clean_text(v, strip=True, multiline=True)
 
     @field_validator("language")
     @classmethod
@@ -2574,8 +2788,21 @@ def post_room_event(room_id: int, body: RoomEventBody, request: Request, user: d
         elif body.kind == "showtell":
             extra.append(_append_event(conn, room_id, None, "clone", SHOWTELL_CLONE_LINE,
                                        languages.DEFAULT_LANGUAGE, {"reason": "showtell"}))
-        elif body.kind == "message" and not is_owner and row["copilot_enabled"]:
-            answer, answer_lang = _clone_reply_for(row, body.text)
+        elif body.kind == "message" and not is_owner and row["copilot_enabled"] and row["mode"] == "clone":
+            # Co-pilot speaks only while the clone is the one
+            # talking: in Take Over ("live") mode the real person
+            # has the floor and the clone stays silent. And it
+            # answers from saved Q&A only while the owner shares
+            # this clone's memory with their circle — with sharing
+            # off, the guest hears the honest fallback line, never
+            # Q&A content the owner chose not to share.
+            clone_row = conn.execute(
+                "SELECT share_memory FROM clones WHERE id = ?", (row["clone_id"],)
+            ).fetchone()
+            if clone_row is not None and clone_row["share_memory"]:
+                answer, answer_lang = _clone_reply_for(row, body.text)
+            else:
+                answer, answer_lang = _ASK_FALLBACK, languages.DEFAULT_LANGUAGE
             extra.append(_append_event(conn, room_id, None, "clone", answer, answer_lang,
                                        {"reason": "copilot"}))
         conn.commit()
@@ -2584,12 +2811,38 @@ def post_room_event(room_id: int, body: RoomEventBody, request: Request, user: d
     return {"event": event, "clone_events": extra}
 
 
+def _guest_event_view(event: dict) -> dict:
+    """What one room event looks like from the guest's side.
+
+    A whisper reaches the guest ONLY as a line the clone speaks:
+    kind "clone", no owner sender, the text and language exactly
+    as whispered, and a payload marking the line as spoken. The
+    guest never receives the whisper as a whisper — Whisper Mode's
+    whole point is that the guest hears the clone say the line
+    while the owner's hand stays invisible. The owner keeps seeing
+    their own whispers as whispers in their own view."""
+    if event.get("kind") != "whisper":
+        return event
+    out = dict(event)
+    out["kind"] = "clone"
+    out["sender_id"] = None
+    payload = out.get("payload") or {}
+    out["payload"] = {**payload, "spoken": True}
+    return out
+
+
 @app.get("/api/rooms/{room_id}/events")
 def list_room_events(room_id: int, after: int = 0, user: dict = Depends(auth.current_user)):
     """The polling read: every event after ``after`` (a sequence
     number), in order, plus the current room view so one poll
-    carries transcript and state together."""
+    carries transcript and state together. A guest reads only
+    after joining — the same door the posting path checks — and
+    sees whispers the way a guest is meant to experience them:
+    as lines the clone speaks (see _guest_event_view)."""
     row = _room_participant(room_id, user)
+    is_guest = user["id"] == row["guest_id"]
+    if is_guest and row["guest_joined_at"] is None:
+        raise HTTPException(status_code=409, detail="Join the room first")
     conn = db.connect()
     try:
         rows = conn.execute(
@@ -2598,7 +2851,10 @@ def list_room_events(room_id: int, after: int = 0, user: dict = Depends(auth.cur
         ).fetchall()
     finally:
         conn.close()
-    return {"events": [_event_dict(r) for r in rows], "room": _room_view(row, user)}
+    events = [_event_dict(r) for r in rows]
+    if is_guest:
+        events = [_guest_event_view(e) for e in events]
+    return {"events": events, "room": _room_view(row, user)}
 
 
 class CopilotBody(BaseModel):
@@ -2778,7 +3034,7 @@ class CheckinBody(BaseModel):
     @field_validator("template_text")
     @classmethod
     def _clean_text_field(cls, v):
-        return _require_non_blank(_clean_text(v, strip=True))
+        return _require_non_blank(_clean_text(v, strip=True, multiline=True))
 
     @field_validator("language")
     @classmethod
