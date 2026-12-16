@@ -772,6 +772,7 @@ def password_reset_request(body: ResetRequestBody, request: Request):
     _rate("reset_email", email, 5, 3600)
     now = time.time()
     code = None
+    reset_id = None
     conn = db.connect()
     try:
         _cleanup_otp_rows(conn, now)
@@ -795,6 +796,7 @@ def password_reset_request(body: ResetRequestBody, request: Request):
                     (user["id"], email, now, now),
                 )
                 code = _issue_code(conn, "password_resets", cur.lastrowid, now)
+                reset_id = cur.lastrowid
         conn.commit()
     finally:
         conn.close()
@@ -804,10 +806,15 @@ def password_reset_request(body: ResetRequestBody, request: Request):
         except mailer.MailDeliveryError:
             # Swallowed on purpose: an error here would tell the
             # caller the account exists. The failure is in the
-            # server log (see mailer) for the operator.
+            # server log (see mailer) for the operator. The
+            # cleanup names the exact row THIS request created:
+            # a newer reset request may have replaced it while
+            # the send was in flight, and that newer row is the
+            # owner's live code — deleting by email would erase
+            # the very reset they are waiting for.
             conn = db.connect()
             try:
-                conn.execute("DELETE FROM password_resets WHERE email = ?", (email,))
+                conn.execute("DELETE FROM password_resets WHERE id = ?", (reset_id,))
                 conn.commit()
             finally:
                 conn.close()
