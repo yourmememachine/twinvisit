@@ -524,7 +524,10 @@ def _own_clone(clone_id: int, user: dict) -> dict:
     if row is None:
         raise HTTPException(status_code=404, detail="Clone not found")
     if row["user_id"] != user["id"]:
-        raise HTTPException(status_code=403, detail="That clone belongs to another account")
+        # The same 404 as a missing clone: answering 403 here
+        # would confirm the clone exists to anyone who guesses
+        # its id, and ids are small sequential numbers.
+        raise HTTPException(status_code=404, detail="Clone not found")
     return dict(row)
 
 
@@ -1233,7 +1236,7 @@ def list_sessions(token: str = Depends(auth.bearer_token), user: dict = Depends(
     try:
         rows = conn.execute(
             "SELECT token_hash, created_at, expires_at FROM sessions "
-            "WHERE user_id = ? ORDER BY created_at DESC, token_hash ASC",
+            "WHERE user_id = ? ORDER BY created_at DESC, token_hash ASC LIMIT 100",
             (user["id"],),
         ).fetchall()
     finally:
@@ -1844,7 +1847,9 @@ def delete_talk(talk_id: int, user: dict = Depends(auth.current_user)):
         if row is None:
             raise HTTPException(status_code=404, detail="Talk line not found")
         if row["user_id"] != user["id"]:
-            raise HTTPException(status_code=403, detail="That talk line belongs to another account")
+            # Same 404 as missing (see _own_clone): a 403 would
+            # confirm the line exists to whoever guessed its id.
+            raise HTTPException(status_code=404, detail="Talk line not found")
         conn.execute("DELETE FROM talks WHERE id = ?", (talk_id,))
         conn.commit()
     finally:
@@ -1966,15 +1971,19 @@ def request_connection(body: ConnectionRequestBody, request: Request, user: dict
                     )
             conn.execute(
                 "UPDATE connections SET requester_id = ?, addressee_id = ?, status = 'pending', "
-                "updated_at = datetime('now') WHERE id = ?",
-                (user["id"], target["id"], existing["id"]),
+                "pair_low = ?, pair_high = ?, updated_at = datetime('now') WHERE id = ?",
+                (user["id"], target["id"],
+                 min(user["id"], target["id"]), max(user["id"], target["id"]),
+                 existing["id"]),
             )
             conn.commit()
             row = conn.execute("SELECT * FROM connections WHERE id = ?", (existing["id"],)).fetchone()
             return _connection_view(row, user)
         cur = conn.execute(
-            "INSERT INTO connections (requester_id, addressee_id) VALUES (?, ?)",
-            (user["id"], target["id"]),
+            "INSERT INTO connections (requester_id, addressee_id, pair_low, pair_high) "
+            "VALUES (?, ?, ?, ?)",
+            (user["id"], target["id"],
+             min(user["id"], target["id"]), max(user["id"], target["id"])),
         )
         conn.commit()
         row = conn.execute("SELECT * FROM connections WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -1989,7 +1998,8 @@ def list_connections(user: dict = Depends(auth.current_user)):
     try:
         rows = conn.execute(
             "SELECT * FROM connections WHERE (requester_id = ? OR addressee_id = ?) "
-            "AND status IN ('pending', 'accepted') ORDER BY updated_at DESC, id DESC",
+            "AND status IN ('pending', 'accepted') ORDER BY updated_at DESC, id DESC "
+            "LIMIT 500",
             (user["id"], user["id"]),
         ).fetchall()
     finally:
@@ -2016,6 +2026,22 @@ def _own_connection(connection_id: int, user: dict):
     return row
 
 
+def _drop_lobby_confirms(conn, a_id: int, b_id: int) -> None:
+    """Delete the lobby confirmations between two accounts.
+
+    A confirmation says "this guest may enter rooms with this
+    owner's clones", and it is earned inside a live connection.
+    When the connection ends — declined or removed — the
+    confirmations end with it: if the pair ever connects again,
+    both sides confirm again from scratch, like the first time."""
+    conn.execute(
+        "DELETE FROM room_confirms WHERE (guest_id = ? AND clone_id IN "
+        "(SELECT id FROM clones WHERE user_id = ?)) OR (guest_id = ? AND "
+        "clone_id IN (SELECT id FROM clones WHERE user_id = ?))",
+        (a_id, b_id, b_id, a_id),
+    )
+
+
 def _respond_connection(connection_id: int, user: dict, new_status: str):
     row = _own_connection(connection_id, user)
     if row["addressee_id"] != user["id"]:
@@ -2024,10 +2050,20 @@ def _respond_connection(connection_id: int, user: dict, new_status: str):
         raise HTTPException(status_code=409, detail="That request has already been answered")
     conn = db.connect()
     try:
-        conn.execute(
-            "UPDATE connections SET status = ?, updated_at = datetime('now') WHERE id = ?",
+        # The answer lands only if the request is STILL pending:
+        # the status check above ran on a row read a moment ago,
+        # and two answers racing each other must not both land —
+        # the second one finds rowcount 0 and gets the same 409
+        # the sequential double-answer gets.
+        cur = conn.execute(
+            "UPDATE connections SET status = ?, updated_at = datetime('now') "
+            "WHERE id = ? AND status = 'pending'",
             (new_status, connection_id),
         )
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=409, detail="That request has already been answered")
+        if new_status == "declined":
+            _drop_lobby_confirms(conn, row["requester_id"], row["addressee_id"])
         conn.commit()
         row = conn.execute("SELECT * FROM connections WHERE id = ?", (connection_id,)).fetchone()
     finally:
@@ -2058,6 +2094,9 @@ def remove_connection(connection_id: int, user: dict = Depends(auth.current_user
             "UPDATE connections SET status = 'removed', updated_at = datetime('now') WHERE id = ?",
             (connection_id,),
         )
+        # The pair's lobby confirmations die with the connection:
+        # a later reconnection starts the lobby from scratch.
+        _drop_lobby_confirms(conn, row["requester_id"], row["addressee_id"])
         conn.commit()
     finally:
         conn.close()
@@ -2210,7 +2249,8 @@ def delete_memory(memory_id: int, user: dict = Depends(auth.current_user)):
         if row is None:
             raise HTTPException(status_code=404, detail="Memory not found")
         if row["user_id"] != user["id"]:
-            raise HTTPException(status_code=403, detail="That memory belongs to another account")
+            # Same 404 as missing (see _own_clone).
+            raise HTTPException(status_code=404, detail="Memory not found")
         conn.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
         conn.commit()
     finally:
@@ -2524,7 +2564,10 @@ class CapsulePatch(BaseModel):
 
 def _capsule_recipient_check(owner: dict, recipient_id):
     """A capsule goes to one accepted connection, or to the whole
-    circle (recipient None). Nobody else can be addressed."""
+    circle (recipient None). Nobody else can be addressed. A
+    recipient who does not exist and one who is simply not in the
+    circle get ONE answer: telling them apart would let anyone
+    probe which account ids exist."""
     if recipient_id is None:
         return
     conn = db.connect()
@@ -2532,10 +2575,8 @@ def _capsule_recipient_check(owner: dict, recipient_id):
         target = conn.execute("SELECT id FROM users WHERE id = ?", (recipient_id,)).fetchone()
     finally:
         conn.close()
-    if target is None:
-        raise HTTPException(status_code=422, detail="That recipient does not exist")
-    if not are_connected(owner["id"], recipient_id):
-        raise HTTPException(status_code=422, detail="Capsules can only be addressed to people in your circle")
+    if target is None or not are_connected(owner["id"], recipient_id):
+        raise HTTPException(status_code=422, detail="That person cannot be added")
 
 
 def _capsule_dict(row, delivered: bool = False) -> dict:
@@ -2605,7 +2646,8 @@ def _own_capsule(capsule_id: int, user: dict) -> dict:
     if row is None:
         raise HTTPException(status_code=404, detail="Capsule not found")
     if row["owner_id"] != user["id"]:
-        raise HTTPException(status_code=403, detail="That capsule belongs to another account")
+        # Same 404 as missing (see _own_clone).
+        raise HTTPException(status_code=404, detail="Capsule not found")
     return dict(row)
 
 
@@ -3379,10 +3421,11 @@ def create_room(body: RoomCreateBody, request: Request, user: dict = Depends(aut
         guest = conn.execute("SELECT id FROM users WHERE id = ?", (body.guest_id,)).fetchone()
     finally:
         conn.close()
-    if guest is None:
-        raise HTTPException(status_code=422, detail="That guest does not exist")
-    if not are_connected(user["id"], body.guest_id):
-        raise HTTPException(status_code=403, detail="Rooms are only for people in your circle")
+    if guest is None or not are_connected(user["id"], body.guest_id):
+        # One answer for "no such account" and "not in your
+        # circle": telling them apart would let anyone probe
+        # which account ids exist.
+        raise HTTPException(status_code=422, detail="That person cannot be added")
     _require_confirmed(body.clone_id, body.guest_id)
     conn = db.connect()
     try:
@@ -3972,10 +4015,10 @@ def create_checkin(body: CheckinBody, request: Request, user: dict = Depends(aut
         target = conn.execute("SELECT id FROM users WHERE id = ?", (body.recipient_id,)).fetchone()
     finally:
         conn.close()
-    if target is None:
-        raise HTTPException(status_code=422, detail="That recipient does not exist")
-    if not are_connected(user["id"], body.recipient_id):
-        raise HTTPException(status_code=422, detail="Check-ins can only be planned for people in your circle")
+    if target is None or not are_connected(user["id"], body.recipient_id):
+        # One answer for "no such account" and "not in your
+        # circle" (see create_room).
+        raise HTTPException(status_code=422, detail="That person cannot be added")
     conn = db.connect()
     try:
         cur = conn.execute(
@@ -4052,7 +4095,8 @@ def delete_checkin(checkin_id: int, user: dict = Depends(auth.current_user)):
         if row is None:
             raise HTTPException(status_code=404, detail="Check-in not found")
         if row["owner_id"] != user["id"]:
-            raise HTTPException(status_code=403, detail="That check-in belongs to another account")
+            # Same 404 as missing (see _own_clone).
+            raise HTTPException(status_code=404, detail="Check-in not found")
         conn.execute("DELETE FROM checkins WHERE id = ?", (checkin_id,))
         conn.commit()
     finally:
