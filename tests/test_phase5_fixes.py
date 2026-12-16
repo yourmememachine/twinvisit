@@ -657,3 +657,30 @@ def test_room_summary_list_redacts_former_guest_ended_by(client):
     # them — including ended_by, which the export already nulled
     # but this list did not.
     assert item["guest_id"] is None and item["ended_by"] is None
+
+
+# ----- 12. due check-ins: live circle and live clone only -----
+
+def test_due_checkins_skip_former_recipients_and_inactive_clones(client):
+    a_tok, a_id, b_tok, b_id, clone = _pair(client)
+    weekday = datetime.now(timezone.utc).weekday()
+    res = client.post("/api/checkins", json={
+        "clone_id": clone["id"], "recipient_id": b_id, "weekday": weekday,
+        "local_time": "00:00", "tz_offset_minutes": 0,
+        "template_text": "Morning!"}, headers=_h(a_tok))
+    assert res.status_code == 201, res.text
+
+    def due():
+        return client.get("/api/checkins/due", headers=_h(a_tok)).json()["checkins"]
+
+    assert len(due()) == 1
+    # The clone is no longer active: the plan cannot be delivered
+    # as that twin, so it leaves the due list.
+    _db("UPDATE clones SET status = 'draft' WHERE id = ?", (clone["id"],))
+    assert due() == []
+    _db("UPDATE clones SET status = 'active' WHERE id = ?", (clone["id"],))
+    assert len(due()) == 1
+    # The recipient has left the circle: a standing plan to check
+    # in on them is no longer the owner's to act on from here.
+    _drop_connection(client, a_tok)
+    assert due() == []

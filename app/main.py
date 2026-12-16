@@ -4614,10 +4614,29 @@ def due_checkins(
             "SELECT * FROM checkins WHERE owner_id = ? ORDER BY local_time ASC",
             (user["id"],),
         ).fetchall()
+        # Hygiene, checked the same way the capsule inbox checks
+        # at delivery time: a plan whose recipient has left the
+        # owner's circle, or whose clone is no longer active, is
+        # not due — it cannot be acted on, and listing it would
+        # keep a departed person's plan in front of the owner
+        # forever. One batched lookup for each side, not a query
+        # per row.
+        still_connected = _still_connected_ids(conn, user["id"])
+        active_clones = {
+            r["id"]
+            for r in conn.execute(
+                "SELECT id FROM clones WHERE user_id = ? AND status = 'active'",
+                (user["id"],),
+            ).fetchall()
+        }
     finally:
         conn.close()
     due = []
     for row in rows:
+        if row["recipient_id"] not in still_connected:
+            continue
+        if row["clone_id"] not in active_clones:
+            continue
         # "Today" is read in the check-in's own timezone: the
         # stored IANA zone when one is set (so the weekday and the
         # clock follow daylight saving), the fixed offset
