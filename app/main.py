@@ -2321,7 +2321,11 @@ def _shared_memories(clone_id: int, user: dict, pass_token: str | None = None) -
     not reachable here at all, and when the clone carries a family
     safe-word the reader must hold a live conversation pass —
     exactly the gate Ask My Clone applies, so the two reading
-    paths can never disagree about who may read."""
+    paths can never disagree about who may read.
+
+    The read is bounded at 500 entries — the same cap the other
+    list surfaces use — so neither the shared view nor Ask's
+    matching ever scans an unbounded memory."""
     conn = db.connect()
     try:
         clone = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
@@ -2329,7 +2333,8 @@ def _shared_memories(clone_id: int, user: dict, pass_token: str | None = None) -
             raise HTTPException(status_code=404, detail="Clone not found")
         if clone["user_id"] == user["id"]:
             rows = conn.execute(
-                "SELECT * FROM memories WHERE clone_id = ? AND kind IN ('qa', 'story') ORDER BY id ASC",
+                "SELECT * FROM memories WHERE clone_id = ? AND kind IN ('qa', 'story') "
+                "ORDER BY id ASC LIMIT 500",
                 (clone_id,),
             ).fetchall()
             return rows
@@ -2344,7 +2349,8 @@ def _shared_memories(clone_id: int, user: dict, pass_token: str | None = None) -
             if not pass_token or not check_conversation_pass(pass_token, user["id"], clone_id):
                 raise HTTPException(status_code=403, detail="Safe-word required")
         rows = conn.execute(
-            "SELECT * FROM memories WHERE clone_id = ? AND kind IN ('qa', 'story') ORDER BY id ASC",
+            "SELECT * FROM memories WHERE clone_id = ? AND kind IN ('qa', 'story') "
+            "ORDER BY id ASC LIMIT 500",
             (clone_id,),
         ).fetchall()
     finally:
