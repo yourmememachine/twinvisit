@@ -694,7 +694,15 @@ def register_verify(body: RegisterVerifyBody, request: Request):
                 "VALUES (?, ?, ?, 1)",
                 (row["email"], row["display_name"], row["password_hash"]),
             )
-        except Exception:
+        except sqlite3.IntegrityError:
+            # The one expected failure: the email was registered
+            # between sign-up step 1 and this verify (the users
+            # table's unique email is what fires). Only then is
+            # the pending row spent and the answer a 409 — any
+            # OTHER failure propagates as a server error with the
+            # pending registration left in place, so a transient
+            # fault neither burns the sign-up nor claims the
+            # email is taken when it is not.
             conn.execute("DELETE FROM pending_registrations WHERE id = ?", (row["id"],))
             conn.commit()
             raise HTTPException(status_code=409, detail="An account with that email already exists")
