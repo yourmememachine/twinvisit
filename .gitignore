@@ -4,3 +4,4 @@ __pycache__/
 data/
 *.pyc
 hidden_files/
+tools/
