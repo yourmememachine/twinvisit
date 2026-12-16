@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-PW = "password123"
+PW = "Str0ng!Pass-42"
 
 ROOT = Path(__file__).resolve().parent.parent
 JS = (ROOT / "static" / "app.js").read_text()
@@ -24,6 +24,7 @@ HTML = (ROOT / "static" / "index.html").read_text()
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("TWINVISIT_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("TWINVISIT_MAIL_MODE", "capture")
+    monkeypatch.setenv("TWINVISIT_ALLOW_CAPTURE", "1")
     from app import db, mailer, ratelimit
     ratelimit.reset()
     mailer.outbox.clear()
@@ -220,9 +221,17 @@ def test_room_create_requires_circle_active_clone_and_other_person(client):
     res = client.post("/api/rooms", json={"clone_id": clone["id"], "guest_id": a_id},
                       headers=_h(b_tok))
     assert res.status_code in (403, 404)
-    # A draft (never activated) clone cannot open a room.
+    # A draft (never activated) clone cannot open a room — and
+    # the guest cannot even confirm the lobby for one: there is
+    # no completed consent recording for them to acknowledge yet.
+    # The owner's own half is still recordable.
     draft = client.post("/api/clones", json={"name": "Draft"}, headers=_h(a_tok)).json()
-    _confirm_both(client, a_tok, b_tok, draft["id"], b_id, a_id)
+    owner_half = client.post(f"/api/clones/{draft['id']}/lobby-confirm",
+                             json={"other_id": b_id}, headers=_h(a_tok))
+    assert owner_half.status_code == 200, owner_half.text
+    guest_half = client.post(f"/api/clones/{draft['id']}/lobby-confirm",
+                             json={"other_id": a_id}, headers=_h(b_tok))
+    assert guest_half.status_code == 409, guest_half.text
     res = client.post("/api/rooms", json={"clone_id": draft["id"], "guest_id": b_id},
                       headers=_h(a_tok))
     assert res.status_code == 409
@@ -387,6 +396,11 @@ def test_mood_ack_prefers_saved_phrase(client):
         "kind": "phrase", "body": "Aram naal, beta. Rest now.", "language": "pa-IN"},
         headers=_h(a_tok))
     assert res.status_code == 201, res.text
+    # Saved phrases are memory content: the mood acknowledgement
+    # uses them only while the owner shares this clone's memory.
+    on = client.patch(f"/api/clones/{clone['id']}", json={"share_memory": True},
+                      headers=_h(a_tok))
+    assert on.status_code == 200 and on.json()["share_memory"] is True
     room = _room(client, a_tok, b_tok, clone["id"], b_id, a_id)
     out = client.post(f"/api/rooms/{room['id']}/events",
                       json={"kind": "mood", "text": "", "payload": {"mood": "sad"}},

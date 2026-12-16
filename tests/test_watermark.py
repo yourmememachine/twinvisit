@@ -161,6 +161,7 @@ def test_frontend_reads_no_query_flags_and_storage_is_token_only():
 def test_api_has_no_watermark_field(tmp_path, monkeypatch):
     monkeypatch.setenv("TWINVISIT_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("TWINVISIT_MAIL_MODE", "capture")
+    monkeypatch.setenv("TWINVISIT_ALLOW_CAPTURE", "1")
     from fastapi.testclient import TestClient
     from app import db, mailer, ratelimit
     ratelimit.reset()
@@ -174,7 +175,7 @@ def test_api_has_no_watermark_field(tmp_path, monkeypatch):
         if schema.status_code == 200:
             assert "watermark" not in schema.text.lower()
         started = client.post("/api/auth/register", json={
-            "email": "wm@example.com", "password": "password123",
+            "email": "wm@example.com", "password": "Str0ng!Pass-42",
             "display_name": "Wm", "age_confirmed": True,
         })
         assert started.status_code == 201, started.text

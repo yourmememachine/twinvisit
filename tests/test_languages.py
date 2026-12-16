@@ -43,6 +43,7 @@ HTML = (ROOT / "static" / "index.html").read_text()
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("TWINVISIT_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("TWINVISIT_MAIL_MODE", "capture")
+    monkeypatch.setenv("TWINVISIT_ALLOW_CAPTURE", "1")
     from app import db, mailer, ratelimit
     ratelimit.reset()
     mailer.outbox.clear()
@@ -54,7 +55,7 @@ def client(tmp_path, monkeypatch):
 
 def _register(client, email="sam@example.com"):
     res = client.post("/api/auth/register", json={
-        "email": email, "password": "password123", "display_name": "Sam", "age_confirmed": True})
+        "email": email, "password": "Str0ng!Pass-42", "display_name": "Sam", "age_confirmed": True})
     assert res.status_code == 201, res.text
     from app import mailer
     code = [m for m in mailer.outbox if m["to"] == email and m["purpose"] == "signup"][-1]["code"]

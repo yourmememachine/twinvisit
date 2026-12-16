@@ -21,6 +21,7 @@ XSS = "<script>alert('xss')</script>"
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("TWINVISIT_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("TWINVISIT_MAIL_MODE", "capture")
+    monkeypatch.setenv("TWINVISIT_ALLOW_CAPTURE", "1")
     from app import db, mailer, ratelimit
     ratelimit.reset()
     mailer.outbox.clear()
@@ -30,7 +31,7 @@ def client(tmp_path, monkeypatch):
         yield c
 
 
-def _register(client, email="sam@example.com", password="password123", **extra):
+def _register(client, email="sam@example.com", password="Str0ng!Pass-42", **extra):
     body = {"email": email, "password": password, "display_name": "Sam", "age_confirmed": True}
     body.update(extra)
     res = client.post("/api/auth/register", json=body)
@@ -64,10 +65,10 @@ def _upload(client, token, clone, data=WAV_BYTES, name="sample.wav", ctype="audi
 # ----- age gate -----
 
 def test_register_requires_age_confirmation(client):
-    res = client.post("/api/auth/register", json={"email": "kid@example.com", "password": "password123"})
+    res = client.post("/api/auth/register", json={"email": "kid@example.com", "password": "Str0ng!Pass-42"})
     assert res.status_code == 422
     res = client.post("/api/auth/register", json={
-        "email": "kid@example.com", "password": "password123", "age_confirmed": False})
+        "email": "kid@example.com", "password": "Str0ng!Pass-42", "age_confirmed": False})
     assert res.status_code == 422
 
 
@@ -178,7 +179,7 @@ def test_register_rate_limit_hits(client, monkeypatch):
     for i in range(3):
         _register(client, f"user{i}@example.com")
     res = client.post("/api/auth/register", json={
-        "email": "user3@example.com", "password": "password123", "age_confirmed": True})
+        "email": "user3@example.com", "password": "Str0ng!Pass-42", "age_confirmed": True})
     assert res.status_code == 429
 
 
@@ -217,11 +218,11 @@ def test_account_deletion_removes_rows_and_files(client, tmp_path):
     assert _upload(client, token, clone).status_code == 200
     folder = tmp_path / "data" / "uploads" / "user_1"
     assert folder.exists() and any(folder.rglob("*"))
-    res = client.request("DELETE", "/api/auth/me", headers=_headers(token))
+    res = client.request("DELETE", "/api/auth/me", json={"password": "Str0ng!Pass-42"}, headers=_headers(token))
     assert res.status_code == 200
     assert not folder.exists()
     assert client.get("/api/auth/me", headers=_headers(token)).status_code == 401
-    res = client.post("/api/auth/login", json={"email": "sam@example.com", "password": "password123"})
+    res = client.post("/api/auth/login", json={"email": "sam@example.com", "password": "Str0ng!Pass-42"})
     assert res.status_code == 401
 
 
@@ -258,12 +259,17 @@ def test_security_headers_present(client):
     assert res.status_code == 200
     assert res.headers["x-content-type-options"] == "nosniff"
     assert "default-src 'self'" in res.headers["content-security-policy"]
-    assert "https://cdn.jsdelivr.net" in res.headers["content-security-policy"]
+    # The pose library is vendored and self-hosted: no third-party
+    # host appears anywhere in the policy.
+    assert "cdn.jsdelivr.net" not in res.headers["content-security-policy"]
+    assert "https://" not in res.headers["content-security-policy"]
+    assert res.headers["strict-transport-security"].startswith("max-age=")
 
 
 def test_frontend_real_device_and_privacy_features(client):
     home = client.get("/").text
-    assert "@mediapipe/pose@0.5.1675469404/pose.js" in home  # pinned version
+    assert "/vendor/mediapipe-pose/pose.js" in home  # vendored, self-hosted
+    assert "cdn.jsdelivr.net" not in home  # no third-party script host
     assert 'integrity="sha384-' in home  # with SRI
     assert 'id="auth-age"' in home  # age gate control
     assert 'id="voice-file"' not in home  # no arbitrary file upload path

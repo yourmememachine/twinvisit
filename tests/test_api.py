@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("TWINVISIT_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("TWINVISIT_MAIL_MODE", "capture")
+    monkeypatch.setenv("TWINVISIT_ALLOW_CAPTURE", "1")
     from app import db, mailer, ratelimit
     ratelimit.reset()
     mailer.outbox.clear()
@@ -22,7 +23,7 @@ def client(tmp_path, monkeypatch):
         yield c
 
 
-def _register(client, email="sam@example.com", password="password123"):
+def _register(client, email="sam@example.com", password="Str0ng!Pass-42"):
     res = client.post("/api/auth/register", json={"email": email, "password": password, "display_name": "Sam", "age_confirmed": True})
     assert res.status_code == 201, res.text
     from app import mailer
@@ -80,7 +81,7 @@ def test_register_and_me(client):
 
 def test_register_duplicate_email_rejected(client):
     _register(client)
-    res = client.post("/api/auth/register", json={"email": "sam@example.com", "password": "password123", "age_confirmed": True})
+    res = client.post("/api/auth/register", json={"email": "sam@example.com", "password": "Str0ng!Pass-42", "age_confirmed": True})
     assert res.status_code == 409
 
 
@@ -97,7 +98,7 @@ def test_login_wrong_password_rejected(client):
 
 def test_login_ok(client):
     _register(client)
-    res = client.post("/api/auth/login", json={"email": "sam@example.com", "password": "password123"})
+    res = client.post("/api/auth/login", json={"email": "sam@example.com", "password": "Str0ng!Pass-42"})
     assert res.status_code == 200 and res.json()["token"]
 
 
@@ -211,7 +212,7 @@ def test_delete_clone_removes_its_files(client, tmp_path):
     client.post(f"/api/clones/{clone['id']}/voice-sample", files=_sample_files(), data=_sample_data(clone), headers=_headers(token))
     folder = tmp_path / "data" / "uploads" / "user_1" / f"clone_{clone['id']}"
     assert folder.exists() and any(folder.iterdir())
-    assert client.delete(f"/api/clones/{clone['id']}", headers=_headers(token)).status_code == 200
+    assert client.request("DELETE", f"/api/clones/{clone['id']}", json={"password": "Str0ng!Pass-42"}, headers=_headers(token)).status_code == 200
     assert not folder.exists()
     assert client.get(f"/api/clones/{clone['id']}", headers=_headers(token)).status_code == 404
 

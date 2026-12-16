@@ -19,6 +19,7 @@ WAV_BYTES = b"RIFF" + (36).to_bytes(4, "little") + b"WAVEfmt " + b"\x10\x00\x00\
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("TWINVISIT_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("TWINVISIT_MAIL_MODE", "capture")
+    monkeypatch.setenv("TWINVISIT_ALLOW_CAPTURE", "1")
     monkeypatch.delenv("WEB_CONCURRENCY", raising=False)
     monkeypatch.delenv("UVICORN_WORKERS", raising=False)
     from app import db, mailer, ratelimit
@@ -30,7 +31,7 @@ def client(tmp_path, monkeypatch):
         yield c
 
 
-def _register(client, email="sam@example.com", password="password123"):
+def _register(client, email="sam@example.com", password="Str0ng!Pass-42"):
     res = client.post("/api/auth/register", json={
         "email": email, "password": password, "display_name": "Sam", "age_confirmed": True})
     assert res.status_code == 201, res.text
@@ -91,7 +92,7 @@ def test_deleted_account_data_not_in_db_or_wal(client, tmp_path):
     assert b"gone-marker@example.com" in before
     assert b"GoneMarkerClone" in before
 
-    res = client.request("DELETE", "/api/auth/me", headers=_headers(token))
+    res = client.request("DELETE", "/api/auth/me", json={"password": "Str0ng!Pass-42"}, headers=_headers(token))
     assert res.status_code == 200
 
     after = _raw_db_bytes(tmp_path)
@@ -107,7 +108,7 @@ def test_deleted_clone_data_not_in_db_or_wal(client, tmp_path):
     clone = _make_active_clone_with_talk(client, token, "VanishCloneName", "vanish talk text")
     assert b"VanishCloneName" in _raw_db_bytes(tmp_path)
 
-    res = client.request("DELETE", f"/api/clones/{clone['id']}", headers=_headers(token))
+    res = client.request("DELETE", f"/api/clones/{clone['id']}", json={"password": "Str0ng!Pass-42"}, headers=_headers(token))
     assert res.status_code == 200
 
     after = _raw_db_bytes(tmp_path)

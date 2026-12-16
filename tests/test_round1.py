@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-PW = "password123"
+PW = "Str0ng!Pass-42"
 PW2 = "otherpassword456"
 
 
@@ -19,6 +19,7 @@ PW2 = "otherpassword456"
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("TWINVISIT_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("TWINVISIT_MAIL_MODE", "capture")
+    monkeypatch.setenv("TWINVISIT_ALLOW_CAPTURE", "1")
     from app import db, mailer, ratelimit
     ratelimit.reset()
     mailer.outbox.clear()
@@ -124,7 +125,17 @@ def test_connection_decline_then_rerequest(client):
                       headers=_h(a_tok)).json()["id"]
     out = client.post(f"/api/connections/{cid}/decline", headers=_h(b_tok))
     assert out.status_code == 200 and out.json()["status"] == "declined"
-    # A declined pair can be asked again — even from the other side.
+    # A declined pair cannot be re-asked at once, from either
+    # side: the closure carries a cooling-off period, so a "no"
+    # cannot be worn down by re-sending the request.
+    res = client.post("/api/connections", json={"email": "a@example.com"}, headers=_h(b_tok))
+    assert res.status_code == 409
+    res = client.post("/api/connections", json={"email": "b@example.com"}, headers=_h(a_tok))
+    assert res.status_code == 409
+    # Once the cooling-off period has passed (simulated by aging
+    # the closure timestamp), asking again works — even from the
+    # other side.
+    _db("UPDATE connections SET updated_at = datetime('now', '-31 days') WHERE id = ?", (cid,))
     res = client.post("/api/connections", json={"email": "a@example.com"}, headers=_h(b_tok))
     assert res.status_code == 201 and res.json()["status"] == "pending"
     assert res.json()["direction"] == "outgoing"
@@ -338,6 +349,7 @@ def _capsule(client, token, clone_id, **kw):
 def test_capsule_create_list_edit_delete(client):
     a_tok, _ = _register(client, "a@example.com")
     clone = _clone(client, a_tok)
+    _activate(client, a_tok, clone)
     made = _capsule(client, a_tok, clone["id"])
     assert made.status_code == 201, made.text
     cap = made.json()
@@ -356,6 +368,7 @@ def test_capsule_validation(client):
     a_tok, _ = _register(client, "a@example.com")
     b_tok, b_id = _register(client, "b@example.com")
     clone = _clone(client, a_tok)
+    _activate(client, a_tok, clone)
     past = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M")
     assert _capsule(client, a_tok, clone["id"], deliver_at=past).status_code == 422
     assert _capsule(client, a_tok, clone["id"], deliver_at="next spring").status_code == 422
@@ -371,6 +384,7 @@ def test_capsule_inbox_timing_and_delivery(client):
     a_tok, _ = _register(client, "a@example.com")
     b_tok, b_id = _register(client, "b@example.com")
     clone = _clone(client, a_tok)
+    _activate(client, a_tok, clone)
     _connect(client, a_tok, "b@example.com", b_tok)
     cap = _capsule(client, a_tok, clone["id"], recipient_id=b_id).json()
     # Not yet time: the inbox is empty, the capsule is invisible.
@@ -394,6 +408,7 @@ def test_capsule_circle_addressing_and_stranger_invisible(client):
     b_tok, _ = _register(client, "b@example.com")
     c_tok, _ = _register(client, "c@example.com")
     clone = _clone(client, a_tok)
+    _activate(client, a_tok, clone)
     _connect(client, a_tok, "b@example.com", b_tok)
     cap = _capsule(client, a_tok, clone["id"], recipient_id=None).json()  # whole circle
     _db("UPDATE capsules SET deliver_at_utc = ? WHERE id = ?",
@@ -425,11 +440,12 @@ def test_vault_export_only_own_data(client):
     a_tok, _ = _register(client, "a@example.com")
     b_tok, _ = _register(client, "b@example.com")
     a_clone = _clone(client, a_tok, "Alpha")
+    _activate(client, a_tok, a_clone)
     b_clone = _clone(client, b_tok, "Beta")
     _memory(client, a_tok, a_clone["id"], body="Alpha story")
     _memory(client, b_tok, b_clone["id"], body="Beta story")
     _capsule(client, a_tok, a_clone["id"])
-    res = client.get("/api/vault/export", headers=_h(a_tok))
+    res = client.post("/api/vault/export", json={"password": PW}, headers=_h(a_tok))
     assert res.status_code == 200
     assert "attachment" in res.headers["content-disposition"]
     data = res.json()
@@ -566,7 +582,7 @@ def test_delete_account_with_guest_holding_live_pass(client):
     from app.main import check_conversation_pass
     assert check_conversation_pass(pass_token, b_id, clone["id"]) is True
     # Owner deletes the account while the guest's pass is live.
-    res = client.delete("/api/auth/me", headers=_h(a_tok))
+    res = client.request("DELETE", "/api/auth/me", json={"password": PW}, headers=_h(a_tok))
     assert res.status_code == 200, res.text
     # Owner and clone are gone.
     assert client.get("/api/auth/me", headers=_h(a_tok)).status_code == 401

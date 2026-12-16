@@ -21,6 +21,7 @@ SQLI = ["' OR '1'='1", "' OR 1=1 --", "'; DROP TABLE users; --", "' UNION SELECT
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("TWINVISIT_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("TWINVISIT_MAIL_MODE", "capture")
+    monkeypatch.setenv("TWINVISIT_ALLOW_CAPTURE", "1")
     from app import db, mailer, ratelimit
     ratelimit.reset()
     mailer.outbox.clear()
@@ -30,7 +31,7 @@ def client(tmp_path, monkeypatch):
         yield c
 
 
-def _register(client, email="sam@example.com", password="password123", **extra):
+def _register(client, email="sam@example.com", password="Str0ng!Pass-42", **extra):
     body = {"email": email, "password": password, "display_name": "Sam", "age_confirmed": True}
     body.update(extra)
     res = client.post("/api/auth/register", json=body)
@@ -66,7 +67,7 @@ def _two_users(client):
 
 def test_login_unknown_email_and_wrong_password_are_identical(client):
     _register(client)
-    unknown = client.post("/api/auth/login", json={"email": "ghost@example.com", "password": "password123"})
+    unknown = client.post("/api/auth/login", json={"email": "ghost@example.com", "password": "Str0ng!Pass-42"})
     wrong = client.post("/api/auth/login", json={"email": "sam@example.com", "password": "wrongwrong"})
     assert unknown.status_code == wrong.status_code == 401
     assert unknown.json() == wrong.json()
@@ -79,7 +80,7 @@ def test_login_unknown_email_still_pays_password_hash_cost(client, monkeypatch):
     calls = []
     real = auth.verify_password
     monkeypatch.setattr(auth, "verify_password", lambda pw, stored: calls.append(stored) or real(pw, stored))
-    res = client.post("/api/auth/login", json={"email": "ghost@example.com", "password": "password123"})
+    res = client.post("/api/auth/login", json={"email": "ghost@example.com", "password": "Str0ng!Pass-42"})
     assert res.status_code == 401
     assert calls, "no password verification ran for an unknown email"
 
@@ -96,13 +97,13 @@ def test_forwarded_for_rotation_cannot_multiply_register_limit(client, monkeypat
     for i in range(3):
         res = client.post(
             "/api/auth/register",
-            json={"email": f"rot{i}@example.com", "password": "password123", "age_confirmed": True},
+            json={"email": f"rot{i}@example.com", "password": "Str0ng!Pass-42", "age_confirmed": True},
             headers={"X-Forwarded-For": f"203.0.113.{i}"},
         )
         assert res.status_code == 201, res.text
     res = client.post(
         "/api/auth/register",
-        json={"email": "rot3@example.com", "password": "password123", "age_confirmed": True},
+        json={"email": "rot3@example.com", "password": "Str0ng!Pass-42", "age_confirmed": True},
         headers={"X-Forwarded-For": "203.0.113.99"},
     )
     assert res.status_code == 429
@@ -120,7 +121,7 @@ def test_sql_injection_everywhere_fails(client):
     assert client.get("/api/clones/1 OR 1=1", headers=_headers(token)).status_code == 422
     # Tables intact: the account and clone still work afterwards.
     assert client.get("/api/clones", headers=_headers(token)).status_code == 200
-    assert client.post("/api/auth/login", json={"email": "sam@example.com", "password": "password123"}).status_code == 200
+    assert client.post("/api/auth/login", json={"email": "sam@example.com", "password": "Str0ng!Pass-42"}).status_code == 200
 
 
 def test_control_characters_and_export_forgery_rejected(client):
@@ -129,7 +130,7 @@ def test_control_characters_and_export_forgery_rejected(client):
         res = client.post("/api/clones", json={"name": bad_name}, headers=_headers(token))
         assert res.status_code == 422, repr(bad_name)
     res = client.post("/api/auth/register", json={
-        "email": "nul\x00@example.com", "password": "password123", "age_confirmed": True})
+        "email": "nul\x00@example.com", "password": "Str0ng!Pass-42", "age_confirmed": True})
     assert res.status_code == 422
     clone = _make_clone(client, token)
     assert _upload(client, token, clone).status_code == 200
@@ -139,9 +140,15 @@ def test_control_characters_and_export_forgery_rejected(client):
     multiline = "real\n[1999-01-01 00:00:00] second paragraph"
     assert client.post(f"/api/clones/{clone['id']}/talks", json={"text": multiline},
                        headers=_headers(token)).status_code == 201
-    for bad_text in ["nul\x00byte", "carriage\rreturn", "bell\x07ring"]:
+    for bad_text in ["nul\x00byte", "bell\x07ring"]:
         assert client.post(f"/api/clones/{clone['id']}/talks", json={"text": bad_text},
                            headers=_headers(token)).status_code == 422, repr(bad_text)
+    # A carriage return is the one exception: pasted text arrives
+    # with CRLF endings, so it is normalised to a newline, not
+    # refused.
+    crlf = client.post(f"/api/clones/{clone['id']}/talks", json={"text": "one\r\ntwo"},
+                       headers=_headers(token))
+    assert crlf.status_code == 201 and crlf.json()["text"] == "one\ntwo"
     assert client.post(f"/api/clones/{clone['id']}/talks", json={"text": "   "},
                        headers=_headers(token)).status_code == 422
     assert client.post("/api/clones", json={"name": "   "}, headers=_headers(token)).status_code == 422
@@ -225,7 +232,7 @@ def test_polyglot_sample_download_is_inert_attachment(client):
 
 
 def test_oversized_bodies_refused_before_parsing(client):
-    big_json = b'{"email":"a@b.com","password":"password123","pad":"' + b"x" * (100 * 1024) + b'"}'
+    big_json = b'{"email":"a@b.com","password":"Str0ng!Pass-42","pad":"' + b"x" * (100 * 1024) + b'"}'
     res = client.post("/api/auth/login", content=big_json, headers={"Content-Type": "application/json"})
     assert res.status_code == 413
     token = _register(client)
@@ -238,7 +245,7 @@ def test_unbounded_fields_capped(client):
     assert client.post("/api/auth/register", json={
         "email": "a@b.com", "password": "p" * 129, "age_confirmed": True}).status_code == 422
     assert client.post("/api/auth/register", json={
-        "email": "a@b.com", "password": "password123", "display_name": "n" * 81,
+        "email": "a@b.com", "password": "Str0ng!Pass-42", "display_name": "n" * 81,
         "age_confirmed": True}).status_code == 422
     token = _register(client)
     assert client.post("/api/clones", json={"name": "ok", "look": "L" * 61},
@@ -308,8 +315,8 @@ def test_consent_cross_clone_phrase_replay_fails(client):
 
 def test_age_gate_direct_api_bypass_fails(client):
     for body in [
-        {"email": "kid@example.com", "password": "password123"},
-        {"email": "kid@example.com", "password": "password123", "age_confirmed": False},
-        {"email": "kid@example.com", "password": "password123", "age_confirmed": 0},
+        {"email": "kid@example.com", "password": "Str0ng!Pass-42"},
+        {"email": "kid@example.com", "password": "Str0ng!Pass-42", "age_confirmed": False},
+        {"email": "kid@example.com", "password": "Str0ng!Pass-42", "age_confirmed": 0},
     ]:
         assert client.post("/api/auth/register", json=body).status_code == 422, body

@@ -27,7 +27,7 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-PW = "password123"
+PW = "Str0ng!Pass-42"
 WAV = b"RIFF" + b"\x24\x00\x00\x00" + b"WAVEfmt " + b"\x10\x00\x00\x00" + b"\x00" * 64
 
 
@@ -35,6 +35,7 @@ WAV = b"RIFF" + b"\x24\x00\x00\x00" + b"WAVEfmt " + b"\x10\x00\x00\x00" + b"\x00
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("TWINVISIT_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("TWINVISIT_MAIL_MODE", "capture")
+    monkeypatch.setenv("TWINVISIT_ALLOW_CAPTURE", "1")
     from app import db, mailer, ratelimit
     ratelimit.reset()
     mailer.outbox.clear()
@@ -292,12 +293,16 @@ def test_shared_memories_require_safe_word_pass(client):
     url = f"/api/clones/{clone['id']}/shared-memories"
     no_pass = client.get(url, headers=_h(b_tok))
     assert no_pass.status_code == 403 and no_pass.json()["detail"] == "Safe-word required"
-    bogus = client.get(url + "?pass_token=nonsense", headers=_h(b_tok))
+    bogus = client.get(url, headers={**_h(b_tok), "X-Pass-Token": "nonsense"})
     assert bogus.status_code == 403
     good = client.post(f"/api/clones/{clone['id']}/safe-word/verify",
                        json={"safe_word": "purple mango"}, headers=_h(b_tok))
     assert good.status_code == 200, good.text
-    ok = client.get(url + f"?pass_token={good.json()['pass_token']}", headers=_h(b_tok))
+    # The pass travels in the X-Pass-Token header only: the real
+    # token in the query string is ignored (URLs land in logs).
+    in_query = client.get(url + f"?pass_token={good.json()['pass_token']}", headers=_h(b_tok))
+    assert in_query.status_code == 403
+    ok = client.get(url, headers={**_h(b_tok), "X-Pass-Token": good.json()["pass_token"]})
     assert ok.status_code == 200
     assert [m["kind"] for m in ok.json()["memories"]] == ["qa"]
 
@@ -338,7 +343,7 @@ def test_guest_deletion_preserves_owners_records(client):
     room = _room(client, a_tok, b_tok, clone["id"], b_id, a_id)
     client.post(f"/api/rooms/{room['id']}/end", headers=_h(a_tok))
     assert client.get("/api/room-summaries", headers=_h(a_tok)).json()["summaries"]
-    res = client.delete("/api/auth/me", headers=_h(b_tok))
+    res = client.request("DELETE", "/api/auth/me", json={"password": PW}, headers=_h(b_tok))
     assert res.status_code == 200, res.text
     assert client.get("/api/auth/me", headers=_h(b_tok)).status_code == 401
     # The owner's capsule is still the owner's record...
@@ -363,7 +368,7 @@ def test_owner_deletion_removes_everything_of_theirs(client):
     _due_capsule(client, a_tok, clone["id"], b_id)
     room = _room(client, a_tok, b_tok, clone["id"], b_id, a_id)
     client.post(f"/api/rooms/{room['id']}/end", headers=_h(a_tok))
-    res = client.delete("/api/auth/me", headers=_h(a_tok))
+    res = client.request("DELETE", "/api/auth/me", json={"password": PW}, headers=_h(a_tok))
     assert res.status_code == 200, res.text
     assert _db("SELECT id FROM clones WHERE user_id = ?", (a_id,)) == []
     assert _db("SELECT id FROM capsules WHERE owner_id = ?", (a_id,)) == []
@@ -394,7 +399,14 @@ def test_paragraphs_allowed_in_long_text_only(client):
     assert bell.status_code == 422
     cr = client.post(f"/api/clones/{clone['id']}/memories", json={
         "kind": "story", "body": "Carriage\rreturn"}, headers=_h(tok))
-    assert cr.status_code == 422
+    # A carriage return in long text is not refused: pasted text
+    # arrives with CRLF endings, so it is normalised to a newline
+    # and stored that way.
+    assert cr.status_code == 201, cr.text
+    assert cr.json()["body"] == "Carriage\nreturn"
+    crlf = client.post(f"/api/clones/{clone['id']}/talks", json={
+        "text": "One\r\nTwo"}, headers=_h(tok))
+    assert crlf.status_code == 201 and crlf.json()["text"] == "One\nTwo"
 
 
 # ----- 9. email validation -----
@@ -484,7 +496,7 @@ def test_code_attempts_counted_atomically_under_threads(client):
 
 def test_chunked_oversized_body_gets_clean_413(client):
     def chunks():
-        yield b'{"email":"a@b.com","password":"password123","pad":"'
+        yield b'{"email":"a@b.com","password":"Str0ng!Pass-42","pad":"'
         yield b"x" * (80 * 1024)
         yield b'"}'
 

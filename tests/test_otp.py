@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-PW = "password123"
+PW = "Str0ng!Pass-42"
 PW2 = "newpassword456"
 
 
@@ -19,6 +19,7 @@ PW2 = "newpassword456"
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("TWINVISIT_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("TWINVISIT_MAIL_MODE", "capture")
+    monkeypatch.setenv("TWINVISIT_ALLOW_CAPTURE", "1")
     from app import db, mailer, ratelimit
     ratelimit.reset()
     mailer.outbox.clear()
@@ -276,6 +277,7 @@ def test_mailer_mode_selection(monkeypatch):
     monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
     assert mailer.mode() == "smtp"
     monkeypatch.setenv("TWINVISIT_MAIL_MODE", "capture")
+    monkeypatch.setenv("TWINVISIT_ALLOW_CAPTURE", "1")
     assert mailer.mode() == "capture"  # explicit mode wins
     monkeypatch.setenv("TWINVISIT_MAIL_MODE", "log")
     assert mailer.mode() == "log"  # log mode exists only when chosen

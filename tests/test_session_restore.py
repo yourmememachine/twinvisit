@@ -49,9 +49,11 @@ def _region(start_marker, end_marker):
 # ----- the token is persisted on sign-in and sign-up verify -----
 
 def test_token_saved_on_login_and_register_verify():
-    # Both paths that receive a fresh token from the server hand it
-    # to the one save helper — there is no third assignment path.
-    assert JS.count("saveToken(out.token)") == 2
+    # Every path that receives a fresh token from the server hands
+    # it to the one save helper — sign-in, sign-up verification,
+    # and the sign-in step-up completion (which also ends in a
+    # fresh session token). There is no fourth assignment path.
+    assert JS.count("saveToken(out.token)") == 3
     assert "sessionStorage.setItem(TOKEN_KEY, token)" in JS
     assert 'const TOKEN_KEY = "twinvisit_token";' in JS
 
