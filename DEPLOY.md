@@ -120,9 +120,9 @@ because the app is storage-minimal by design:
 ## Email delivery for account codes
 
 Sign-up verification and password reset both work by emailing a
-6-digit code. The mailer (`app/mailer.py`) has two modes, chosen by
-environment — no paid email service and no third-party account is
-involved either way:
+6-digit code. The mailer (`app/mailer.py`) has three modes, chosen
+by environment — no paid email service and no third-party account
+is involved either way:
 
 - **SMTP mode (the production path).** When `SMTP_HOST` is set, the
   server sends codes itself over TLS using `SMTP_HOST`,
@@ -132,18 +132,37 @@ involved either way:
   account that allows SMTP sign-in. **Real email delivery at
   launch needs this configured: until it is, nobody off the server
   can receive a code.**
-- **Log mode (default, for test deployments).** With no `SMTP_HOST`
-  set, each code is written to the server log on a line marked
-  `[EMAIL-OTP LOG MODE]`, readable only by whoever runs the
-  server. That is how a private test copy is exercised end to end
-  before launch. Log mode is not a delivery channel and must not
-  be the live configuration.
+- **Log mode (explicit opt-in, for test deployments).** Only when
+  `TWINVISIT_MAIL_MODE=log` is set: each code is written to the
+  server log on a line marked `[EMAIL-OTP LOG MODE]`, readable
+  only by whoever runs the server. That is how a private test
+  copy is exercised end to end before launch — launch the test
+  copy with the variable set, e.g.
+  `TWINVISIT_MAIL_MODE=log .venv/bin/uvicorn app.main:app --workers 1 --no-proxy-headers`.
+  Log mode is not a delivery channel and must not be the live
+  configuration.
+- **Unconfigured (the default when neither is set).** There is no
+  silent fallback: the server logs an error at startup, and any
+  request that needs to send a code fails loudly until one of the
+  two modes above is chosen. A forgotten SMTP setting must be
+  obvious, never a quiet pile of live codes in a log.
 
-In both modes a code is never returned by the API or shown in the
+In every mode a code is never returned by the API or shown in the
 app; it only ever travels by email (or into the server's own log
 in log mode). `TWINVISIT_MAIL_MODE=smtp|log|capture` can force a
 mode (`capture` exists only for the automated tests, which never
 touch the network).
+
+**Code-hash secret.** Stored code hashes are HMAC-SHA256 keyed by
+a server secret. Set `TWINVISIT_OTP_SECRET` to a long random value
+in production so the secret lives outside the database entirely.
+When it is not set, the server generates a random secret once and
+keeps it in `otp-secret.key` inside the data directory (readable
+only by the server's account) — keep that file with the database
+in backups, or every outstanding code (10-minute life) is
+invalidated by a restore. Codes stored by an older build under a
+bare hash simply stop matching on upgrade; anyone mid-sign-up
+asks for a fresh code.
 
 ## Security notes for the live deployment
 
@@ -158,12 +177,13 @@ touch the network).
   lookup.
 - **Login CPU bound.** Each login attempt costs one PBKDF2
   verification at 600,000 rounds (~0.25 s CPU), paid for unknown
-  emails too. Login is limited per account (10 / 15 min) and per
-  source address (20 / 15 min), with a global backstop of 300
-  attempts per 15 minutes across all sources — capping login
-  hashing at roughly 75 CPU-seconds per window (~8% of one core)
-  however many addresses are rotated. See "Security notes" in
-  README.md.
+  emails too. Login is limited per source address (20 / 15 min),
+  by a failure counter per (account, source) pair (10 failed
+  attempts / 15 min, fed only by failures, so an attacker cannot
+  lock the account's owner out), and by a generous global
+  backstop of 3,000 attempts per 15 minutes across all sources —
+  a last-resort CPU bound, not a normal-path limit. See
+  "Security notes" in README.md.
 - **Deleted data on disk.** SQLite runs with `secure_delete` on and
   deletions are followed by a WAL checkpoint (truncate), so deleted
   accounts/clones are zeroed in the database file and do not linger

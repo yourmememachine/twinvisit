@@ -279,18 +279,21 @@ Home on the web (not yet purchased): twinvisit.com — see DEPLOY.md.
   one generic "email or password is wrong" response, and the same
   password-hash work is spent whether or not the account exists, so
   login timing does not reveal registered emails either.
-- **Login CPU cost — capped by the global backstop.** Every login
-  attempt costs one PBKDF2 verification at 600,000 rounds, roughly
-  0.25 s of CPU — including attempts on unknown emails, which is
-  what keeps timing equal. Uncapped, that would make the login
-  route a CPU-exhaustion lever. The limits are: 10 attempts per
-  account and 20 per source address per 15 minutes, plus a global
-  backstop of **300 login attempts per 15 minutes across all
-  sources**. The backstop is the real CPU bound: at ~0.25 s per
-  attempt it caps login hashing at about 75 CPU-seconds per
-  15-minute window — roughly 8% of one core — no matter how many
-  source addresses an attacker rotates through. (Registration is
-  bounded the same way: a global cap of 200 accounts per hour.)
+- **Login CPU cost — bounded without locking owners out.** Every
+  login attempt costs one PBKDF2 verification at 600,000 rounds,
+  roughly 0.25 s of CPU — including attempts on unknown emails,
+  which is what keeps timing equal. Uncapped, that would make the
+  login route a CPU-exhaustion lever, so three limits apply: 20
+  attempts per source address per 15 minutes; a failure counter of
+  10 failed attempts per (account, source address) pair per
+  15 minutes, fed only by failures — so guessing at an account
+  from one address can never lock its owner out of signing in
+  from another, and a successful sign-in costs no allowance; and
+  a generous global backstop of **3,000 login attempts per
+  15 minutes across all sources**, a last resort set far above
+  any plausible load for one host rather than a normal-path
+  limit. (Registration is bounded the same way: a global cap of
+  200 accounts per hour.)
 - **Deletion inside the database file.** The database runs with
   SQLite `secure_delete` on, so deleted rows are zeroed instead of
   left readable in free pages, and account/clone deletions are
@@ -298,10 +301,13 @@ Home on the web (not yet purchased): twinvisit.com — see DEPLOY.md.
   deleted data does not linger in the database file or its log, as
   far as SQLite allows.
 - **One-time codes (sign-up verification and password reset).**
-  Both flows use 6-digit codes with the same rules: only a SHA-256
-  hash of the code is stored (tied to its request row), a code
+  Both flows use 6-digit codes with the same rules: only a keyed
+  hash of the code is stored — HMAC-SHA256 under a server-side
+  secret, tied to its request row, so a read of the database alone
+  cannot be brute-forced back into a code — a code
   lives 10 minutes and allows at most 5 tries before its request
-  is dead, a fresh code cancels the previous one, and resends are
+  is dead (wrong tries are counted with one atomic increment, so
+  parallel guesses cannot slip past the cap), a fresh code cancels the previous one, and resends are
   cooled down for 60 seconds and rate limited per source address,
   per email and globally. Before verification, a pending sign-up
   holds the password only as its PBKDF2 hash and gives no account
@@ -310,9 +316,9 @@ Home on the web (not yet purchased): twinvisit.com — see DEPLOY.md.
   email has an account, a code is on its way", byte for byte the
   same either way, and its rate limits are applied before any
   account lookup. A code never appears in an API response — it is
-  only ever sent by email (or, in a test deployment with no
-  mailbox configured, written to the server's own log; see
-  DEPLOY.md).
+  only ever sent by email (or, in a test deployment where log
+  mode was explicitly selected, written to the server's own log;
+  see DEPLOY.md).
 
 ## Run it
 
@@ -356,8 +362,9 @@ Data lives in `./data` by default (database + uploads). Set
 ```
 
 The suite covers accounts, sign-in failures, clone create / patch /
-delete, consent activation (wrong phrase rejected, exact phrase
-activates), per-user isolation, voice sample rules, talk line
+delete, consent activation (a clone activates only through its
+recorded voice sample — there is no text-only activation path),
+per-user isolation, voice sample rules, talk line
 create / list / export / delete, and a frontend smoke check that the
 pages and scripts load — plus a hardening suite: the 18+ age gate,
 password hash strength, expired-session rejection, samples rejected

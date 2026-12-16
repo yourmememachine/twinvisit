@@ -271,11 +271,24 @@ def test_mailer_mode_selection(monkeypatch):
     from app import mailer
     monkeypatch.delenv("SMTP_HOST", raising=False)
     monkeypatch.delenv("TWINVISIT_MAIL_MODE", raising=False)
-    assert mailer.mode() == "log"  # no SMTP configured -> log mode
+    # Nothing configured and nothing chosen: NO silent log fallback.
+    assert mailer.mode() == "unconfigured"
     monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
     assert mailer.mode() == "smtp"
     monkeypatch.setenv("TWINVISIT_MAIL_MODE", "capture")
     assert mailer.mode() == "capture"  # explicit mode wins
+    monkeypatch.setenv("TWINVISIT_MAIL_MODE", "log")
+    assert mailer.mode() == "log"  # log mode exists only when chosen
+
+
+def test_mailer_unconfigured_fails_loudly(monkeypatch):
+    from app import mailer
+    mailer.outbox.clear()
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    monkeypatch.delenv("TWINVISIT_MAIL_MODE", raising=False)
+    with pytest.raises(mailer.MailDeliveryError):
+        mailer.send_code("someone@example.com", "424242", "signup")
+    assert mailer.outbox == []
 
 
 def test_mailer_log_mode_marks_the_code_line(client, caplog, monkeypatch):

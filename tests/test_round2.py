@@ -278,6 +278,11 @@ def _seed_qa(client, a_tok, clone_id):
         "answer": "Family first, always. Sit together, eat together.",
         "language": "en-US"}, headers=_h(a_tok))
     assert res.status_code == 201, res.text
+    # Co-pilot serves saved Q&A only while the owner shares this
+    # clone's memory with the circle, so the seed turns sharing on.
+    patched = client.patch(f"/api/clones/{clone_id}", json={"share_memory": True},
+                           headers=_h(a_tok))
+    assert patched.status_code == 200, patched.text
 
 
 def test_whisper_flow_and_guest_cannot_whisper(client):
@@ -289,10 +294,14 @@ def test_whisper_flow_and_guest_cannot_whisper(client):
                       headers=_h(a_tok))
     assert out.status_code == 201, out.text
     assert out.json()["event"]["kind"] == "whisper"
-    # The guest's poll sees it after the opening system event.
+    # The guest's poll receives the line as a CLONE line, never as
+    # a whisper: the guest hears the clone speak it, and the
+    # owner's hand stays invisible (see the phase-0 regression
+    # suite for the full two-account proof).
     events = client.get(f"/api/rooms/{rid}/events?after=0", headers=_h(b_tok)).json()["events"]
     kinds = [e["kind"] for e in events]
-    assert kinds[0] == "system" and "join" in kinds and "whisper" in kinds
+    assert kinds[0] == "system" and "join" in kinds and "clone" in kinds
+    assert "whisper" not in kinds
     seqs = [e["seq"] for e in events]
     assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs)
     later = client.get(f"/api/rooms/{rid}/events?after={seqs[-1]}", headers=_h(b_tok)).json()

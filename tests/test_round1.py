@@ -254,6 +254,9 @@ def test_shared_memory_gating(client):
     b_tok, b_id = _register(client, "b@example.com")
     c_tok, _ = _register(client, "c@example.com")
     clone = _clone(client, a_tok)
+    # Shared paths reach only ACTIVE clones (fix round): activate
+    # before any guest interaction in these tests.
+    _activate(client, a_tok, clone)
     _memory(client, a_tok, clone["id"], kind="qa", question="Best advice?",
             answer="Save a little every week.")
     _memory(client, a_tok, clone["id"], kind="phrase", body="Arre wah!")
@@ -305,6 +308,7 @@ def test_ask_gating_for_connections(client):
     a_tok, _ = _register(client, "a@example.com")
     b_tok, _ = _register(client, "b@example.com")
     clone = _clone(client, a_tok)
+    _activate(client, a_tok, clone)
     _memory(client, a_tok, clone["id"], kind="qa",
             question="What is your motto?", answer="Keep it simple.")
     _connect(client, a_tok, "b@example.com", b_tok)
@@ -467,6 +471,7 @@ def test_safeword_verify_pass_and_ask_gate(client):
     a_tok, _ = _register(client, "a@example.com")
     b_tok, _ = _register(client, "b@example.com")
     clone = _clone(client, a_tok)
+    _activate(client, a_tok, clone)
     _memory(client, a_tok, clone["id"], kind="qa",
             question="What is your motto?", answer="Keep it simple.")
     _connect(client, a_tok, "b@example.com", b_tok)
@@ -502,6 +507,7 @@ def test_safeword_pass_expires_and_attempts_limited(client, monkeypatch):
     a_tok, _ = _register(client, "a@example.com")
     b_tok, b_id = _register(client, "b@example.com")
     clone = _clone(client, a_tok)
+    _activate(client, a_tok, clone)
     _connect(client, a_tok, "b@example.com", b_tok)
     client.put(f"/api/clones/{clone['id']}/safe-word",
                json={"safe_word": "purple mango", "current_password": PW}, headers=_h(a_tok))
@@ -528,6 +534,7 @@ def test_safeword_verify_open_when_none_set_and_stranger_refused(client):
     b_tok, _ = _register(client, "b@example.com")
     c_tok, _ = _register(client, "c@example.com")
     clone = _clone(client, a_tok)
+    _activate(client, a_tok, clone)
     _connect(client, a_tok, "b@example.com", b_tok)
     out = client.post(f"/api/clones/{clone['id']}/safe-word/verify",
                       json={"safe_word": "anything"}, headers=_h(b_tok))
@@ -548,6 +555,7 @@ def test_delete_account_with_guest_holding_live_pass(client):
     a_tok, a_id = _register(client, "a@example.com")
     b_tok, b_id = _register(client, "b@example.com")
     clone = _clone(client, a_tok)
+    _activate(client, a_tok, clone)
     _connect(client, a_tok, "b@example.com", b_tok)
     client.put(f"/api/clones/{clone['id']}/safe-word",
                json={"safe_word": "purple mango", "current_password": PW}, headers=_h(a_tok))

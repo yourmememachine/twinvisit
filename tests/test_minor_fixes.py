@@ -185,8 +185,7 @@ def test_registration_enumeration_tradeoff_documented():
 
 def test_login_cpu_backstop_documented():
     readme = _flat("README.md")
-    assert "300 login attempts per 15 minutes" in readme
-    assert "75 CPU-seconds" in readme
+    assert "3,000 login attempts per 15 minutes" in readme
     assert "600,000 rounds" in readme
     deploy = _flat("DEPLOY.md")
-    assert "300" in deploy and "CPU" in deploy
+    assert "3,000" in deploy and "CPU" in deploy

@@ -133,9 +133,15 @@ def test_control_characters_and_export_forgery_rejected(client):
     assert res.status_code == 422
     clone = _make_clone(client, token)
     assert _upload(client, token, clone).status_code == 200
-    forged = "real\n[1999-01-01 00:00:00] forged entry"
-    assert client.post(f"/api/clones/{clone['id']}/talks", json={"text": forged},
-                       headers=_headers(token)).status_code == 422
+    # Paragraph breaks are legitimate in a talk line since the
+    # long-text relaxation — but every other control character is
+    # still refused, in talks as everywhere.
+    multiline = "real\n[1999-01-01 00:00:00] second paragraph"
+    assert client.post(f"/api/clones/{clone['id']}/talks", json={"text": multiline},
+                       headers=_headers(token)).status_code == 201
+    for bad_text in ["nul\x00byte", "carriage\rreturn", "bell\x07ring"]:
+        assert client.post(f"/api/clones/{clone['id']}/talks", json={"text": bad_text},
+                           headers=_headers(token)).status_code == 422, repr(bad_text)
     assert client.post(f"/api/clones/{clone['id']}/talks", json={"text": "   "},
                        headers=_headers(token)).status_code == 422
     assert client.post("/api/clones", json={"name": "   "}, headers=_headers(token)).status_code == 422

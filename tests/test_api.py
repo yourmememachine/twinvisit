@@ -56,7 +56,15 @@ def _make_clone(client, token, name="My Clone"):
 
 
 def _activate(client, token, clone):
-    res = client.post(f"/api/clones/{clone['id']}/consent", json={"phrase": clone["consent_phrase"]}, headers=_headers(token))
+    """Activation happens ONLY through the recorded voice sample:
+    the owner reads the clone's consent phrase into the browser
+    recorder and uploads it. There is no text-only path."""
+    res = client.post(
+        f"/api/clones/{clone['id']}/voice-sample",
+        files=_sample_files(),
+        data=_sample_data(clone),
+        headers=_headers(token),
+    )
     assert res.status_code == 200, res.text
     return res.json()
 
@@ -113,16 +121,30 @@ def test_clone_starts_as_draft_with_consent_phrase(client):
     assert clone["has_voice_sample"] is False
 
 
-def test_consent_wrong_phrase_rejected(client):
+def test_consent_text_only_path_does_not_exist(client):
+    """Regression: activation used to be possible by POSTing the
+    phrase as text — and the phrase is handed to the owner to read
+    aloud, so that proved nothing. The endpoint is gone; even the
+    exact phrase, submitted as text, leaves the clone a draft."""
     token = _register(client)
     clone = _make_clone(client, token)
-    res = client.post(f"/api/clones/{clone['id']}/consent", json={"phrase": "not the phrase at all"}, headers=_headers(token))
+    res = client.post(f"/api/clones/{clone['id']}/consent", json={"phrase": clone["consent_phrase"]}, headers=_headers(token))
+    assert res.status_code in (404, 405)  # no such route any more
+    still = client.get(f"/api/clones/{clone['id']}", headers=_headers(token)).json()
+    assert still["status"] == "draft"
+
+
+def test_consent_sample_wrong_phrase_rejected(client):
+    token = _register(client)
+    clone = _make_clone(client, token)
+    data = {"phrase": "not the phrase at all", "recorded_in_browser": "true"}
+    res = client.post(f"/api/clones/{clone['id']}/voice-sample", files=_sample_files(), data=data, headers=_headers(token))
     assert res.status_code == 400
     still = client.get(f"/api/clones/{clone['id']}", headers=_headers(token)).json()
     assert still["status"] == "draft"
 
 
-def test_consent_exact_phrase_activates_case_insensitive(client):
+def test_consent_sample_activates_case_insensitive(client):
     token = _register(client)
     clone = _make_clone(client, token)
     out = _activate(client, token, {**clone, "consent_phrase": clone["consent_phrase"].upper()})
@@ -155,7 +177,7 @@ def test_users_cannot_see_each_others_clones(client):
     assert client.get("/api/clones", headers=_headers(t2)).json()["clones"] == []
     assert client.get(f"/api/clones/{clone['id']}", headers=_headers(t2)).status_code == 403
     assert client.delete(f"/api/clones/{clone['id']}", headers=_headers(t2)).status_code == 403
-    assert client.post(f"/api/clones/{clone['id']}/consent", json={"phrase": clone["consent_phrase"]}, headers=_headers(t2)).status_code == 403
+    assert client.post(f"/api/clones/{clone['id']}/voice-sample", files=_sample_files(), data=_sample_data(clone), headers=_headers(t2)).status_code == 403
 
 
 def test_missing_clone_is_404(client):
