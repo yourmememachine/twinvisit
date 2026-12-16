@@ -2998,69 +2998,79 @@ def _own_capsule(capsule_id: int, user: dict) -> dict:
 
 @app.patch("/api/capsules/{capsule_id}")
 def patch_capsule(capsule_id: int, body: CapsulePatch, user: dict = Depends(auth.current_user)):
-    capsule = _own_capsule(capsule_id, user)
+    _own_capsule(capsule_id, user)
+    # The delivered and due checks run HERE, on the connection
+    # that writes the update — not on short-lived connections
+    # that close before the write opens. A delivery landing (or
+    # the delivery moment passing) between a check on one
+    # connection and an update on another would let a letter
+    # that is already out the door be edited; what the write
+    # acts on is what the write just saw (the same discipline
+    # the room writes follow). The update computation below
+    # reads this same fresh row, so a timezone-only change is
+    # derived from the stored instant as it stands now, not as
+    # it stood when the request began.
     conn = db.connect()
     try:
+        capsule = dict(
+            conn.execute("SELECT * FROM capsules WHERE id = ?", (capsule_id,)).fetchone()
+        )
         delivered = conn.execute(
             "SELECT 1 FROM capsule_deliveries WHERE capsule_id = ?", (capsule_id,)
         ).fetchone()
-    finally:
-        conn.close()
-    if delivered is not None:
-        raise HTTPException(status_code=409, detail="That capsule has already been delivered and can no longer be changed")
-    if capsule["deliver_at_utc"] <= _fmt_utc(datetime.now(timezone.utc)):
-        # Its moment has arrived, opened or not: the letter is
-        # effectively sent, and editing a sent letter would
-        # rewrite what the recipient is about to read.
-        raise HTTPException(status_code=409, detail="That capsule's delivery time has passed and it can no longer be changed")
-    updates = {k: v for k, v in body.model_dump().items() if v is not None}
-    if "recipient_id" in body.model_fields_set:
-        _capsule_recipient_check(user, body.recipient_id)
-        updates["recipient_id"] = body.recipient_id
-    if "tz_name" in body.model_fields_set:
-        # An explicit null CLEARS the zone: the capsule falls
-        # back to its fixed offset for any later re-parse. An
-        # absent field leaves the stored zone alone.
-        # model_fields_set is what tells the two apart —
-        # model_dump() shows null for both.
-        updates["tz_name"] = body.tz_name
-    if not updates:
-        raise HTTPException(status_code=422, detail="Nothing to update")
-    if "kind" in updates and updates["kind"] not in CAPSULE_KINDS:
-        raise HTTPException(status_code=422, detail="Unknown capsule kind")
-    if "deliver_at" in updates or "tz_offset_minutes" in updates or "tz_name" in updates:
-        offset = updates.get("tz_offset_minutes", capsule["tz_offset_minutes"])
-        zone = updates.get("tz_name", capsule.get("tz_name"))
-        raw = updates.get("deliver_at")
-        if raw is None:
-            # A timezone-only change: the moment the owner picked
-            # is a wall-clock time ("9:00 on her birthday"), so the
-            # stored UTC instant must move with the zone instead of
-            # staying pinned to the old zone's reading of it. Read
-            # the wall time back out of the stored instant in the
-            # OLD zone (or the old fixed offset), then let the
-            # parse below read it in the new one — the same code
-            # path a fresh deliver_at takes, gap rule included.
-            stored = datetime.strptime(
-                capsule["deliver_at_utc"], "%Y-%m-%d %H:%M:%S"
-            ).replace(tzinfo=timezone.utc)
-            old_zone = capsule.get("tz_name")
-            if old_zone:
-                wall = stored.astimezone(ZoneInfo(old_zone))
-            else:
-                wall = stored.astimezone(
-                    timezone(timedelta(minutes=capsule["tz_offset_minutes"]))
-                )
-            raw = wall.strftime("%Y-%m-%dT%H:%M:%S")
-        when = _parse_deliver_at(raw, offset, zone)
-        if when <= datetime.now(timezone.utc):
-            raise HTTPException(status_code=422, detail="Delivery time must be in the future")
-        updates["deliver_at_utc"] = _fmt_utc(when)
-        updates.pop("deliver_at", None)
-    if "text" in updates:
-        updates["text"] = updates["text"].strip()
-    conn = db.connect()
-    try:
+        if delivered is not None:
+            raise HTTPException(status_code=409, detail="That capsule has already been delivered and can no longer be changed")
+        if capsule["deliver_at_utc"] <= _fmt_utc(datetime.now(timezone.utc)):
+            # Its moment has arrived, opened or not: the letter is
+            # effectively sent, and editing a sent letter would
+            # rewrite what the recipient is about to read.
+            raise HTTPException(status_code=409, detail="That capsule's delivery time has passed and it can no longer be changed")
+        updates = {k: v for k, v in body.model_dump().items() if v is not None}
+        if "recipient_id" in body.model_fields_set:
+            _capsule_recipient_check(user, body.recipient_id)
+            updates["recipient_id"] = body.recipient_id
+        if "tz_name" in body.model_fields_set:
+            # An explicit null CLEARS the zone: the capsule falls
+            # back to its fixed offset for any later re-parse. An
+            # absent field leaves the stored zone alone.
+            # model_fields_set is what tells the two apart —
+            # model_dump() shows null for both.
+            updates["tz_name"] = body.tz_name
+        if not updates:
+            raise HTTPException(status_code=422, detail="Nothing to update")
+        if "kind" in updates and updates["kind"] not in CAPSULE_KINDS:
+            raise HTTPException(status_code=422, detail="Unknown capsule kind")
+        if "deliver_at" in updates or "tz_offset_minutes" in updates or "tz_name" in updates:
+            offset = updates.get("tz_offset_minutes", capsule["tz_offset_minutes"])
+            zone = updates.get("tz_name", capsule.get("tz_name"))
+            raw = updates.get("deliver_at")
+            if raw is None:
+                # A timezone-only change: the moment the owner picked
+                # is a wall-clock time ("9:00 on her birthday"), so the
+                # stored UTC instant must move with the zone instead of
+                # staying pinned to the old zone's reading of it. Read
+                # the wall time back out of the stored instant in the
+                # OLD zone (or the old fixed offset), then let the
+                # parse below read it in the new one — the same code
+                # path a fresh deliver_at takes, gap rule included.
+                stored = datetime.strptime(
+                    capsule["deliver_at_utc"], "%Y-%m-%d %H:%M:%S"
+                ).replace(tzinfo=timezone.utc)
+                old_zone = capsule.get("tz_name")
+                if old_zone:
+                    wall = stored.astimezone(ZoneInfo(old_zone))
+                else:
+                    wall = stored.astimezone(
+                        timezone(timedelta(minutes=capsule["tz_offset_minutes"]))
+                    )
+                raw = wall.strftime("%Y-%m-%dT%H:%M:%S")
+            when = _parse_deliver_at(raw, offset, zone)
+            if when <= datetime.now(timezone.utc):
+                raise HTTPException(status_code=422, detail="Delivery time must be in the future")
+            updates["deliver_at_utc"] = _fmt_utc(when)
+            updates.pop("deliver_at", None)
+        if "text" in updates:
+            updates["text"] = updates["text"].strip()
         cols = ", ".join(f"{k} = ?" for k in updates)
         conn.execute(f"UPDATE capsules SET {cols} WHERE id = ?", (*updates.values(), capsule_id))
         conn.commit()
