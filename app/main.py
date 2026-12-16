@@ -1506,6 +1506,17 @@ def delete_account(
             "(SELECT id FROM clones WHERE user_id = ?)",
             (uid, uid),
         )
+        # The guard counters are the deleter's rows too: the
+        # step-up events, password-confirm failures and safe-word
+        # failures (theirs as the guesser, and other members'
+        # failures against the deleter's clones).
+        conn.execute("DELETE FROM login_challenge_events WHERE user_id = ?", (uid,))
+        conn.execute("DELETE FROM password_confirm_attempts WHERE user_id = ?", (uid,))
+        conn.execute(
+            "DELETE FROM safeword_failures WHERE user_id = ? OR clone_id IN "
+            "(SELECT id FROM clones WHERE user_id = ?)",
+            (uid, uid),
+        )
         conn.execute("DELETE FROM login_challenges WHERE user_id = ?", (uid,))
         conn.execute("DELETE FROM clones WHERE user_id = ?", (uid,))
         conn.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
@@ -1632,6 +1643,7 @@ def delete_clone(
         conn.execute("DELETE FROM capsules WHERE clone_id = ?", (clone_id,))
         conn.execute("DELETE FROM memories WHERE clone_id = ?", (clone_id,))
         conn.execute("DELETE FROM conversation_passes WHERE clone_id = ?", (clone_id,))
+        conn.execute("DELETE FROM safeword_failures WHERE clone_id = ?", (clone_id,))
         conn.execute("DELETE FROM consent_events WHERE clone_id = ?", (clone_id,))
         conn.execute("DELETE FROM talks WHERE clone_id = ?", (clone_id,))
         conn.execute("DELETE FROM clones WHERE id = ?", (clone_id,))
