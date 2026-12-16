@@ -3985,10 +3985,10 @@ def post_room_event(room_id: int, body: RoomEventBody, request: Request, user: d
             # off, the guest hears the honest fallback line, never
             # Q&A content the owner chose not to share.
             clone_row = conn.execute(
-                "SELECT share_memory FROM clones WHERE id = ?", (row["clone_id"],)
+                "SELECT share_memory FROM clones WHERE id = ?", (fresh["clone_id"],)
             ).fetchone()
             if clone_row is not None and clone_row["share_memory"]:
-                answer, answer_lang = _clone_reply_for(row, body.text)
+                answer, answer_lang = _clone_reply_for(fresh, body.text)
             else:
                 answer, answer_lang = _ASK_FALLBACK, languages.DEFAULT_LANGUAGE
             extra.append(_append_event(conn, room_id, None, "clone", answer, answer_lang,
