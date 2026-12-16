@@ -81,6 +81,12 @@ def max_memories_per_clone() -> int:
 
 # ---------- audio sniffing ----------
 
+# The ISO BMFF major brands that carry audio only (M4A audio,
+# M4B audiobooks, M4P protected audio). Any other ftyp brand —
+# isom/avc1 video, heic/avif images — is not a voice sample.
+_AUDIO_FTYP_BRANDS = (b"M4A ", b"M4B ", b"M4P ")
+
+
 def sniff_audio(data: bytes) -> tuple[str, str] | None:
     """Identify audio from its actual bytes, never from a client claim.
 
@@ -95,7 +101,10 @@ def sniff_audio(data: bytes) -> tuple[str, str] | None:
         return ".flac", "audio/flac"
     if len(data) >= 4 and data[0:4] == b"\x1a\x45\xdf\xa3":  # EBML header (WebM)
         return ".webm", "audio/webm"
-    if len(data) >= 8 and data[4:8] == b"ftyp":
+    # ISO BMFF: the ftyp box alone identifies nothing — video
+    # MP4s and HEIC/AVIF images share the container. The major
+    # brand decides: only the audio brands are a voice sample.
+    if len(data) >= 12 and data[4:8] == b"ftyp" and data[8:12] in _AUDIO_FTYP_BRANDS:
         return ".m4a", "audio/mp4"
     if len(data) >= 3 and data[0:3] == b"ID3":
         return ".mp3", "audio/mpeg"
