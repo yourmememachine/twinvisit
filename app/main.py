@@ -275,7 +275,10 @@ async def security_headers(request: Request, call_next):
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 # Long-text variant: newline and tab are legitimate inside a
 # story, a letter or a talk line, so only those two are let
-# through; every other control character (CR included) is refused.
+# through; every other control character is refused. Carriage
+# returns are normalised to newlines before the check (text
+# pasted from anywhere arrives with CRLF endings) instead of
+# being rejected for them.
 _CONTROL_CHARS_MULTILINE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
@@ -288,11 +291,13 @@ def _clean_text(value, strip=False, multiline=False):
     characters are refused at the door instead of stored. Fields
     that hold long text (stories, memories, capsule letters, talk
     lines) pass multiline=True: paragraph breaks and tabs are part
-    of writing, and only those two characters are excused. Short
-    fields — names, emails, single-line labels — stay strictly
-    single-line.
+    of writing, CRLF/CR line endings are normalised to LF, and
+    only those characters are excused. Short fields — names,
+    emails, single-line labels — stay strictly single-line.
     """
     if isinstance(value, str):
+        if multiline:
+            value = value.replace("\r\n", "\n").replace("\r", "\n")
         pattern = _CONTROL_CHARS_MULTILINE if multiline else _CONTROL_CHARS
         if pattern.search(value):
             raise ValueError("Text contains control characters")
@@ -1297,6 +1302,16 @@ def delete_account(
             "(SELECT id FROM clones WHERE user_id = ?)",
             (uid, uid),
         )
+        # The consent ledger is append-only in normal operation —
+        # no endpoint edits or removes an entry — but an account
+        # deletion is an erasure: the deleter's ledger rows go
+        # with everything else of theirs.
+        conn.execute(
+            "DELETE FROM consent_events WHERE user_id = ? OR clone_id IN "
+            "(SELECT id FROM clones WHERE user_id = ?)",
+            (uid, uid),
+        )
+        conn.execute("DELETE FROM login_challenges WHERE user_id = ?", (uid,))
         conn.execute("DELETE FROM clones WHERE user_id = ?", (uid,))
         conn.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
         conn.execute("DELETE FROM password_resets WHERE user_id = ?", (uid,))
@@ -1317,7 +1332,7 @@ def delete_account(
 # ---------- clones ----------
 
 @app.post("/api/clones", status_code=201)
-def create_clone(body: CloneBody, user: dict = Depends(auth.current_user)):
+def create_clone(body: CloneBody, request: Request, user: dict = Depends(auth.current_user)):
     limit = max_clones_per_user()
     phrase = phrases.new_phrase()
     conn = db.connect()
@@ -1342,6 +1357,15 @@ def create_clone(body: CloneBody, user: dict = Depends(auth.current_user)):
                 status_code=409,
                 detail=f"Clone limit reached ({limit} per account). Delete a clone first.",
             )
+        # The consent ledger opens with the clone: an append-only
+        # record that this account created a clone with this
+        # consent phrase (stored as its keyed hash, never the
+        # phrase itself — see app/otp.py phrase_hash).
+        conn.execute(
+            "INSERT INTO consent_events (clone_id, user_id, kind, phrase_hash, client_ip) "
+            "VALUES (?, ?, 'created', ?, ?)",
+            (cur.lastrowid, user["id"], otp.phrase_hash(cur.lastrowid, phrase), _client_key(request)),
+        )
         conn.commit()
         row = conn.execute("SELECT * FROM clones WHERE id = ?", (cur.lastrowid,)).fetchone()
     finally:
@@ -1413,6 +1437,7 @@ def delete_clone(
         conn.execute("DELETE FROM capsules WHERE clone_id = ?", (clone_id,))
         conn.execute("DELETE FROM memories WHERE clone_id = ?", (clone_id,))
         conn.execute("DELETE FROM conversation_passes WHERE clone_id = ?", (clone_id,))
+        conn.execute("DELETE FROM consent_events WHERE clone_id = ?", (clone_id,))
         conn.execute("DELETE FROM talks WHERE clone_id = ?", (clone_id,))
         conn.execute("DELETE FROM clones WHERE id = ?", (clone_id,))
         conn.commit()
@@ -1486,10 +1511,19 @@ async def upload_voice_sample(
         if projected > max_sample_bytes_per_user():
             raise HTTPException(status_code=413, detail="Voice sample storage limit for this account reached")
         folder = db.uploads_dir(user["id"], clone_id)
-        for old in folder.iterdir():
-            old.unlink()
         target = folder / f"sample{suffix}"  # server-generated name only
-        target.write_bytes(bytes(data))
+        # Atomic replacement: the new sample is written to a temp
+        # file in the same folder and renamed over the target, so
+        # the stored path never points at a missing or half-written
+        # file — a crash mid-write leaves the OLD sample intact.
+        # Only after the rename are the other files (the previous
+        # sample under a different suffix, any stray temp) removed.
+        tmp = folder / f".sample-{secrets.token_hex(6)}.tmp"
+        tmp.write_bytes(bytes(data))
+        os.replace(tmp, target)
+        for old in folder.iterdir():
+            if old != target:
+                old.unlink()
         conn = db.connect()
         try:
             # This upload is the ONLY path that activates a clone:
@@ -1504,6 +1538,14 @@ async def upload_voice_sample(
                 "consent_confirmed_at = COALESCE(consent_confirmed_at, datetime('now')) "
                 "WHERE id = ?",
                 (str(target), target.name, clone_id),
+            )
+            # The activation joins the consent ledger (append-only;
+            # the phrase is recorded as its keyed hash only).
+            conn.execute(
+                "INSERT INTO consent_events (clone_id, user_id, kind, phrase_hash, client_ip) "
+                "VALUES (?, ?, 'activated', ?, ?)",
+                (clone_id, user["id"], otp.phrase_hash(clone_id, clone["consent_phrase"]),
+                 _client_key(request)),
             )
             conn.commit()
             row = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
@@ -1536,11 +1578,22 @@ def _require_active(clone: dict) -> None:
 
 
 @app.post("/api/clones/{clone_id}/talks", status_code=201)
-def create_talk(clone_id: int, body: TalkBody, user: dict = Depends(auth.current_user)):
+def create_talk(clone_id: int, body: TalkBody, request: Request, user: dict = Depends(auth.current_user)):
+    _rate("talk_user", str(user["id"]), 300, 3600)
     clone = _own_clone(clone_id, user)
     _require_active(clone)
     conn = db.connect()
     try:
+        # Per-clone count quota: talk lines are unbounded writing
+        # otherwise — one clone could accumulate rows forever.
+        count = conn.execute(
+            "SELECT COUNT(*) AS n FROM talks WHERE clone_id = ?", (clone_id,)
+        ).fetchone()["n"]
+        if count >= max_talks_per_clone():
+            raise HTTPException(
+                status_code=409,
+                detail=f"Talk line limit reached ({max_talks_per_clone()} per clone). Delete some lines first.",
+            )
         cur = conn.execute(
             "INSERT INTO talks (clone_id, user_id, text, language) VALUES (?, ?, ?, ?)",
             (clone_id, user["id"], body.text.strip(), body.language),
@@ -1553,12 +1606,18 @@ def create_talk(clone_id: int, body: TalkBody, user: dict = Depends(auth.current
 
 
 @app.get("/api/clones/{clone_id}/talks")
-def list_talks(clone_id: int, user: dict = Depends(auth.current_user)):
+def list_talks(
+    clone_id: int,
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    user: dict = Depends(auth.current_user),
+):
     _own_clone(clone_id, user)
     conn = db.connect()
     try:
         rows = conn.execute(
-            "SELECT * FROM talks WHERE clone_id = ? ORDER BY id ASC", (clone_id,)
+            "SELECT * FROM talks WHERE clone_id = ? ORDER BY id ASC LIMIT ? OFFSET ?",
+            (clone_id, limit, offset),
         ).fetchall()
     finally:
         conn.close()
@@ -1908,6 +1967,15 @@ def create_memory(clone_id: int, body: MemoryBody, request: Request, user: dict 
     ref_id = _validate_memory(body, clone, user)
     conn = db.connect()
     try:
+        # Per-clone count quota, same reasoning as talk lines.
+        count = conn.execute(
+            "SELECT COUNT(*) AS n FROM memories WHERE clone_id = ?", (clone_id,)
+        ).fetchone()["n"]
+        if count >= max_memories_per_clone():
+            raise HTTPException(
+                status_code=409,
+                detail=f"Memory limit reached ({max_memories_per_clone()} per clone). Delete some memories first.",
+            )
         cur = conn.execute(
             "INSERT INTO memories (clone_id, user_id, kind, title, body, question, answer, "
             "language, event_date, voice_sample_clone_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1925,12 +1993,18 @@ def create_memory(clone_id: int, body: MemoryBody, request: Request, user: dict 
 
 
 @app.get("/api/clones/{clone_id}/memories")
-def list_memories(clone_id: int, user: dict = Depends(auth.current_user)):
+def list_memories(
+    clone_id: int,
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    user: dict = Depends(auth.current_user),
+):
     _own_clone(clone_id, user)
     conn = db.connect()
     try:
         rows = conn.execute(
-            "SELECT * FROM memories WHERE clone_id = ? ORDER BY id ASC", (clone_id,)
+            "SELECT * FROM memories WHERE clone_id = ? ORDER BY id ASC LIMIT ? OFFSET ?",
+            (clone_id, limit, offset),
         ).fetchall()
     finally:
         conn.close()
@@ -1992,7 +2066,16 @@ def _shared_memories(clone_id: int, user: dict, pass_token: str | None = None) -
 
 
 @app.get("/api/clones/{clone_id}/shared-memories")
-def shared_memories(clone_id: int, pass_token: str | None = None, user: dict = Depends(auth.current_user)):
+def shared_memories(
+    clone_id: int,
+    pass_token: str | None = Header(default=None, alias="X-Pass-Token"),
+    user: dict = Depends(auth.current_user),
+):
+    # The conversation pass travels in a header, never in the URL:
+    # a token in a query string is written into server and proxy
+    # access logs and browser history, where anyone who can read
+    # them holds the pass. There is deliberately no query-param
+    # fallback.
     return {"memories": [_memory_dict(r) for r in _shared_memories(clone_id, user, pass_token)]}
 
 
