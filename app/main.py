@@ -2243,12 +2243,29 @@ def request_connection(body: ConnectionRequestBody, request: Request, user: dict
             conn.commit()
             row = conn.execute("SELECT * FROM connections WHERE id = ?", (existing["id"],)).fetchone()
             return _connection_view(row, user)
-        cur = conn.execute(
-            "INSERT INTO connections (requester_id, addressee_id, pair_low, pair_high) "
-            "VALUES (?, ?, ?, ?)",
-            (user["id"], target["id"],
-             min(user["id"], target["id"]), max(user["id"], target["id"])),
-        )
+        try:
+            cur = conn.execute(
+                "INSERT INTO connections (requester_id, addressee_id, pair_low, pair_high) "
+                "VALUES (?, ?, ?, ?)",
+                (user["id"], target["id"],
+                 min(user["id"], target["id"]), max(user["id"], target["id"])),
+            )
+        except sqlite3.IntegrityError:
+            # A crossing request (the other person asking THIS
+            # caller at the same moment) passed the same
+            # no-connection check and landed its insert first;
+            # the canonical-pair unique index refused this one.
+            # That is not a server error — it is the sequential
+            # path's answer arriving by another route. Re-read
+            # the row that won and answer exactly as if it had
+            # been there all along. (The re-ask UPDATE above
+            # cannot hit this: it rewrites the pair columns with
+            # the values the row already holds.)
+            conn.rollback()
+            raced = _connection_between(conn, user["id"], target["id"])
+            if raced is not None and raced["status"] == "accepted":
+                raise HTTPException(status_code=409, detail="That person is already in your circle")
+            raise HTTPException(status_code=409, detail="A request is already open between you")
         conn.commit()
         row = conn.execute("SELECT * FROM connections WHERE id = ?", (cur.lastrowid,)).fetchone()
     finally:

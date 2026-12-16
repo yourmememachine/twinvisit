@@ -500,3 +500,51 @@ def test_check_password_burst_cannot_exceed_cap(client, monkeypatch):
     assert outcomes.count(403) == 10, outcomes
     assert outcomes.count(429) == 10, outcomes
     assert len(_db("SELECT * FROM password_confirm_attempts")) == 10
+
+
+# ----- 8. two-way connection-request race -----
+
+def test_request_connection_two_way_race_answers_409(client, monkeypatch):
+    a_tok, _a = _register(client, "a@example.com")
+    b_tok, _b = _register(client, "b@example.com")
+    import threading
+    from fastapi.testclient import TestClient
+    from app import main
+    real = main._connection_between
+    barrier = threading.Barrier(2)
+    lock = threading.Lock()
+    calls = {"n": 0}
+
+    def wrapper(conn, x, y):
+        row = real(conn, x, y)
+        if row is None:
+            with lock:
+                calls["n"] += 1
+                n = calls["n"]
+            if n <= 2:
+                # Hold both crossing requests at the "no
+                # connection yet" check until both have seen it,
+                # so both take the insert path together.
+                barrier.wait(timeout=15)
+        return row
+
+    monkeypatch.setattr(main, "_connection_between", wrapper)
+    results = []
+
+    def ask(tok, email):
+        with TestClient(main.app, raise_server_exceptions=False) as c:
+            res = c.post("/api/connections", json={"email": email}, headers=_h(tok))
+            results.append(res.status_code)
+
+    t1 = threading.Thread(target=ask, args=(a_tok, "b@example.com"))
+    t2 = threading.Thread(target=ask, args=(b_tok, "a@example.com"))
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+    # One request lands; the other gets the same 409 the
+    # sequential path gives — never a 500 from the canonical-pair
+    # unique index.
+    assert sorted(results) == [201, 409], results
+    rows = _db("SELECT * FROM connections")
+    assert len(rows) == 1 and rows[0]["status"] == "pending"
