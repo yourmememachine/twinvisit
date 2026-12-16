@@ -32,12 +32,12 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from . import auth, db, languages, mailer, otp, phrases, ratelimit, segments
+from . import auth, db, languages, mailer, otp, passwords, phrases, ratelimit, segments
 
 MAX_VOICE_SAMPLE_BYTES = 5 * 1024 * 1024  # 5 MB cap per sample, enforced while streaming
 
@@ -512,6 +512,7 @@ _RESET_FAILED = "That code is wrong or has expired."
 def _cleanup_otp_rows(conn, now: float) -> None:
     conn.execute("DELETE FROM pending_registrations WHERE expires_at < ?", (now,))
     conn.execute("DELETE FROM password_resets WHERE code_expires_at < ?", (now,))
+    conn.execute("DELETE FROM login_challenges WHERE expires_at < ?", (now,))
 
 
 def _issue_code(conn, table: str, row_id: int, now: float) -> str:
@@ -563,8 +564,16 @@ def register(body: RegisterBody, request: Request):
             status_code=422,
             detail="You must confirm that you are 18 or older to create an account",
         )
+    if passwords.is_common(body.password):
+        raise HTTPException(status_code=422, detail=passwords.rejection_message())
     now = time.time()
     handle = otp.new_handle()
+    # Hash the password BEFORE opening the database connection:
+    # the cleanup below runs DELETEs, which open a write
+    # transaction, and PBKDF2 at 600k rounds takes ~0.25s — holding
+    # the write lock across that whole computation serialised
+    # every other writer behind each sign-up.
+    password_hash = auth.hash_password(body.password)
     conn = db.connect()
     try:
         _cleanup_otp_rows(conn, now)
@@ -585,7 +594,7 @@ def register(body: RegisterBody, request: Request):
                 otp.hash_handle(handle),
                 email,
                 body.display_name.strip(),
-                auth.hash_password(body.password),
+                password_hash,
                 now,
                 now,
                 now + otp.pending_ttl_seconds(),
@@ -768,6 +777,17 @@ def password_reset_verify(body: ResetVerifyBody, request: Request):
     _rate("reset_verify_ip", _client_key(request), 30, 900)
     _rate("reset_verify_global", "all", 300, 900)
     email = body.email.strip().lower()
+    # Cumulative cap, on top of the per-code cap: each code allows
+    # 5 tries and a fresh code can be requested a few times an
+    # hour, so without a cross-code counter a patient attacker
+    # gets a fresh set of guesses with every code. Failed tries
+    # against the ACCOUNT (counted across all codes, 24h window)
+    # stop helping after the cap — the answer stays the generic
+    # failure either way, so the cap itself reveals nothing.
+    if ratelimit.hits("reset_fail_account", email, 86400) >= ratelimit.limit_for(
+        "reset_fail_account", 25
+    ):
+        raise HTTPException(status_code=400, detail=_RESET_FAILED)
     now = time.time()
     conn = db.connect()
     try:
@@ -784,13 +804,25 @@ def password_reset_verify(body: ResetVerifyBody, request: Request):
         )
         if ok and not otp.code_matches("password_resets", row["id"], body.code, row["code_hash"]):
             ok = False
-            # Same atomic counting as sign-up (see the helper).
+            # Same atomic counting as sign-up (see the helper),
+            # plus the cross-code account counter above.
             _record_code_failure(conn, "password_resets", row["id"])
+            ratelimit.note("reset_fail_account", email)
         if not ok:
             raise HTTPException(status_code=400, detail=_RESET_FAILED)
+        if passwords.is_common(body.new_password):
+            # The code proved the mailbox; the new password still
+            # has to pass the same blocklist as sign-up. The code
+            # is not consumed — the owner can retry with a better
+            # password while the code lives.
+            raise HTTPException(status_code=422, detail=passwords.rejection_message())
+        # The hash is computed as its own step before the UPDATE
+        # runs; only SELECTs precede it on this connection, so no
+        # write lock is held across the PBKDF2 computation.
+        new_hash = auth.hash_password(body.new_password)
         conn.execute(
             "UPDATE users SET password_hash = ? WHERE id = ?",
-            (auth.hash_password(body.new_password), user["id"]),
+            (new_hash, user["id"]),
         )
         conn.execute("DELETE FROM password_resets WHERE id = ?", (row["id"],))
         # A reset signs the account out everywhere: any session an
@@ -799,6 +831,10 @@ def password_reset_verify(body: ResetVerifyBody, request: Request):
         conn.commit()
     finally:
         conn.close()
+    # A completed reset is a mailbox proof: it also clears the
+    # accumulated failure counters that guard this account.
+    ratelimit.clear("reset_fail_account", email)
+    ratelimit.clear("login_account_all", email)
     return {"ok": True}
 
 
@@ -806,7 +842,14 @@ def password_reset_verify(body: ResetVerifyBody, request: Request):
 def login(body: LoginBody, request: Request):
     email = body.email.strip().lower()
     ip = _client_key(request)
-    _rate("login_ip", ip, 20, 900)
+    # Per-source throttling counts FAILED attempts only (peeked,
+    # not fed, here): a successful sign-in must cost no allowance,
+    # or a busy shared address would throttle its own legitimate
+    # users. Failures are noted on the failure paths below.
+    if ratelimit.hits("login_ip", ip, 900) >= ratelimit.limit_for("login_ip", 20):
+        raise HTTPException(
+            status_code=429, detail="Too many attempts. Please wait and try again."
+        )
     # Global backstop — a last resort, not a normal-path limit. It
     # exists because every login attempt costs one PBKDF2
     # verification (~0.25s of CPU at 600k rounds, paid on the
@@ -814,7 +857,7 @@ def login(body: LoginBody, request: Request):
     # uncapped login route would be a CPU-exhaustion lever. It is
     # set far above any plausible legitimate load for one host
     # (3,000 attempts per 15 minutes); the operative throttles are
-    # the per-source cap above and the failure counter below.
+    # the failure counters below.
     _rate("login_global", "all", 3000, 900)
     # Failure throttling is keyed by (account, source) pair and fed
     # ONLY by failed attempts. The earlier shape — every attempt
@@ -839,12 +882,128 @@ def login(body: LoginBody, request: Request):
         # Equalise timing with the wrong-password path (see auth).
         auth.verify_password(body.password, auth.DUMMY_HASH)
         ratelimit.note("login_account", pair)
+        ratelimit.note("login_ip", ip)
+        ratelimit.note("login_account_all", email)
         raise HTTPException(status_code=401, detail="Email or password is wrong")
     if not auth.verify_password(body.password, row["password_hash"]):
         ratelimit.note("login_account", pair)
+        ratelimit.note("login_ip", ip)
+        ratelimit.note("login_account_all", email)
         raise HTTPException(status_code=401, detail="Email or password is wrong")
+    # The password is right — but the pair counter alone cannot
+    # see a distributed guess: an attacker rotating source
+    # addresses gets a fresh pair allowance from every address.
+    # The cross-source counter (login_account_all, fed by every
+    # failure against this account in the last hour) is that
+    # signal. Past the threshold, sign-in is not refused — it
+    # steps up: the owner proves control of the account's mailbox
+    # with an emailed code before a session is issued. That is a
+    # challenge the real owner can always pass, not a lockout an
+    # attacker can weaponise against them.
+    if ratelimit.hits("login_account_all", email, 3600) >= ratelimit.limit_for(
+        "login_account_all", 25
+    ):
+        return _start_login_challenge(row, email, now=time.time())
     token = auth.create_session(row["id"])
     return {"token": token, "user": {"id": row["id"], "email": row["email"], "display_name": row["display_name"]}}
+
+
+def _start_login_challenge(user_row, email: str, now: float) -> dict:
+    """Issue the emailed-code step-up for a correct-password
+    sign-in that tripped the cross-source failure counter. The
+    challenge has the same shape as the other code flows: only a
+    keyed hash is stored, 10-minute life, 5 tries, a fresh
+    challenge replaces the previous one. Reaching this point
+    requires the correct password, so challenge emails cannot be
+    triggered by anyone who does not already know it."""
+    handle = otp.new_handle()
+    conn = db.connect()
+    try:
+        conn.execute("DELETE FROM login_challenges WHERE user_id = ?", (user_row["id"],))
+        cur = conn.execute(
+            "INSERT INTO login_challenges "
+            "(handle_hash, user_id, code_hash, code_sent_at, code_expires_at, expires_at) "
+            "VALUES (?, ?, '', ?, ?, ?)",
+            (otp.hash_handle(handle), user_row["id"], now, now, now + otp.pending_ttl_seconds()),
+        )
+        code = _issue_code(conn, "login_challenges", cur.lastrowid, now)
+        conn.commit()
+    finally:
+        conn.close()
+    try:
+        mailer.send_code(email, code, "login")
+    except mailer.MailDeliveryError:
+        conn = db.connect()
+        try:
+            conn.execute(
+                "DELETE FROM login_challenges WHERE handle_hash = ?",
+                (otp.hash_handle(handle),),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        raise HTTPException(
+            status_code=502, detail="We could not send the sign-in email. Please try again."
+        )
+    return {"status": "step_up_required", "challenge_id": handle, "email": email}
+
+
+class LoginVerifyBody(BaseModel):
+    challenge_id: str = Field(max_length=200)
+    code: str = Field(max_length=6)
+
+    @field_validator("challenge_id")
+    @classmethod
+    def _clean_handle(cls, v):
+        return _clean_text(v, strip=True)
+
+    @field_validator("code")
+    @classmethod
+    def _clean(cls, v):
+        return _clean_code(v)
+
+
+@app.post("/api/auth/login/verify")
+def login_verify(body: LoginVerifyBody, request: Request):
+    """Sign-in step 2 (only when the step-up fired): the emailed
+    code completes the sign-in and issues the session. Completing
+    it is a mailbox proof, so it also clears the cross-source
+    failure counter that triggered the challenge."""
+    _rate("login_verify_ip", _client_key(request), 30, 900)
+    _rate("login_verify_global", "all", 300, 900)
+    now = time.time()
+    conn = db.connect()
+    try:
+        row = conn.execute(
+            "SELECT * FROM login_challenges WHERE handle_hash = ?",
+            (otp.hash_handle(body.challenge_id),),
+        ).fetchone()
+        if row is None or row["expires_at"] < now:
+            if row is not None:
+                conn.execute("DELETE FROM login_challenges WHERE id = ?", (row["id"],))
+                conn.commit()
+            raise HTTPException(status_code=400, detail=_CODE_WRONG)
+        if row["code_expires_at"] < now:
+            raise HTTPException(
+                status_code=400,
+                detail="That code has expired. Sign in again to get a new one.",
+            )
+        if not otp.code_matches("login_challenges", row["id"], body.code, row["code_hash"]):
+            _record_code_failure(conn, "login_challenges", row["id"])
+            raise HTTPException(status_code=400, detail=_CODE_WRONG)
+        user = conn.execute("SELECT * FROM users WHERE id = ?", (row["user_id"],)).fetchone()
+        conn.execute("DELETE FROM login_challenges WHERE id = ?", (row["id"],))
+        conn.commit()
+    finally:
+        conn.close()
+    if user is None:
+        raise HTTPException(status_code=400, detail=_CODE_WRONG)
+    ratelimit.clear("login_account_all", user["email"])
+    token = auth.create_session(user["id"])
+    return {
+        "token": token,
+        "user": {"id": user["id"], "email": user["email"], "display_name": user["display_name"]},
+    }
 
 
 @app.get("/api/auth/me")
@@ -857,6 +1016,127 @@ def logout(token: str = Depends(auth.bearer_token), user: dict = Depends(auth.cu
     if token:
         auth.delete_session(token)
     return {"ok": True}
+
+
+# ---------- session & password management ----------
+#
+# A signed-in owner can see where their account is signed in,
+# revoke any of those sessions, and change their password. A
+# session is identified to its owner by a short prefix of its
+# stored token hash — enough to tell sessions apart and to name
+# one for revocation, never enough to reconstruct a token.
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+class ChangePasswordBody(BaseModel):
+    current_password: str = Field(max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("current_password")
+    @classmethod
+    def _clean(cls, v):
+        return _clean_text(v)
+
+
+@app.post("/api/auth/change-password")
+def change_password(
+    body: ChangePasswordBody,
+    request: Request,
+    token: str = Depends(auth.bearer_token),
+    user: dict = Depends(auth.current_user),
+):
+    """Change the account password from a signed-in session. The
+    current password must be re-entered (a borrowed unlocked
+    session alone cannot take the account over), the new password
+    passes the same common-password blocklist as sign-up, and
+    every OTHER session is invalidated — the device that proved
+    the old password keeps its session, everything else must sign
+    in with the new password."""
+    _rate("change_pw_user", str(user["id"]), 10, 3600)
+    _require_current_password(user, body.current_password)
+    if passwords.is_common(body.new_password):
+        raise HTTPException(status_code=422, detail=passwords.rejection_message())
+    new_hash = auth.hash_password(body.new_password)
+    conn = db.connect()
+    try:
+        conn.execute(
+            "UPDATE users SET password_hash = ? WHERE id = ?", (new_hash, user["id"])
+        )
+        conn.execute(
+            "DELETE FROM sessions WHERE user_id = ? AND token_hash != ?",
+            (user["id"], _token_hash(token)),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return {"ok": True}
+
+
+@app.get("/api/auth/sessions")
+def list_sessions(token: str = Depends(auth.bearer_token), user: dict = Depends(auth.current_user)):
+    current = _token_hash(token) if token else ""
+    conn = db.connect()
+    try:
+        rows = conn.execute(
+            "SELECT token_hash, created_at, expires_at FROM sessions "
+            "WHERE user_id = ? ORDER BY created_at DESC, token_hash ASC",
+            (user["id"],),
+        ).fetchall()
+    finally:
+        conn.close()
+    return {
+        "sessions": [
+            {
+                "id": r["token_hash"][:12],
+                "created_at": r["created_at"],
+                "expires_at": r["expires_at"],
+                "current": r["token_hash"] == current,
+            }
+            for r in rows
+        ]
+    }
+
+
+@app.delete("/api/auth/sessions/{session_ref}")
+def revoke_session(session_ref: str, user: dict = Depends(auth.current_user)):
+    """Revoke one of the caller's own sessions by the short id
+    the session list shows. Another account's sessions are not
+    reachable here — the lookup is scoped to the caller."""
+    if len(session_ref) < 8:
+        raise HTTPException(status_code=404, detail="Session not found")
+    conn = db.connect()
+    try:
+        rows = conn.execute(
+            "SELECT token_hash FROM sessions WHERE user_id = ?", (user["id"],)
+        ).fetchall()
+        matches = [r["token_hash"] for r in rows if r["token_hash"].startswith(session_ref)]
+        if len(matches) != 1:
+            raise HTTPException(status_code=404, detail="Session not found")
+        conn.execute("DELETE FROM sessions WHERE token_hash = ?", (matches[0],))
+        conn.commit()
+    finally:
+        conn.close()
+    return {"ok": True}
+
+
+@app.post("/api/auth/sessions/revoke-all")
+def revoke_all_sessions(token: str = Depends(auth.bearer_token), user: dict = Depends(auth.current_user)):
+    """Sign the account out everywhere EXCEPT this session: the
+    "I lost a device" button. The current session survives so the
+    owner is not logged out of the screen they are looking at."""
+    conn = db.connect()
+    try:
+        cur = conn.execute(
+            "DELETE FROM sessions WHERE user_id = ? AND token_hash != ?",
+            (user["id"], _token_hash(token)),
+        )
+        conn.commit()
+        revoked = cur.rowcount
+    finally:
+        conn.close()
+    return {"ok": True, "revoked": revoked}
 
 
 @app.delete("/api/auth/me")
