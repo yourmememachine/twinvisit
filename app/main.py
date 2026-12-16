@@ -3456,7 +3456,10 @@ def verify_safe_word(clone_id: int, body: SafeWordVerifyBody, request: Request, 
     guesses to whoever was mid-guess at every restart. When the
     fifth failure lands, the clone's owner is emailed a notice
     (once per trip of the cap; further tries are refused until
-    the window passes, so the count cannot climb past it).
+    the window passes, so the count cannot climb past it). Each
+    try reserves its failure slot before the word is checked, so
+    a parallel burst cannot slip extra guesses past the cap in
+    the gap between counting and recording.
 
     Pass policy: the pass authorises JOINING a room. It does not
     time-box the conversation itself — once a guest is in, the
@@ -3482,42 +3485,54 @@ def verify_safe_word(clone_id: int, body: SafeWordVerifyBody, request: Request, 
     if clone["safe_word_hash"]:
         now = time.time()
         cap = ratelimit.limit_for("safeword_verify", 5)
+        # The failure slot is RESERVED before the word is
+        # checked, in one conditional insert that lands only
+        # while the counted failures are below the cap. The
+        # earlier shape — count on one connection, check the
+        # word, then record the failure on another — let a
+        # parallel burst all read the same pre-insert count and
+        # every guess be checked before any failure landed, so
+        # the cap bounded nothing under concurrency (the same
+        # hole the password-confirm throttle closed the same
+        # way). The reservation row IS the failure record if the
+        # word is wrong; a correct word deletes it again with
+        # the rest of the episode, which is what keeps a success
+        # from ever counting.
         conn = db.connect()
         try:
+            conn.execute(
+                "DELETE FROM safeword_failures WHERE clone_id = ? AND user_id = ? "
+                "AND failed_at <= ?",
+                (clone_id, user["id"], now - 900),
+            )
+            cur = conn.execute(
+                "INSERT INTO safeword_failures (clone_id, user_id, failed_at) "
+                "SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM safeword_failures "
+                "WHERE clone_id = ? AND user_id = ? AND failed_at > ?) < ?",
+                (clone_id, user["id"], now, clone_id, user["id"], now - 900, cap),
+            )
+            if cur.rowcount == 0:
+                conn.commit()
+                raise HTTPException(
+                    status_code=429,
+                    detail="Too many safe-word attempts. Please wait and try again.",
+                )
             failures = _safeword_failure_count(conn, clone_id, user["id"], now)
+            owner = conn.execute(
+                "SELECT email FROM users WHERE id = ?", (clone["user_id"],)
+            ).fetchone()
+            conn.commit()
         finally:
             conn.close()
-        if failures >= cap:
-            raise HTTPException(
-                status_code=429,
-                detail="Too many safe-word attempts. Please wait and try again.",
-            )
         if not auth.verify_password(body.safe_word.strip(), clone["safe_word_hash"]):
-            conn = db.connect()
-            try:
-                conn.execute(
-                    "INSERT INTO safeword_failures (clone_id, user_id, failed_at) "
-                    "VALUES (?, ?, ?)",
-                    (clone_id, user["id"], now),
-                )
-                conn.execute(
-                    "DELETE FROM safeword_failures WHERE clone_id = ? AND user_id = ? "
-                    "AND failed_at <= ?",
-                    (clone_id, user["id"], now - 900),
-                )
-                failures = _safeword_failure_count(conn, clone_id, user["id"], now)
-                owner = conn.execute(
-                    "SELECT email FROM users WHERE id = ?", (clone["user_id"],)
-                ).fetchone()
-                conn.commit()
-            finally:
-                conn.close()
             if failures == cap and owner is not None:
-                # The cap just tripped: tell the owner once. The
-                # 429 above keeps the count from climbing further
-                # until the window passes, so this cannot repeat
-                # for the same trip. Best-effort, like every
-                # notice — the refusal stands either way.
+                # This failure is the one that tripped the cap:
+                # the count was read with the reservation already
+                # in, reservations cannot push the count past the
+                # cap, and every later try is refused at the gate
+                # above — so the owner is told exactly once.
+                # Best-effort, like every notice — the refusal
+                # stands either way.
                 mailer.send_notice(
                     owner["email"],
                     "Safe-word attempts on your TwinVisit clone",
@@ -3532,7 +3547,8 @@ def verify_safe_word(clone_id: int, body: SafeWordVerifyBody, request: Request, 
                 )
             raise HTTPException(status_code=403, detail=_SAFE_WORD_FAILED)
         # A correct word ends the guessing episode: the member's
-        # failure count for this clone starts over.
+        # failure count for this clone starts over — the
+        # reservation this try made goes with the rest.
         conn = db.connect()
         try:
             conn.execute(
