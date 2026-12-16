@@ -717,3 +717,29 @@ def test_share_off_deletes_conversation_passes(client):
                        json={"share_memory": False}, headers=_h(a_tok))
     assert res.status_code == 200, res.text
     assert passes() == 0
+
+
+# ----- 15. check-ins have a stored-row quota per clone -----
+
+def test_checkin_quota_per_clone(client, monkeypatch):
+    monkeypatch.setenv("TWINVISIT_MAX_CHECKINS_PER_CLONE", "2")
+    a_tok, a_id, b_tok, b_id, clone = _pair(client)
+
+    def create():
+        return client.post("/api/checkins", json={
+            "clone_id": clone["id"], "recipient_id": b_id, "weekday": 0,
+            "local_time": "09:00", "template_text": "Thinking of you"},
+            headers=_h(a_tok))
+
+    assert create().status_code == 201
+    assert create().status_code == 201
+    # The rate limit (60/hour) is not what stops the third plan —
+    # the stored-row quota is, with a clear 409.
+    res = create()
+    assert res.status_code == 409, res.text
+    assert "Check-in limit reached" in res.json()["detail"]
+    assert len(_db("SELECT * FROM checkins WHERE clone_id = ?", (clone["id"],))) == 2
+    # Deleting a plan frees its slot again.
+    first = _db("SELECT id FROM checkins ORDER BY id LIMIT 1")[0]["id"]
+    assert client.delete(f"/api/checkins/{first}", headers=_h(a_tok)).status_code == 200
+    assert create().status_code == 201

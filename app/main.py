@@ -79,6 +79,10 @@ def max_memories_per_clone() -> int:
     return _env_int("TWINVISIT_MAX_MEMORIES_PER_CLONE", 1000)
 
 
+def max_checkins_per_clone() -> int:
+    return _env_int("TWINVISIT_MAX_CHECKINS_PER_CLONE", 200)
+
+
 # ---------- audio sniffing ----------
 
 # The ISO BMFF major brands that carry audio only (M4A audio,
@@ -4578,12 +4582,25 @@ def create_checkin(body: CheckinBody, request: Request, user: dict = Depends(aut
         raise HTTPException(status_code=422, detail="That person cannot be added")
     conn = db.connect()
     try:
+        # Stored-row quota per clone, enforced by the same
+        # conditional insert as talks and memories: the rate
+        # limit above slows creation, but without a stored cap a
+        # patient account could accumulate plans without bound,
+        # and every due-list read walks the whole table.
         cur = conn.execute(
             "INSERT INTO checkins (owner_id, clone_id, recipient_id, weekday, local_time, "
-            "tz_offset_minutes, tz_name, template_text, language) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "tz_offset_minutes, tz_name, template_text, language) "
+            "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? "
+            "WHERE (SELECT COUNT(*) FROM checkins WHERE clone_id = ?) < ?",
             (user["id"], body.clone_id, body.recipient_id, body.weekday, body.local_time,
-             body.tz_offset_minutes, body.tz_name, body.template_text.strip(), body.language),
+             body.tz_offset_minutes, body.tz_name, body.template_text.strip(), body.language,
+             body.clone_id, max_checkins_per_clone()),
         )
+        if cur.rowcount == 0:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Check-in limit reached ({max_checkins_per_clone()} per clone). Delete some check-ins first.",
+            )
         conn.commit()
         row = conn.execute("SELECT * FROM checkins WHERE id = ?", (cur.lastrowid,)).fetchone()
     finally:
