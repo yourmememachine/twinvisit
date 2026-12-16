@@ -268,9 +268,12 @@ Home on the web (not yet purchased): twinvisit.com — see DEPLOY.md.
 
 ## Security notes
 
-- **One worker only.** Rate-limit counters live in the server
+- **One worker only.** Most rate-limit counters live in the server
   process, so they are only correct when the server runs with
-  exactly one worker. The server states this loudly in its startup
+  exactly one worker. (The guards that must survive a restart —
+  sign-in challenge caps, password-confirm failures, safe-word
+  failures — are counted in the database instead.) The server
+  states this loudly in its startup
   log and refuses to start if `WEB_CONCURRENCY` or
   `UVICORN_WORKERS` is set above 1.
 - **Registration enumeration — accepted trade-off for v1.**
@@ -307,26 +310,71 @@ Home on the web (not yet purchased): twinvisit.com — see DEPLOY.md.
   (the sign-in step-up, `POST /api/auth/login/verify`). It is a
   challenge the owner can always pass — not a lockout an
   attacker can aim at them — and completing it clears the
-  counter. Reset codes carry the matching defence: failed tries
-  are capped per account across all codes (25 per 24 hours), not
-  just per code.
+  counter. Reset codes carry the matching count: failed tries
+  are counted per account across all codes (25 per 24 hours),
+  not just per code — but the count never gates the answer,
+  because a correct code completes the reset no matter how many
+  failures came before it; those failures may all be an
+  attacker's, and refusing the owner's code for them would be
+  a lockout lever. The step-up itself is capped so it cannot
+  become the attack surface: challenges are issued at most
+  5 times per account per hour (with the usual 60-second resend
+  cooldown) and failed code tries are capped per account across
+  challenges at 25 per day, both counted in the database so
+  they survive restarts — and a correct code ALWAYS completes
+  the sign-in, whatever the failure count says, because the
+  failures may all be an attacker's. One accepted leak in this
+  design, stated plainly: the step-up response tells whoever
+  presented the correct password that a code was sent. That
+  person learns the account exists and its failure counter
+  tripped — and nothing more; the code still travels only to
+  the owner's mailbox. The owner is also emailed a separate
+  notice whenever the step-up fires.
 - **Password quality.** Sign-up, password reset and password
   change refuse any password on a bundled list of ~12,500 common
   passwords harvested from published breach corpora
-  (`app/common_passwords.txt`).
+  (`app/common_passwords.txt`). The server refuses to START if
+  the list loads with fewer than 10,000 entries: a missing list
+  file would otherwise make every password look uncommon, and
+  the check would be off without anyone noticing.
 - **Destructive actions step up.** Deleting the account,
   deleting a clone and downloading the vault export each require
   the account password in the request, on top of the session —
   a borrowed unlocked session cannot do irreversible damage
   alone. Signed-in owners can also list their sessions, revoke
   any one of them, or revoke all but the current one, and change
-  their password (which invalidates every other session).
+  their password (which invalidates every other session). Every
+  password re-check in the app — those step-ups, a password
+  change, setting or removing a safe-word — feeds ONE shared,
+  database-counted failure throttle (10 failed tries per
+  account per hour across all of them), so guesses cannot be
+  spread one-per-door under separate limits; a successful
+  confirmation never counts. The owner is emailed a notice when
+  their password changes and when their account is deleted.
+- **The share switch stops future reads, not past ones.**
+  Turning "share memory with my circle" off stops every future
+  read the moment it is off — shared memories, co-pilot answers
+  and saved-phrase acknowledgements all check the switch on
+  every request. What it cannot do is recall content a guest
+  already saw while it was on: words once read on someone's
+  screen are theirs to remember. The switch governs the app's
+  reads, not human memory.
+- **A conversation pass authorises joining, not staying.** A
+  safe-word pass (15 minutes) is checked when a guest JOINS a
+  room. If it expires while the guest is already inside, the
+  call is not cut off: the conversation is bounded by the
+  room, which either side can end at any time. The next join
+  needs a fresh proof of the word.
 - **Consent ledger.** Clone creation and activation append to an
   append-only `consent_events` table: the clone, the account, the
   event kind, the source address and a keyed hash of the consent
   phrase (never the phrase itself). No endpoint edits the ledger;
   an account deletion erases the owner's rows with the rest of
-  their data.
+  their data. That erasure is deliberate, and it wins over the
+  proof: once an account is deleted, the record that its consent
+  was given is gone with everything else — the right to be
+  forgotten outranks the app's ability to prove consent after
+  the fact.
 - **Deletion inside the database file.** The database runs with
   SQLite `secure_delete` on, so deleted rows are zeroed instead of
   left readable in free pages, and account/clone deletions are

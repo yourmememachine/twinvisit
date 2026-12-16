@@ -93,14 +93,21 @@ you save to a clone are private to your account. The single
 exception is a switch you control per clone — "share memory with
 my circle", off unless you turn it on — and even then your accepted
 connections can only read that clone's Q&A and story entries.
-Nothing else is shared, and turning the switch off ends the access.
+Nothing else is shared, and turning the switch off ends the access
+from that moment on: every read checks the switch, so no new read
+goes through. Stated plainly, the switch cannot recall what a
+guest already saw while it was on — words once read on someone's
+screen are theirs to remember.
 
 **Time capsules.** A capsule is a message you schedule for a
 circle member (or your whole circle). It is stored on this server
 and appears in that person's in-app inbox only when its delivery
 time arrives — never before. In this version delivery is inside
-the app only: nothing is emailed or pushed. You can edit or delete
-a capsule any time before it is delivered.
+the app only: nothing is emailed or pushed. You can edit a
+capsule any time before its delivery time arrives. You can
+delete one any time before it has actually been delivered —
+even after its time, if nobody has received it yet; once a
+delivery has happened, it cannot be called back.
 
 ## Live Talk rooms, check-ins and summaries
 
@@ -157,9 +164,16 @@ notice does not claim one.
 **Safe-words.** A clone can carry one family safe-word, a shared
 family secret you pass to your family outside the app. It is
 stored only as a strong salted hash — the same treatment as your
-password; the word itself is never stored. A circle member must
+password; the word itself is never stored. A new safe-word must
+be at least 8 characters. A circle member must
 type the word before talking with that clone, and a correct word
-earns a pass that expires in about 15 minutes. Changing or
+earns a pass that expires in about 15 minutes. The pass
+authorises JOINING a room; a call already under way is bounded
+by the room itself, which either side can end at any time, so a
+pass expiring mid-call does not cut the call off — the next
+join needs a fresh proof of the word. Failed tries are counted
+per person in the app's database, and when someone trips the
+limit the clone's owner is emailed a notice. Changing or
 removing a safe-word requires your account password. A safe-word
 is a family check, not proof of identity — anyone who knows the
 word passes it, so share it the way you would a house key.

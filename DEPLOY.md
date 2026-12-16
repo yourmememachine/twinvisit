@@ -167,6 +167,35 @@ invalidated by a restore. Codes stored by an older build under a
 bare hash simply stop matching on upgrade; anyone mid-sign-up
 asks for a fresh code.
 
+## Backups and restore
+
+`scripts/backup.py` makes a backup of the whole data directory:
+
+```bash
+.venv/bin/python scripts/backup.py /path/to/backups
+```
+
+It writes a timestamped folder (`twinvisit-backup-<date>-<time>`)
+holding a consistent copy of the database — made with SQLite's
+backup API, so it is safe to run while the server is up — plus a
+copy of the `uploads` tree (the voice samples). It prints every
+file it wrote. Nothing is scheduled and nothing leaves the
+machine: run it by hand or from your own scheduler, as often as
+the data matters, and keep the target somewhere you control.
+Back up `otp-secret.key` from the data directory alongside (see
+above), or a restore invalidates every outstanding code.
+
+To restore:
+
+1. Stop the server.
+2. Replace the data directory's `clonemelive.db` with the
+   backup's copy (remove any `clonemelive.db-wal` /
+   `clonemelive.db-shm` files next to it — they belong to the
+   database being replaced), and replace the `uploads` tree
+   with the backup's copy.
+3. Put `otp-secret.key` back if it was lost.
+4. Start the server and check `/health`.
+
 ## Security notes for the live deployment
 
 - **Registration enumeration (accepted for v1).** Registering with
