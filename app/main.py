@@ -684,7 +684,7 @@ def register(body: RegisterBody, request: Request):
         # rejects — whichever write lands last is simply the
         # pending registration, and exactly one row ever exists
         # for the address.
-        cur = conn.execute(
+        conn.execute(
             "INSERT INTO pending_registrations "
             "(handle_hash, email, display_name, password_hash, code_hash, code_sent_at, "
             "code_expires_at, expires_at) VALUES (?, ?, ?, ?, '', ?, ?, ?) "
@@ -706,7 +706,13 @@ def register(body: RegisterBody, request: Request):
                 now + otp.pending_ttl_seconds(),
             ),
         )
-        code = _issue_code(conn, "pending_registrations", cur.lastrowid, now)
+        # The id is read back rather than taken from the insert:
+        # on the conflict path the upsert updates the existing
+        # row, and the cursor's last-row id does not name it.
+        pending = conn.execute(
+            "SELECT id FROM pending_registrations WHERE email = ?", (email,)
+        ).fetchone()
+        code = _issue_code(conn, "pending_registrations", pending["id"], now)
         conn.commit()
     finally:
         conn.close()
