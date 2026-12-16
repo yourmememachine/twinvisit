@@ -645,9 +645,13 @@ def register(body: RegisterBody, request: Request):
     # The operative limits are per-source (above) and per-email
     # (below) — one person's traffic can only ever slow itself.
     email = body.email.strip().lower()
-    _rate("register_email", email, 5, 3600)
+    # The address is validated BEFORE its per-email bucket is
+    # charged: input that is about to be refused as malformed
+    # must not spend the address's allowance or leave limiter
+    # state behind for an address nobody could sign up with.
     if not _valid_email(email):
         raise HTTPException(status_code=422, detail="Enter a valid email")
+    _rate("register_email", email, 5, 3600)
     if not body.age_confirmed:
         raise HTTPException(
             status_code=422,
@@ -673,12 +677,25 @@ def register(body: RegisterBody, request: Request):
             raise HTTPException(status_code=409, detail="An account with that email already exists")
         # A pending sign-up for this email is silently replaced: the
         # response is identical whether or not one existed, so this
-        # step never reveals a pending registration.
-        conn.execute("DELETE FROM pending_registrations WHERE email = ?", (email,))
+        # step never reveals a pending registration. The replacement
+        # is ONE upsert statement, not a delete followed by an
+        # insert: two sign-ups for the same address crossing in
+        # flight cannot interleave into a state the unique index
+        # rejects — whichever write lands last is simply the
+        # pending registration, and exactly one row ever exists
+        # for the address.
         cur = conn.execute(
             "INSERT INTO pending_registrations "
             "(handle_hash, email, display_name, password_hash, code_hash, code_sent_at, "
-            "code_expires_at, expires_at) VALUES (?, ?, ?, ?, '', ?, ?, ?)",
+            "code_expires_at, expires_at) VALUES (?, ?, ?, ?, '', ?, ?, ?) "
+            "ON CONFLICT(email) DO UPDATE SET "
+            "handle_hash = excluded.handle_hash, "
+            "display_name = excluded.display_name, "
+            "password_hash = excluded.password_hash, "
+            "code_hash = '', attempts = 0, "
+            "code_sent_at = excluded.code_sent_at, "
+            "code_expires_at = excluded.code_expires_at, "
+            "expires_at = excluded.expires_at",
             (
                 otp.hash_handle(handle),
                 email,
