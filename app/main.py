@@ -810,17 +810,6 @@ def password_reset_verify(body: ResetVerifyBody, request: Request):
     _rate("reset_verify_ip", _client_key(request), 30, 900)
     _rate("reset_verify_global", "all", 300, 900)
     email = body.email.strip().lower()
-    # Cumulative cap, on top of the per-code cap: each code allows
-    # 5 tries and a fresh code can be requested a few times an
-    # hour, so without a cross-code counter a patient attacker
-    # gets a fresh set of guesses with every code. Failed tries
-    # against the ACCOUNT (counted across all codes, 24h window)
-    # stop helping after the cap — the answer stays the generic
-    # failure either way, so the cap itself reveals nothing.
-    if ratelimit.hits("reset_fail_account", email, 86400) >= ratelimit.limit_for(
-        "reset_fail_account", 25
-    ):
-        raise HTTPException(status_code=400, detail=_RESET_FAILED)
     now = time.time()
     conn = db.connect()
     try:
@@ -838,7 +827,16 @@ def password_reset_verify(body: ResetVerifyBody, request: Request):
         if ok and not otp.code_matches("password_resets", row["id"], body.code, row["code_hash"]):
             ok = False
             # Same atomic counting as sign-up (see the helper),
-            # plus the cross-code account counter above.
+            # plus a cross-code account counter. The counter is a
+            # signal, never a gate: the code is checked FIRST and
+            # a correct code completes the reset no matter how
+            # many failures came before it — those failures may
+            # all be an attacker's, and refusing the owner's
+            # correct code for them would hand the attacker a
+            # 24-hour lockout lever against the account. Wrong
+            # codes count toward the cap (25 per 24 hours); at or
+            # past it they get exactly what every wrong code gets,
+            # the same generic failure, so the cap reveals nothing.
             _record_code_failure(conn, "password_resets", row["id"])
             ratelimit.note("reset_fail_account", email)
         if not ok:
@@ -941,6 +939,39 @@ def login(body: LoginBody, request: Request):
     return {"token": token, "user": {"id": row["id"], "email": row["email"], "display_name": row["display_name"]}}
 
 
+def _login_challenge_counts(conn, user_id: int, now: float) -> tuple[int, int]:
+    """(codes issued in the last hour, failed code tries in the
+    last day) for one account's sign-in step-up.
+
+    Counted in the database, not in process memory: these caps
+    guard a flow an attacker can drive for hours, and a counter
+    that resets when the server restarts would hand them a fresh
+    allowance at every restart."""
+    issued = conn.execute(
+        "SELECT COUNT(*) FROM login_challenge_events "
+        "WHERE user_id = ? AND kind = 'issued' AND created_at > ?",
+        (user_id, now - 3600),
+    ).fetchone()[0]
+    failed = conn.execute(
+        "SELECT COUNT(*) FROM login_challenge_events "
+        "WHERE user_id = ? AND kind = 'failed' AND created_at > ?",
+        (user_id, now - 86400),
+    ).fetchone()[0]
+    return issued, failed
+
+
+def _record_login_challenge_event(conn, user_id: int, kind: str, now: float) -> None:
+    conn.execute(
+        "INSERT INTO login_challenge_events (user_id, kind, created_at) VALUES (?, ?, ?)",
+        (user_id, kind, now),
+    )
+    # Prune this account's events once neither window can see them.
+    conn.execute(
+        "DELETE FROM login_challenge_events WHERE user_id = ? AND created_at <= ?",
+        (user_id, now - 86400),
+    )
+
+
 def _start_login_challenge(user_row, email: str, now: float) -> dict:
     """Issue the emailed-code step-up for a correct-password
     sign-in that tripped the cross-source failure counter. The
@@ -948,10 +979,32 @@ def _start_login_challenge(user_row, email: str, now: float) -> dict:
     keyed hash is stored, 10-minute life, 5 tries, a fresh
     challenge replaces the previous one. Reaching this point
     requires the correct password, so challenge emails cannot be
-    triggered by anyone who does not already know it."""
+    triggered by anyone who does not already know it.
+
+    Issuance itself is capped per account (5 per hour by default,
+    with the same 60-second resend cooldown the other code flows
+    use), counted in the database: without a cap, holding the
+    password would mint an endless stream of fresh challenges —
+    each one an email to the owner and a fresh set of code
+    guesses — and the step-up would become the attack surface it
+    exists to close."""
     handle = otp.new_handle()
     conn = db.connect()
     try:
+        issued, _failed = _login_challenge_counts(conn, user_row["id"], now)
+        last_issued = conn.execute(
+            "SELECT MAX(created_at) FROM login_challenge_events "
+            "WHERE user_id = ? AND kind = 'issued'",
+            (user_row["id"],),
+        ).fetchone()[0]
+        if issued >= ratelimit.limit_for("login_challenge_issue", 5) or (
+            last_issued is not None and now - last_issued < otp.resend_cooldown_seconds()
+        ):
+            raise HTTPException(
+                status_code=429,
+                detail="Too many sign-in codes have been sent for this account. "
+                       "Please wait a while and try again.",
+            )
         conn.execute("DELETE FROM login_challenges WHERE user_id = ?", (user_row["id"],))
         cur = conn.execute(
             "INSERT INTO login_challenges "
@@ -960,6 +1013,7 @@ def _start_login_challenge(user_row, email: str, now: float) -> dict:
             (otp.hash_handle(handle), user_row["id"], now, now, now + otp.pending_ttl_seconds()),
         )
         code = _issue_code(conn, "login_challenges", cur.lastrowid, now)
+        _record_login_challenge_event(conn, user_row["id"], "issued", now)
         conn.commit()
     finally:
         conn.close()
@@ -972,12 +1026,36 @@ def _start_login_challenge(user_row, email: str, now: float) -> dict:
                 "DELETE FROM login_challenges WHERE handle_hash = ?",
                 (otp.hash_handle(handle),),
             )
+            # The code never left the building, so the issuance
+            # does not count against the account's allowance.
+            conn.execute(
+                "DELETE FROM login_challenge_events WHERE user_id = ? "
+                "AND kind = 'issued' AND created_at = ?",
+                (user_row["id"], now),
+            )
             conn.commit()
         finally:
             conn.close()
         raise HTTPException(
             status_code=502, detail="We could not send the sign-in email. Please try again."
         )
+    # The owner also hears that the step-up fired at all, in a
+    # separate notice: if the sign-in was not theirs, someone
+    # knows their password, and the code email alone does not say
+    # that plainly. Best-effort — the sign-in never waits on it.
+    mailer.send_notice(
+        email,
+        "Extra sign-in check on your TwinVisit account",
+        "Someone signed in to your TwinVisit account with the correct "
+        "password, but recent failed sign-in attempts meant an extra "
+        "check was required: a one-time code was sent in a separate "
+        "email, and the sign-in only completes when that code is "
+        "entered.\n\n"
+        "If this was you, no action is needed. If it was not you, "
+        "someone knows your password — change it from your account "
+        "settings as soon as you can, or reset it from the sign-in "
+        "page.\n",
+    )
     return {"status": "step_up_required", "challenge_id": handle, "email": email}
 
 
@@ -1003,7 +1081,14 @@ def login_verify(body: LoginVerifyBody, request: Request):
     it is a mailbox proof, so it also clears the cross-source
     failure counter that triggered the challenge."""
     _rate("login_verify_ip", _client_key(request), 30, 900)
-    _rate("login_verify_global", "all", 300, 900)
+    # The global cap is a CPU backstop only — every try costs a
+    # hash verification — so it sits at the same generous level
+    # as the login route's backstop. The operative limits are the
+    # per-source cap above and the per-account failure cap counted
+    # in the database on the failure path below; a tight global
+    # cap here would throttle every honest owner's step-up
+    # whenever anyone else's account was under attack.
+    _rate("login_verify_global", "all", 3000, 900)
     now = time.time()
     conn = db.connect()
     try:
@@ -1022,10 +1107,34 @@ def login_verify(body: LoginVerifyBody, request: Request):
                 detail="That code has expired. Sign in again to get a new one.",
             )
         if not otp.code_matches("login_challenges", row["id"], body.code, row["code_hash"]):
+            # The code is wrong. Two counters apply, and neither
+            # can ever refuse a CORRECT code (the match above runs
+            # first, before any counting):
+            # - the code's own 5-try kill, which is absolute: five
+            #   wrong tries retire this challenge whatever else is
+            #   true, so no single code can be guessed at forever;
+            # - the account's failure count across ALL challenges
+            #   (25 per day, in the database), which stops being
+            #   added to once it reaches the cap — past the cap a
+            #   wrong try gets the same generic answer and the
+            #   count is left alone, so an attacker feeding in
+            #   failures cannot keep the episode pinned at the cap
+            #   forever, and can never lock the owner out of
+            #   finishing a sign-in with the right code.
             _record_code_failure(conn, "login_challenges", row["id"])
+            _issued, failed = _login_challenge_counts(conn, row["user_id"], now)
+            if failed < ratelimit.limit_for("login_challenge_fail", 25):
+                _record_login_challenge_event(conn, row["user_id"], "failed", now)
+                conn.commit()
             raise HTTPException(status_code=400, detail=_CODE_WRONG)
         user = conn.execute("SELECT * FROM users WHERE id = ?", (row["user_id"],)).fetchone()
         conn.execute("DELETE FROM login_challenges WHERE id = ?", (row["id"],))
+        # A completed step-up clears the challenge counters along
+        # with the failure counter that triggered it: the mailbox
+        # proof ends the episode.
+        conn.execute(
+            "DELETE FROM login_challenge_events WHERE user_id = ?", (row["user_id"],)
+        )
         conn.commit()
     finally:
         conn.close()
@@ -1104,6 +1213,16 @@ def change_password(
         conn.commit()
     finally:
         conn.close()
+    # The owner hears about every password change. Best-effort:
+    # a failed notice never undoes a change that already happened.
+    mailer.send_notice(
+        user["email"],
+        "Your TwinVisit password was changed",
+        "The password on your TwinVisit account was just changed, "
+        "and every other signed-in session was signed out.\n\n"
+        "If this was you, no action is needed. If it was not you, "
+        "reset your password from the sign-in page right away.\n",
+    )
     return {"ok": True}
 
 
@@ -1181,22 +1300,69 @@ class PasswordConfirmBody(BaseModel):
         return _clean_text(v)
 
 
+def _password_confirm_failure_count(conn, user_id: int, now: float) -> int:
+    return conn.execute(
+        "SELECT COUNT(*) FROM password_confirm_attempts "
+        "WHERE user_id = ? AND attempted_at > ?",
+        (user_id, now - 3600),
+    ).fetchone()[0]
+
+
+def _check_password(user: dict, password: str, *, status_code: int, detail: str) -> None:
+    """Verify a re-entered account password, behind ONE shared
+    failure throttle for every password-confirm endpoint.
+
+    Deleting an account or a clone, exporting the vault, changing
+    the password and setting or removing a safe-word all re-check
+    the account password through the two helpers below, and every
+    failed try lands in the same per-account counter — in the
+    database, so it survives restarts, and across all of those
+    endpoints, so the guesses cannot be spread one-per-door to
+    stay under separate limits. Past the cap (10 failed tries per
+    hour by default) further tries are refused with a 429 until
+    the window passes. A successful confirmation never counts:
+    the throttle is fed by failures only, so it slows guessing
+    without punishing the owner for using the features."""
+    now = time.time()
+    conn = db.connect()
+    try:
+        if _password_confirm_failure_count(conn, user["id"], now) >= ratelimit.limit_for(
+            "password_confirm", 10
+        ):
+            raise HTTPException(
+                status_code=429,
+                detail="Too many password attempts. Please wait and try again.",
+            )
+        row = conn.execute(
+            "SELECT password_hash FROM users WHERE id = ?", (user["id"],)
+        ).fetchone()
+        if row is None or not password or not auth.verify_password(password, row["password_hash"]):
+            conn.execute(
+                "INSERT INTO password_confirm_attempts (user_id, attempted_at) VALUES (?, ?)",
+                (user["id"], now),
+            )
+            conn.execute(
+                "DELETE FROM password_confirm_attempts WHERE user_id = ? AND attempted_at <= ?",
+                (user["id"], now - 3600),
+            )
+            conn.commit()
+            raise HTTPException(status_code=status_code, detail=detail)
+    finally:
+        conn.close()
+
+
 def _require_account_password(user: dict, password: str) -> None:
     """Step-up for destructive actions. The bearer token proves a
     live session; deleting an account, deleting a clone or
     exporting the vault additionally requires the account
     password, so a borrowed unlocked session cannot do
     irreversible damage with the token alone. A missing password
-    and a wrong one get the same refusal."""
-    conn = db.connect()
-    try:
-        row = conn.execute("SELECT password_hash FROM users WHERE id = ?", (user["id"],)).fetchone()
-    finally:
-        conn.close()
-    if row is None or not password or not auth.verify_password(password, row["password_hash"]):
-        raise HTTPException(
-            status_code=403, detail="Confirm with your account password to continue"
-        )
+    and a wrong one get the same refusal, and failed tries feed
+    the shared password-confirm throttle (see _check_password)."""
+    _check_password(
+        user, password, status_code=403,
+        detail="Confirm with your account password to continue",
+    )
 
 
 @app.delete("/api/auth/me")
@@ -1228,6 +1394,19 @@ def delete_account(
     """
     _rate("account_delete_user", str(user["id"]), 10, 3600)
     _require_account_password(user, body.password if body else "")
+    # The deletion notice goes out BEFORE the account row goes:
+    # afterwards there is no address left to send it to. It is
+    # best-effort — a failed notice never blocks a deletion the
+    # owner asked for and proved with their password.
+    mailer.send_notice(
+        user["email"],
+        "Your TwinVisit account has been deleted",
+        "Your TwinVisit account and the data stored with it have "
+        "been deleted, as requested. This address will not receive "
+        "further messages from TwinVisit.\n\n"
+        "If you did not ask for this deletion, please contact us "
+        "as soon as you can.\n",
+    )
     folder = db.data_dir() / "uploads" / f"user_{user['id']}"
     conn = db.connect()
     try:
@@ -2668,7 +2847,12 @@ def check_conversation_pass(token: str, user_id: int, clone_id: int) -> bool:
 
 
 class SafeWordSetBody(BaseModel):
-    safe_word: str = Field(min_length=4, max_length=80)
+    # New safe-words are at least 8 characters: the word is the
+    # only check between a circle member and the clone, and a
+    # short word is a guessable one. The minimum applies at SET
+    # time only — a word stored under the old 4-character minimum
+    # keeps working until its owner chooses a new one.
+    safe_word: str = Field(min_length=8, max_length=80)
     current_password: str = Field(max_length=128)
 
     @field_validator("safe_word")
@@ -2701,13 +2885,10 @@ class SafeWordVerifyBody(BaseModel):
 
 
 def _require_current_password(user: dict, password: str) -> None:
-    conn = db.connect()
-    try:
-        row = conn.execute("SELECT password_hash FROM users WHERE id = ?", (user["id"],)).fetchone()
-    finally:
-        conn.close()
-    if row is None or not auth.verify_password(password, row["password_hash"]):
-        raise HTTPException(status_code=401, detail="Current password is wrong")
+    """Re-entered-password check for account changes (change
+    password, safe-word set/remove). Same shared failure throttle
+    as the destructive-action step-up — see _check_password."""
+    _check_password(user, password, status_code=401, detail="Current password is wrong")
 
 
 def _end_open_rooms_for_clone(conn, clone_id: int, ended_by: int) -> None:
@@ -2774,14 +2955,36 @@ def remove_safe_word(clone_id: int, body: SafeWordRemoveBody, user: dict = Depen
     return _clone_dict(row)
 
 
+def _safeword_failure_count(conn, clone_id: int, user_id: int, now: float) -> int:
+    return conn.execute(
+        "SELECT COUNT(*) FROM safeword_failures "
+        "WHERE clone_id = ? AND user_id = ? AND failed_at > ?",
+        (clone_id, user_id, now - 900),
+    ).fetchone()[0]
+
+
 @app.post("/api/clones/{clone_id}/safe-word/verify")
 def verify_safe_word(clone_id: int, body: SafeWordVerifyBody, request: Request, user: dict = Depends(auth.current_user)):
     """A circle member proves they know the family's word for this
-    clone. Success returns a conversation pass that expires in
-    15 minutes. Every failure — wrong word, no word set is not a
-    failure (see below) — gets the same generic message, and tries
-    are rate limited per member."""
-    _rate("safeword_verify_user", f"{user['id']}:{clone_id}", 5, 900)
+    clone. Success returns a conversation pass (see the pass
+    policy at the end of this docstring). Every failure — wrong
+    word, no word set is not a failure (see below) — gets the
+    same generic message.
+
+    Failed tries are counted per (clone, member) in the database
+    — 5 per 15 minutes — not in process memory: a counter that
+    resets when the server restarts would hand a fresh set of
+    guesses to whoever was mid-guess at every restart. When the
+    fifth failure lands, the clone's owner is emailed a notice
+    (once per trip of the cap; further tries are refused until
+    the window passes, so the count cannot climb past it).
+
+    Pass policy: the pass authorises JOINING a room. It does not
+    time-box the conversation itself — once a guest is in, the
+    call is bounded by the room, which either side can end at any
+    time. A pass that expires while its holder is already inside
+    a room does not cut the call off; it only means the NEXT join
+    needs a fresh proof of the word."""
     _rate("safeword_verify_ip", _client_key(request), 20, 900)
     conn = db.connect()
     try:
@@ -2794,8 +2997,68 @@ def verify_safe_word(clone_id: int, body: SafeWordVerifyBody, request: Request, 
         _require_connection(clone["user_id"], user)
         _require_active(dict(clone))
     if clone["safe_word_hash"]:
+        now = time.time()
+        cap = ratelimit.limit_for("safeword_verify", 5)
+        conn = db.connect()
+        try:
+            failures = _safeword_failure_count(conn, clone_id, user["id"], now)
+        finally:
+            conn.close()
+        if failures >= cap:
+            raise HTTPException(
+                status_code=429,
+                detail="Too many safe-word attempts. Please wait and try again.",
+            )
         if not auth.verify_password(body.safe_word.strip(), clone["safe_word_hash"]):
+            conn = db.connect()
+            try:
+                conn.execute(
+                    "INSERT INTO safeword_failures (clone_id, user_id, failed_at) "
+                    "VALUES (?, ?, ?)",
+                    (clone_id, user["id"], now),
+                )
+                conn.execute(
+                    "DELETE FROM safeword_failures WHERE clone_id = ? AND user_id = ? "
+                    "AND failed_at <= ?",
+                    (clone_id, user["id"], now - 900),
+                )
+                failures = _safeword_failure_count(conn, clone_id, user["id"], now)
+                owner = conn.execute(
+                    "SELECT email FROM users WHERE id = ?", (clone["user_id"],)
+                ).fetchone()
+                conn.commit()
+            finally:
+                conn.close()
+            if failures == cap and owner is not None:
+                # The cap just tripped: tell the owner once. The
+                # 429 above keeps the count from climbing further
+                # until the window passes, so this cannot repeat
+                # for the same trip. Best-effort, like every
+                # notice — the refusal stands either way.
+                mailer.send_notice(
+                    owner["email"],
+                    "Safe-word attempts on your TwinVisit clone",
+                    f"Someone in your circle tried the family safe-word "
+                    f"for your clone {clone['name']} {cap} times in a "
+                    f"row without getting it right, so further tries "
+                    f"are paused for a while.\n\n"
+                    "If this was not expected, consider changing the "
+                    "safe-word in your clone's settings — changing it "
+                    "ends any open rooms and retires passes earned "
+                    "under the old word.\n",
+                )
             raise HTTPException(status_code=403, detail=_SAFE_WORD_FAILED)
+        # A correct word ends the guessing episode: the member's
+        # failure count for this clone starts over.
+        conn = db.connect()
+        try:
+            conn.execute(
+                "DELETE FROM safeword_failures WHERE clone_id = ? AND user_id = ?",
+                (clone_id, user["id"]),
+            )
+            conn.commit()
+        finally:
+            conn.close()
         required = True
     else:
         required = False
