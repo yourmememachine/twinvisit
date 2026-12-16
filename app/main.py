@@ -2940,8 +2940,24 @@ def vault_export(body: PasswordConfirmBody, user: dict = Depends(auth.current_us
         talks = conn.execute("SELECT * FROM talks WHERE user_id = ?", (user["id"],)).fetchall()
         checkins = conn.execute("SELECT * FROM checkins WHERE owner_id = ?", (user["id"],)).fetchall()
         summaries = conn.execute("SELECT * FROM room_summaries WHERE owner_id = ?", (user["id"],)).fetchall()
+        still_connected = _still_connected_ids(conn, user["id"])
     finally:
         conn.close()
+    # The summaries get the same redaction the summary list
+    # applies: a guest who has left the owner's circle is no
+    # longer identified in the export either — their account id
+    # is nulled, and so is ended_by when it was them who ended
+    # the call. Only the exported copies change; the stored rows
+    # keep the owner's full record. (Capsules and check-ins name
+    # only the owner's own chosen recipients, so they export as
+    # they stand.)
+    exported_summaries = []
+    for s in summaries:
+        item = dict(s)
+        if item["guest_id"] not in still_connected:
+            item["guest_id"] = None
+            item["ended_by"] = None
+        exported_summaries.append(item)
     payload = {
         "exported_for": {"id": profile["id"], "email": profile["email"], "display_name": profile["display_name"]},
         "no_training_attested_at": profile["no_training_attested_at"],
@@ -2950,7 +2966,7 @@ def vault_export(body: PasswordConfirmBody, user: dict = Depends(auth.current_us
         "capsules": [dict(c) for c in capsules],
         "talks": [dict(t) for t in talks],
         "checkins": [dict(c) for c in checkins],
-        "room_summaries": [dict(s) for s in summaries],
+        "room_summaries": exported_summaries,
     }
     return Response(
         json.dumps(payload, indent=2, ensure_ascii=False),
@@ -4009,6 +4025,22 @@ def _summary_dict(row) -> dict:
     return dict(row)
 
 
+def _still_connected_ids(conn, user_id: int) -> set:
+    """The account ids inside this owner's accepted circle right
+    now — one batched lookup, shared by every surface that has to
+    decide whether a person named in the owner's records is still
+    a connection (the summary list, the vault export)."""
+    rows = conn.execute(
+        "SELECT requester_id, addressee_id FROM connections "
+        "WHERE status = 'accepted' AND (requester_id = ? OR addressee_id = ?)",
+        (user_id, user_id),
+    ).fetchall()
+    return {
+        r["addressee_id"] if r["requester_id"] == user_id else r["requester_id"]
+        for r in rows
+    }
+
+
 def _make_summary(conn, room, ended_by: int) -> dict:
     created = _parse_stamp(room["created_at"])
     duration = 0
@@ -4087,17 +4119,9 @@ def list_room_summaries(user: dict = Depends(auth.current_user)):
         ).fetchall()
         # One batched circle check for the whole page: which of
         # these guests is the owner still connected to?
-        conn_rows = conn.execute(
-            "SELECT requester_id, addressee_id FROM connections "
-            "WHERE status = 'accepted' AND (requester_id = ? OR addressee_id = ?)",
-            (user["id"], user["id"]),
-        ).fetchall()
+        still_connected = _still_connected_ids(conn, user["id"])
     finally:
         conn.close()
-    still_connected = {
-        r["addressee_id"] if r["requester_id"] == user["id"] else r["requester_id"]
-        for r in conn_rows
-    }
     out = []
     for r in rows:
         item = _summary_dict(r)
