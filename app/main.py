@@ -1448,15 +1448,22 @@ def list_sessions(token: str = Depends(auth.bearer_token), user: dict = Depends(
 def revoke_session(session_ref: str, user: dict = Depends(auth.current_user)):
     """Revoke one of the caller's own sessions by the short id
     the session list shows. Another account's sessions are not
-    reachable here — the lookup is scoped to the caller."""
-    if len(session_ref) < 8:
+    reachable here — the lookup is scoped to the caller.
+
+    The reference must be the FULL 12 characters the list
+    shows, matched exactly against each hash's first 12. A
+    shorter prefix was accepted before, but a prefix can name
+    more than one session — or, crafted, the wrong one — and
+    the list never exposes anything shorter to aim with, so
+    nothing legitimate is lost by refusing it."""
+    if len(session_ref) < 12:
         raise HTTPException(status_code=404, detail="Session not found")
     conn = db.connect()
     try:
         rows = conn.execute(
             "SELECT token_hash FROM sessions WHERE user_id = ?", (user["id"],)
         ).fetchall()
-        matches = [r["token_hash"] for r in rows if r["token_hash"].startswith(session_ref)]
+        matches = [r["token_hash"] for r in rows if r["token_hash"][:12] == session_ref]
         if len(matches) != 1:
             raise HTTPException(status_code=404, detail="Session not found")
         conn.execute("DELETE FROM sessions WHERE token_hash = ?", (matches[0],))
