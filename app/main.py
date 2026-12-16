@@ -3154,7 +3154,11 @@ def verify_safe_word(clone_id: int, body: SafeWordVerifyBody, request: Request, 
     call is bounded by the room, which either side can end at any
     time. A pass that expires while its holder is already inside
     a room does not cut the call off; it only means the NEXT join
-    needs a fresh proof of the word."""
+    needs a fresh proof of the word. A member holds at most ONE
+    live pass per clone: minting a new pass retires that member's
+    earlier passes for the clone, so passes cannot pile up — a
+    leaked or forgotten token stops working the moment the member
+    proves the word again."""
     _rate("safeword_verify_ip", _client_key(request), 20, 900)
     conn = db.connect()
     try:
@@ -3236,6 +3240,13 @@ def verify_safe_word(clone_id: int, body: SafeWordVerifyBody, request: Request, 
     expires = datetime.now(timezone.utc) + timedelta(minutes=_PASS_TTL_MINUTES)
     conn = db.connect()
     try:
+        # One live pass per member per clone: the new pass
+        # replaces any earlier ones this member holds for this
+        # clone, in the same write as the mint.
+        conn.execute(
+            "DELETE FROM conversation_passes WHERE clone_id = ? AND user_id = ?",
+            (clone_id, user["id"]),
+        )
         conn.execute(
             "INSERT INTO conversation_passes (token_hash, user_id, clone_id, expires_at) VALUES (?, ?, ?, ?)",
             (_hash_pass_token(token), user["id"], clone_id, expires.strftime("%Y-%m-%d %H:%M:%S")),
