@@ -20,13 +20,36 @@ def _max_for(scope: str, default: int) -> int:
         return default
 
 
+def limit_for(scope: str, default: int) -> int:
+    """The effective maximum for a scope (env override or default)."""
+    return _max_for(scope, default)
+
+
+def _prune(bucket, window_seconds: float, now: float) -> None:
+    cutoff = now - window_seconds
+    while bucket and bucket[0] <= cutoff:
+        bucket.popleft()
+
+
+def hits(scope: str, key: str, window_seconds: float) -> int:
+    """How many hits a (scope, key) bucket holds in the window,
+    WITHOUT recording a new one. Lets a caller check a counter that
+    only some outcomes should feed (e.g. failed sign-ins only)."""
+    bucket = _hits[(scope, key)]
+    _prune(bucket, window_seconds, time.monotonic())
+    return len(bucket)
+
+
+def note(scope: str, key: str) -> None:
+    """Record one hit in a (scope, key) bucket."""
+    _hits[(scope, key)].append(time.monotonic())
+
+
 def allow(scope: str, key: str, default_max: int, window_seconds: float) -> bool:
     limit = _max_for(scope, default_max)
     now = time.monotonic()
     bucket = _hits[(scope, key)]
-    cutoff = now - window_seconds
-    while bucket and bucket[0] <= cutoff:
-        bucket.popleft()
+    _prune(bucket, window_seconds, now)
     if len(bucket) >= limit:
         return False
     bucket.append(now)

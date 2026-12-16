@@ -2,10 +2,19 @@
 
 Security shape, the same for both flows:
 - 6-digit codes from a CSPRNG.
-- Only a hash is stored: SHA-256 of "<scope>:<row id>:<code>", so a
-  database read alone never reveals a usable code.
+- Only a keyed hash is stored: HMAC-SHA256 of "<scope>:<row id>:<code>"
+  under a server-side secret, so a database read alone — even with
+  the full file — cannot be brute-forced back into a usable code
+  (a bare hash of a 6-digit code could be: there are only a million).
+  The secret comes from TWINVISIT_OTP_SECRET when set; otherwise a
+  random one is generated once and kept in the data directory (see
+  DEPLOY.md). Codes stored by an older build under a different key
+  simply stop matching — a code lives 10 minutes, so the upgrade
+  costs at most one resend.
 - A code lives 10 minutes and survives at most 5 wrong tries; the
-  fifth wrong try kills the row it belongs to.
+  fifth wrong try kills the row it belongs to. Wrong tries are
+  counted with a single atomic increment at the route layer, so
+  parallel guesses cannot slip past the cap.
 - A fresh code replaces (invalidates) the previous one.
 - Resends are cooled down (60 seconds) and rate limited at the
   route layer.
@@ -19,6 +28,41 @@ import hashlib
 import hmac
 import os
 import secrets
+
+_SECRET_CACHE: bytes | None = None
+
+
+def _secret() -> bytes:
+    """The server-side key for code hashes.
+
+    TWINVISIT_OTP_SECRET wins when set (the production shape: the
+    secret then lives outside the database entirely). Otherwise a
+    random secret is generated once and stored in the data
+    directory next to the database, readable only by the server's
+    own account — still separate from any single table read, and
+    stable across restarts so live codes survive them.
+    """
+    global _SECRET_CACHE
+    if _SECRET_CACHE is not None:
+        return _SECRET_CACHE
+    env = os.environ.get("TWINVISIT_OTP_SECRET", "").strip()
+    if env:
+        _SECRET_CACHE = env.encode()
+        return _SECRET_CACHE
+    from . import db  # deferred: db never imports this module
+
+    path = db.data_dir() / "otp-secret.key"
+    try:
+        _SECRET_CACHE = path.read_bytes().strip()
+    except OSError:
+        _SECRET_CACHE = secrets.token_bytes(32)
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(_SECRET_CACHE)
+        except FileExistsError:
+            _SECRET_CACHE = path.read_bytes().strip()
+    return _SECRET_CACHE
 
 
 def _env_int(name: str, default: int) -> int:
@@ -49,7 +93,9 @@ def new_code() -> str:
 
 
 def hash_code(scope: str, row_id: int, code: str) -> str:
-    return hashlib.sha256(f"{scope}:{row_id}:{code}".encode()).hexdigest()
+    return hmac.new(
+        _secret(), f"{scope}:{row_id}:{code}".encode(), hashlib.sha256
+    ).hexdigest()
 
 
 def code_matches(scope: str, row_id: int, code: str, stored_hash: str) -> bool:

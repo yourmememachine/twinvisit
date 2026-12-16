@@ -1,18 +1,24 @@
 """Email delivery for TwinVisit's one-time codes.
 
-Two real modes, chosen by environment — no paid service, no
-third-party account, nothing but the standard library:
+Modes, chosen by environment — no paid service, no third-party
+account, nothing but the standard library:
 
 - SMTP mode (the production path): when SMTP_HOST is set, codes are
   sent with smtplib over TLS using SMTP_HOST / SMTP_PORT /
   SMTP_USER / SMTP_PASSWORD / SMTP_FROM. At launch the owner points
   these at any mailbox they control (see DEPLOY.md).
-- LOG mode (the default when no SMTP_HOST is set): the code is
-  written to the server log on one clearly marked line, so a local
-  or test deployment can be completed by whoever runs the server.
-  This is a development convenience, not a delivery channel.
+- LOG mode: the code is written to the server log on one clearly
+  marked line, so a local or test deployment can be completed by
+  whoever runs the server. This is a development convenience, not a
+  delivery channel — and it is NEVER a silent fallback: it happens
+  only when explicitly selected with TWINVISIT_MAIL_MODE=log.
+- UNCONFIGURED: when neither an explicit mode nor SMTP_HOST is set,
+  there is no delivery channel. send_code then fails loudly
+  (MailDeliveryError, and an error in the server log) instead of
+  quietly writing live codes into a log nobody chose — a
+  misconfigured server must be obvious, not silent.
 
-A third mode, "capture", exists only for the test suite: codes are
+A fourth mode, "capture", exists only for the test suite: codes are
 appended to the in-process `outbox` list instead of being sent.
 Select a mode explicitly with TWINVISIT_MAIL_MODE=smtp|log|capture.
 
@@ -41,7 +47,12 @@ def mode() -> str:
     forced = os.environ.get("TWINVISIT_MAIL_MODE", "").strip().lower()
     if forced in ("smtp", "log", "capture"):
         return forced
-    return "smtp" if os.environ.get("SMTP_HOST") else "log"
+    if os.environ.get("SMTP_HOST"):
+        return "smtp"
+    # Nothing configured and nothing explicitly chosen: there is no
+    # delivery channel. Never fall back to log mode silently — live
+    # codes must not end up in a log just because SMTP was forgotten.
+    return "unconfigured"
 
 
 def _message(to_email: str, code: str, purpose: str) -> EmailMessage:
@@ -90,10 +101,20 @@ def send_code(to_email: str, code: str, purpose: str) -> None:
     if current == "smtp":
         _send_smtp(to_email, code, purpose)
         return
-    # Log mode: clearly marked single line, readable by the operator
-    # of this server only. This is the documented test-copy path.
+    if current == "unconfigured":
+        # Fail loudly: the operator must choose SMTP or explicit
+        # log mode. The code itself is never logged on this path.
+        _log.error(
+            "Email delivery is not configured: set SMTP_HOST for real "
+            "delivery, or TWINVISIT_MAIL_MODE=log for a local test copy. "
+            "A code for %s was NOT sent.", to_email,
+        )
+        raise MailDeliveryError("Email delivery is not configured")
+    # Log mode (explicitly selected only): clearly marked single
+    # line, readable by the operator of this server only. This is
+    # the documented test-copy path.
     _log.warning(
         "[EMAIL-OTP LOG MODE] to=%s purpose=%s code=%s "
-        "(no SMTP configured; see DEPLOY.md)",
+        "(log mode explicitly selected; see DEPLOY.md)",
         to_email, purpose, code,
     )
