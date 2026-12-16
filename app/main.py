@@ -2459,7 +2459,15 @@ def _parse_deliver_at(value: str, tz_offset_minutes: int, tz_name: str | None = 
     value is read in the owner's timezone and converted. The
     timezone is the stored IANA zone when one is set — so a
     "9:00 on her birthday" stays 9:00 local across a daylight
-    saving change — and the fixed offset otherwise."""
+    saving change — and the fixed offset otherwise.
+
+    Daylight-saving policy for named zones. A local time that
+    never occurs — the spring-forward gap, like 02:30 on the
+    morning the clocks jump from 02:00 to 03:00 — is refused
+    with a 422: silently delivering an hour late would rewrite
+    the moment the owner chose. A local time that occurs twice
+    — the fall-back fold — is read as its FIRST occurrence
+    (fold=0, the earlier, daylight-time reading)."""
     text = value.strip()
     parsed = None
     try:
@@ -2476,7 +2484,19 @@ def _parse_deliver_at(value: str, tz_offset_minutes: int, tz_name: str | None = 
     try:
         if parsed.tzinfo is None:
             if tz_name:
-                parsed = parsed.replace(tzinfo=ZoneInfo(tz_name))
+                zone = ZoneInfo(tz_name)
+                parsed = parsed.replace(tzinfo=zone)
+                # Round-trip through UTC: a wall time inside the
+                # spring-forward gap comes back wearing a
+                # different wall time, because that local moment
+                # never happened. A real local time (including a
+                # fold time, read at fold=0) round-trips exactly.
+                back = parsed.astimezone(timezone.utc).astimezone(zone)
+                if back.replace(tzinfo=None) != parsed.replace(tzinfo=None):
+                    raise HTTPException(
+                        status_code=422,
+                        detail="That local time does not occur on that date — clocks move forward then",
+                    )
             else:
                 parsed = parsed.replace(tzinfo=timezone(timedelta(minutes=tz_offset_minutes)))
         return parsed.astimezone(timezone.utc)
@@ -2672,6 +2692,13 @@ def patch_capsule(capsule_id: int, body: CapsulePatch, user: dict = Depends(auth
     if "recipient_id" in body.model_fields_set:
         _capsule_recipient_check(user, body.recipient_id)
         updates["recipient_id"] = body.recipient_id
+    if "tz_name" in body.model_fields_set:
+        # An explicit null CLEARS the zone: the capsule falls
+        # back to its fixed offset for any later re-parse. An
+        # absent field leaves the stored zone alone.
+        # model_fields_set is what tells the two apart —
+        # model_dump() shows null for both.
+        updates["tz_name"] = body.tz_name
     if not updates:
         raise HTTPException(status_code=422, detail="Nothing to update")
     if "kind" in updates and updates["kind"] not in CAPSULE_KINDS:
@@ -2702,10 +2729,20 @@ def patch_capsule(capsule_id: int, body: CapsulePatch, user: dict = Depends(auth
 @app.delete("/api/capsules/{capsule_id}")
 def delete_capsule(capsule_id: int, user: dict = Depends(auth.current_user)):
     capsule = _own_capsule(capsule_id, user)
-    if capsule["deliver_at_utc"] <= _fmt_utc(datetime.now(timezone.utc)):
-        raise HTTPException(status_code=409, detail="That capsule's delivery time has passed and it can no longer be deleted")
     conn = db.connect()
     try:
+        delivered = conn.execute(
+            "SELECT 1 FROM capsule_deliveries WHERE capsule_id = ?", (capsule_id,)
+        ).fetchone()
+        if delivered is not None:
+            # Once even one recipient has received it, the letter
+            # is out in the world and cannot be called back.
+            raise HTTPException(status_code=409, detail="That capsule has already been delivered and can no longer be deleted")
+        # Before any delivery the owner can always retract —
+        # even after the delivery time has passed, as long as
+        # nobody has actually received it (delivery is recorded
+        # per recipient when the inbox is fetched). An unopened
+        # due capsule is still the owner's to take back.
         conn.execute("DELETE FROM capsule_deliveries WHERE capsule_id = ?", (capsule_id,))
         conn.execute("DELETE FROM capsules WHERE id = ?", (capsule_id,))
         conn.commit()
@@ -2733,17 +2770,30 @@ def capsule_inbox(
     now = _fmt_utc(datetime.now(timezone.utc))
     conn = db.connect()
     try:
+        # The two addressing shapes are gated separately, so the
+        # circle-wide branch never scans platform-wide: directly
+        # addressed capsules still prove the accepted connection
+        # with an EXISTS, while circle-wide capsules are first
+        # restricted to owners inside the CALLER's accepted
+        # circle (owner_id IN ...) — the same delivery rule, but
+        # the query only ever touches capsules from people the
+        # caller is actually connected to.
         rows = conn.execute(
             "SELECT c.*, u.email AS owner_email, u.display_name AS owner_name, "
             "cl.name AS clone_name FROM capsules c "
             "JOIN users u ON u.id = c.owner_id JOIN clones cl ON cl.id = c.clone_id "
             "WHERE c.deliver_at_utc <= ? AND cl.status = 'active' AND ("
-            "  c.recipient_id = ? OR c.recipient_id IS NULL) AND EXISTS("
+            "  (c.recipient_id = ? AND EXISTS("
             "    SELECT 1 FROM connections cn WHERE cn.status = 'accepted' AND "
             "    ((cn.requester_id = c.owner_id AND cn.addressee_id = ?) OR "
-            "     (cn.requester_id = ? AND cn.addressee_id = c.owner_id)))"
+            "     (cn.requester_id = ? AND cn.addressee_id = c.owner_id))))"
+            "  OR (c.recipient_id IS NULL AND c.owner_id IN ("
+            "    SELECT requester_id FROM connections "
+            "    WHERE addressee_id = ? AND status = 'accepted' "
+            "    UNION SELECT addressee_id FROM connections "
+            "    WHERE requester_id = ? AND status = 'accepted')))"
             " ORDER BY c.deliver_at_utc ASC LIMIT ? OFFSET ?",
-            (now, user["id"], user["id"], user["id"], limit, offset),
+            (now, user["id"], user["id"], user["id"], user["id"], user["id"], limit, offset),
         ).fetchall()
         out = []
         for row in rows:
@@ -4009,7 +4059,11 @@ def _checkin_dict(row, due_today: bool = False, time_reached: bool = False,
 @app.post("/api/checkins", status_code=201)
 def create_checkin(body: CheckinBody, request: Request, user: dict = Depends(auth.current_user)):
     _rate("checkin_user", str(user["id"]), 60, 3600)
-    _own_clone(body.clone_id, user)
+    clone = _own_clone(body.clone_id, user)
+    # The same active gate capsules apply: a check-in is the
+    # clone speaking on a schedule, and a draft clone has not
+    # completed its consent recording.
+    _require_active(clone)
     conn = db.connect()
     try:
         target = conn.execute("SELECT id FROM users WHERE id = ?", (body.recipient_id,)).fetchone()
@@ -4053,7 +4107,11 @@ def list_checkins(
 
 
 @app.get("/api/checkins/due")
-def due_checkins(user: dict = Depends(auth.current_user)):
+def due_checkins(
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    user: dict = Depends(auth.current_user),
+):
     """Check-ins whose weekday is today in the timezone stored
     with each check-in. ``time_reached`` says whether today's
     planned clock time has arrived there yet."""
@@ -4084,7 +4142,7 @@ def due_checkins(user: dict = Depends(auth.current_user)):
         reached = local_now.strftime("%H:%M") >= row["local_time"]
         due.append(_checkin_dict(row, due_today=True, time_reached=reached,
                                  local_date=local_now.date().isoformat()))
-    return {"checkins": due}
+    return {"checkins": due[offset:offset + limit]}
 
 
 @app.delete("/api/checkins/{checkin_id}")
