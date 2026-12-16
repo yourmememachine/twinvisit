@@ -84,6 +84,13 @@ CREATE TABLE IF NOT EXISTS connections (
     requester_id INTEGER NOT NULL REFERENCES users(id),
     addressee_id INTEGER NOT NULL REFERENCES users(id),
     status TEXT NOT NULL DEFAULT 'pending',
+    -- The pair in canonical (low, high) order, whichever direction
+    -- the request went. A unique index on these two columns is
+    -- created in init_db, after the backfill below, so one row
+    -- per pair of accounts is enforced by the database itself —
+    -- a reverse-direction duplicate cannot be inserted at all.
+    pair_low INTEGER,
+    pair_high INTEGER,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE(requester_id, addressee_id)
@@ -202,6 +209,23 @@ CREATE TABLE IF NOT EXISTS login_challenges (
     expires_at REAL NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS login_challenge_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    kind TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS password_confirm_attempts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    attempted_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS safeword_failures (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    clone_id INTEGER NOT NULL REFERENCES clones(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    failed_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS consent_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     clone_id INTEGER NOT NULL REFERENCES clones(id),
@@ -221,6 +245,20 @@ CREATE INDEX IF NOT EXISTS idx_memories_clone ON memories(clone_id);
 CREATE INDEX IF NOT EXISTS idx_talks_clone ON talks(clone_id);
 CREATE INDEX IF NOT EXISTS idx_checkins_recipient ON checkins(recipient_id);
 CREATE INDEX IF NOT EXISTS idx_consent_events_clone ON consent_events(clone_id);
+CREATE INDEX IF NOT EXISTS idx_capsules_owner ON capsules(owner_id);
+CREATE INDEX IF NOT EXISTS idx_capsules_clone ON capsules(clone_id);
+CREATE INDEX IF NOT EXISTS idx_rooms_owner ON rooms(owner_id);
+CREATE INDEX IF NOT EXISTS idx_rooms_guest ON rooms(guest_id);
+CREATE INDEX IF NOT EXISTS idx_room_summaries_owner ON room_summaries(owner_id);
+CREATE INDEX IF NOT EXISTS idx_conversation_passes_user ON conversation_passes(user_id);
+CREATE INDEX IF NOT EXISTS idx_conversation_passes_clone ON conversation_passes(clone_id);
+CREATE INDEX IF NOT EXISTS idx_talks_user ON talks(user_id);
+CREATE INDEX IF NOT EXISTS idx_memories_user ON memories(user_id);
+CREATE INDEX IF NOT EXISTS idx_checkins_owner ON checkins(owner_id);
+CREATE INDEX IF NOT EXISTS idx_consent_events_user ON consent_events(user_id);
+CREATE INDEX IF NOT EXISTS idx_login_challenge_events_user ON login_challenge_events(user_id, kind, created_at);
+CREATE INDEX IF NOT EXISTS idx_password_confirm_attempts_user ON password_confirm_attempts(user_id, attempted_at);
+CREATE INDEX IF NOT EXISTS idx_safeword_failures_pair ON safeword_failures(clone_id, user_id, failed_at);
 """
 
 # Columns added after the first release; applied to older databases.
@@ -248,6 +286,10 @@ _MIGRATIONS = {
     # named zone; rows without one keep the offset behaviour.
     "capsules": {"tz_name": "TEXT"},
     "checkins": {"tz_name": "TEXT"},
+    # Canonical (low, high) pair columns; backfilled in init_db
+    # and then covered by a unique index, so a pair of accounts
+    # can only ever have one connection row between them.
+    "connections": {"pair_low": "INTEGER", "pair_high": "INTEGER"},
 }
 
 
@@ -293,6 +335,34 @@ def init_db() -> None:
         # Backfill an expiry for any pre-migration session rows.
         conn.execute(
             "UPDATE sessions SET expires_at = datetime('now', '+7 days') WHERE expires_at IS NULL"
+        )
+        # Canonical connection pairs: fill the (low, high) columns
+        # for rows written before they existed, merge any pair
+        # that somehow has two rows (one per direction) down to
+        # the strongest one — accepted beats pending beats closed,
+        # then the oldest row — and only then create the unique
+        # index that keeps it that way.
+        conn.execute(
+            "UPDATE connections SET pair_low = MIN(requester_id, addressee_id), "
+            "pair_high = MAX(requester_id, addressee_id) "
+            "WHERE pair_low IS NULL OR pair_high IS NULL"
+        )
+        rank = "CASE status WHEN 'accepted' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END"
+        dupes = conn.execute(
+            "SELECT pair_low, pair_high FROM connections "
+            "GROUP BY pair_low, pair_high HAVING COUNT(*) > 1"
+        ).fetchall()
+        for pair in dupes:
+            rows = conn.execute(
+                f"SELECT id FROM connections WHERE pair_low = ? AND pair_high = ? "
+                f"ORDER BY {rank}, id ASC",
+                (pair[0], pair[1]),
+            ).fetchall()
+            for extra in rows[1:]:
+                conn.execute("DELETE FROM connections WHERE id = ?", (extra[0],))
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_connections_pair_canonical "
+            "ON connections(pair_low, pair_high)"
         )
         conn.commit()
     finally:
