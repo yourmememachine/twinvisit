@@ -1393,6 +1393,11 @@ def _require_account_password(user: dict, password: str) -> None:
     )
 
 
+# Serialises account deletion (see delete_account): the supported
+# deployment is one process, so one lock is the whole guard.
+_account_delete_lock = threading.Lock()
+
+
 @app.delete("/api/auth/me")
 def delete_account(
     request: Request,
@@ -1434,126 +1439,140 @@ def delete_account(
     # announce itself as done.
     email = user["email"]
     folder = db.data_dir() / "uploads" / f"user_{user['id']}"
-    conn = db.connect()
-    try:
-        cur = conn.execute(
-            "INSERT INTO users (email, display_name, password_hash) VALUES (?, ?, ?)",
-            (
-                f"deleted-{secrets.token_hex(8)}@deleted.invalid",
-                "Deleted account",
-                "deleted-account-no-login",
-            ),
-        )
-        gone = cur.lastrowid
-        uid = user["id"]
-        # The deleter's own rooms, with their events and summaries.
-        conn.execute(
-            "DELETE FROM room_events WHERE room_id IN "
-            "(SELECT id FROM rooms WHERE owner_id = ?)",
-            (uid,),
-        )
-        conn.execute(
-            "DELETE FROM room_summaries WHERE owner_id = ? OR room_id IN "
-            "(SELECT id FROM rooms WHERE owner_id = ?)",
-            (uid, uid),
-        )
-        conn.execute("DELETE FROM rooms WHERE owner_id = ?", (uid,))
-        # Other people's records keep standing; the deleter's name
-        # inside them is replaced by the placeholder.
-        conn.execute("UPDATE rooms SET guest_id = ? WHERE guest_id = ?", (gone, uid))
-        conn.execute("UPDATE rooms SET ended_by = NULL WHERE ended_by = ?", (uid,))
-        conn.execute(
-            "UPDATE room_summaries SET guest_id = ? WHERE guest_id = ?", (gone, uid)
-        )
-        conn.execute(
-            "UPDATE room_summaries SET ended_by = NULL WHERE ended_by = ?", (uid,)
-        )
-        # The deleter's words in OTHER people's rooms are erased
-        # too, not just their name: the event rows stay (they are
-        # the room owner's record of the call's shape) but the
-        # text and payload the deleter contributed are blanked.
-        conn.execute(
-            "UPDATE room_events SET sender_id = NULL, text = '', payload = NULL "
-            "WHERE sender_id = ?",
-            (uid,),
-        )
-        conn.execute(
-            "UPDATE capsules SET recipient_id = ? WHERE recipient_id = ?", (gone, uid)
-        )
-        # Check-ins addressed to the deleter are DELETED, not
-        # re-pointed like the capsules above: they are recurring
-        # schedules, and once the deleter's connections are gone
-        # (below) nothing remains that could ever act on them.
-        conn.execute("DELETE FROM checkins WHERE recipient_id = ?", (uid,))
-        # The deleter's participation, then their own rows. Rows
-        # are cleared by clone as well as by user: a guest's
-        # conversation pass names the OWNER's clone (clone_id), not
-        # the owner, so a user-only delete left those rows behind
-        # and the clones delete below failed its foreign key.
-        conn.execute(
-            "DELETE FROM room_confirms WHERE guest_id = ? OR clone_id IN "
-            "(SELECT id FROM clones WHERE user_id = ?)",
-            (uid, uid),
-        )
-        conn.execute("DELETE FROM checkins WHERE owner_id = ?", (uid,))
-        conn.execute(
-            "DELETE FROM capsule_deliveries WHERE user_id = ? OR capsule_id IN "
-            "(SELECT id FROM capsules WHERE owner_id = ?)",
-            (uid, uid),
-        )
-        conn.execute("DELETE FROM capsules WHERE owner_id = ?", (uid,))
-        conn.execute(
-            "DELETE FROM memories WHERE user_id = ? OR clone_id IN "
-            "(SELECT id FROM clones WHERE user_id = ?)",
-            (uid, uid),
-        )
-        conn.execute(
-            "DELETE FROM conversation_passes WHERE user_id = ? OR clone_id IN "
-            "(SELECT id FROM clones WHERE user_id = ?)",
-            (uid, uid),
-        )
-        conn.execute(
-            "DELETE FROM connections WHERE requester_id = ? OR addressee_id = ?",
-            (uid, uid),
-        )
-        conn.execute(
-            "DELETE FROM talks WHERE user_id = ? OR clone_id IN "
-            "(SELECT id FROM clones WHERE user_id = ?)",
-            (uid, uid),
-        )
-        # The consent ledger is append-only in normal operation —
-        # no endpoint edits or removes an entry — but an account
-        # deletion is an erasure: the deleter's ledger rows go
-        # with everything else of theirs.
-        conn.execute(
-            "DELETE FROM consent_events WHERE user_id = ? OR clone_id IN "
-            "(SELECT id FROM clones WHERE user_id = ?)",
-            (uid, uid),
-        )
-        # The guard counters are the deleter's rows too: the
-        # step-up events, password-confirm failures and safe-word
-        # failures (theirs as the guesser, and other members'
-        # failures against the deleter's clones).
-        conn.execute("DELETE FROM login_challenge_events WHERE user_id = ?", (uid,))
-        conn.execute("DELETE FROM password_confirm_attempts WHERE user_id = ?", (uid,))
-        conn.execute(
-            "DELETE FROM safeword_failures WHERE user_id = ? OR clone_id IN "
-            "(SELECT id FROM clones WHERE user_id = ?)",
-            (uid, uid),
-        )
-        conn.execute("DELETE FROM login_challenges WHERE user_id = ?", (uid,))
-        conn.execute("DELETE FROM clones WHERE user_id = ?", (uid,))
-        conn.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
-        conn.execute("DELETE FROM password_resets WHERE user_id = ?", (uid,))
-        conn.execute("DELETE FROM pending_registrations WHERE email = ?", (user["email"],))
-        conn.execute("DELETE FROM users WHERE id = ?", (uid,))
-        conn.commit()
-    finally:
-        conn.close()
-    # secure_delete (set on every connection) zeroed the freed pages;
-    # truncate the WAL so the deleted account's pages do not linger
-    # in the write-ahead log either.
-    db.checkpoint()
+    # The deletion itself runs under one lock, with the
+    # account's existence re-checked inside it: two deletion
+    # requests for the same account can both pass the password
+    # step-up above (each was authenticated while the account
+    # stood), but only the first to reach this point deletes.
+    # The second finds the account already gone and is answered
+    # 404 — it does not insert a second placeholder for a
+    # deletion that has already happened.
+    with _account_delete_lock:
+        conn = db.connect()
+        try:
+            standing = conn.execute(
+                "SELECT id FROM users WHERE id = ?", (user["id"],)
+            ).fetchone()
+            if standing is None:
+                raise HTTPException(status_code=404, detail="Account not found")
+            cur = conn.execute(
+                "INSERT INTO users (email, display_name, password_hash) VALUES (?, ?, ?)",
+                (
+                    f"deleted-{secrets.token_hex(8)}@deleted.invalid",
+                    "Deleted account",
+                    "deleted-account-no-login",
+                ),
+            )
+            gone = cur.lastrowid
+            uid = user["id"]
+            # The deleter's own rooms, with their events and summaries.
+            conn.execute(
+                "DELETE FROM room_events WHERE room_id IN "
+                "(SELECT id FROM rooms WHERE owner_id = ?)",
+                (uid,),
+            )
+            conn.execute(
+                "DELETE FROM room_summaries WHERE owner_id = ? OR room_id IN "
+                "(SELECT id FROM rooms WHERE owner_id = ?)",
+                (uid, uid),
+            )
+            conn.execute("DELETE FROM rooms WHERE owner_id = ?", (uid,))
+            # Other people's records keep standing; the deleter's name
+            # inside them is replaced by the placeholder.
+            conn.execute("UPDATE rooms SET guest_id = ? WHERE guest_id = ?", (gone, uid))
+            conn.execute("UPDATE rooms SET ended_by = NULL WHERE ended_by = ?", (uid,))
+            conn.execute(
+                "UPDATE room_summaries SET guest_id = ? WHERE guest_id = ?", (gone, uid)
+            )
+            conn.execute(
+                "UPDATE room_summaries SET ended_by = NULL WHERE ended_by = ?", (uid,)
+            )
+            # The deleter's words in OTHER people's rooms are erased
+            # too, not just their name: the event rows stay (they are
+            # the room owner's record of the call's shape) but the
+            # text and payload the deleter contributed are blanked.
+            conn.execute(
+                "UPDATE room_events SET sender_id = NULL, text = '', payload = NULL "
+                "WHERE sender_id = ?",
+                (uid,),
+            )
+            conn.execute(
+                "UPDATE capsules SET recipient_id = ? WHERE recipient_id = ?", (gone, uid)
+            )
+            # Check-ins addressed to the deleter are DELETED, not
+            # re-pointed like the capsules above: they are recurring
+            # schedules, and once the deleter's connections are gone
+            # (below) nothing remains that could ever act on them.
+            conn.execute("DELETE FROM checkins WHERE recipient_id = ?", (uid,))
+            # The deleter's participation, then their own rows. Rows
+            # are cleared by clone as well as by user: a guest's
+            # conversation pass names the OWNER's clone (clone_id), not
+            # the owner, so a user-only delete left those rows behind
+            # and the clones delete below failed its foreign key.
+            conn.execute(
+                "DELETE FROM room_confirms WHERE guest_id = ? OR clone_id IN "
+                "(SELECT id FROM clones WHERE user_id = ?)",
+                (uid, uid),
+            )
+            conn.execute("DELETE FROM checkins WHERE owner_id = ?", (uid,))
+            conn.execute(
+                "DELETE FROM capsule_deliveries WHERE user_id = ? OR capsule_id IN "
+                "(SELECT id FROM capsules WHERE owner_id = ?)",
+                (uid, uid),
+            )
+            conn.execute("DELETE FROM capsules WHERE owner_id = ?", (uid,))
+            conn.execute(
+                "DELETE FROM memories WHERE user_id = ? OR clone_id IN "
+                "(SELECT id FROM clones WHERE user_id = ?)",
+                (uid, uid),
+            )
+            conn.execute(
+                "DELETE FROM conversation_passes WHERE user_id = ? OR clone_id IN "
+                "(SELECT id FROM clones WHERE user_id = ?)",
+                (uid, uid),
+            )
+            conn.execute(
+                "DELETE FROM connections WHERE requester_id = ? OR addressee_id = ?",
+                (uid, uid),
+            )
+            conn.execute(
+                "DELETE FROM talks WHERE user_id = ? OR clone_id IN "
+                "(SELECT id FROM clones WHERE user_id = ?)",
+                (uid, uid),
+            )
+            # The consent ledger is append-only in normal operation —
+            # no endpoint edits or removes an entry — but an account
+            # deletion is an erasure: the deleter's ledger rows go
+            # with everything else of theirs.
+            conn.execute(
+                "DELETE FROM consent_events WHERE user_id = ? OR clone_id IN "
+                "(SELECT id FROM clones WHERE user_id = ?)",
+                (uid, uid),
+            )
+            # The guard counters are the deleter's rows too: the
+            # step-up events, password-confirm failures and safe-word
+            # failures (theirs as the guesser, and other members'
+            # failures against the deleter's clones).
+            conn.execute("DELETE FROM login_challenge_events WHERE user_id = ?", (uid,))
+            conn.execute("DELETE FROM password_confirm_attempts WHERE user_id = ?", (uid,))
+            conn.execute(
+                "DELETE FROM safeword_failures WHERE user_id = ? OR clone_id IN "
+                "(SELECT id FROM clones WHERE user_id = ?)",
+                (uid, uid),
+            )
+            conn.execute("DELETE FROM login_challenges WHERE user_id = ?", (uid,))
+            conn.execute("DELETE FROM clones WHERE user_id = ?", (uid,))
+            conn.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
+            conn.execute("DELETE FROM password_resets WHERE user_id = ?", (uid,))
+            conn.execute("DELETE FROM pending_registrations WHERE email = ?", (user["email"],))
+            conn.execute("DELETE FROM users WHERE id = ?", (uid,))
+            conn.commit()
+        finally:
+            conn.close()
+        # secure_delete (set on every connection) zeroed the freed pages;
+        # truncate the WAL so the deleted account's pages do not linger
+        # in the write-ahead log either.
+        db.checkpoint()
     # The deletion has committed, so the notice can go out now —
     # to the address captured before the account row went. It is
     # best-effort: a failed notice never undoes a deletion the
@@ -1568,7 +1587,9 @@ def delete_account(
         "as soon as you can.\n",
     )
     if folder.exists():
-        shutil.rmtree(folder)
+        # ignore_errors: a racing cleanup (or a folder already
+        # gone) must never turn a completed deletion into a 500.
+        shutil.rmtree(folder, ignore_errors=True)
     return {"ok": True}
 
 
