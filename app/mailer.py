@@ -1,4 +1,8 @@
-"""Email delivery for TwinVisit's one-time codes.
+"""Email delivery for TwinVisit's one-time codes and notices.
+
+The same channels also carry plain security notices (send_notice):
+no code, best-effort, never allowed to fail the action they
+report. Codes follow the stricter rules below.
 
 Modes, chosen by environment — no paid service, no third-party
 account, nothing but the standard library:
@@ -89,7 +93,16 @@ def _message(to_email: str, code: str, purpose: str) -> EmailMessage:
     return msg
 
 
-def _send_smtp(to_email: str, code: str, purpose: str) -> None:
+def _notice_message(to_email: str, subject: str, body: str) -> EmailMessage:
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = os.environ.get("SMTP_FROM", "TwinVisit <no-reply@localhost>")
+    msg["To"] = to_email
+    msg.set_content(body)
+    return msg
+
+
+def _send_smtp_message(msg: EmailMessage) -> None:
     host = os.environ["SMTP_HOST"]
     port = int(os.environ.get("SMTP_PORT", "587"))
     user = os.environ.get("SMTP_USER", "")
@@ -99,10 +112,14 @@ def _send_smtp(to_email: str, code: str, purpose: str) -> None:
             smtp.starttls(context=ssl.create_default_context())
             if user:
                 smtp.login(user, password)
-            smtp.send_message(_message(to_email, code, purpose))
-    except Exception as exc:  # never log the code itself on this path
-        _log.error("Email delivery to %s failed: %s", to_email, exc)
+            smtp.send_message(msg)
+    except Exception as exc:
+        _log.error("Email delivery to %s failed: %s", msg["To"], exc)
         raise MailDeliveryError("Email could not be sent") from exc
+
+
+def _send_smtp(to_email: str, code: str, purpose: str) -> None:
+    _send_smtp_message(_message(to_email, code, purpose))
 
 
 def send_code(to_email: str, code: str, purpose: str) -> None:
@@ -131,3 +148,40 @@ def send_code(to_email: str, code: str, purpose: str) -> None:
         "(log mode explicitly selected; see DEPLOY.md)",
         to_email, purpose, code,
     )
+
+
+def send_notice(to_email: str, subject: str, body: str) -> bool:
+    """Deliver a plain security notice (no code in it): a password
+    was changed, an extra sign-in check fired, an account was
+    deleted, a safe-word was guessed at too many times.
+
+    Notices are best-effort BY DESIGN: they tell the owner
+    something already happened, so a delivery failure must never
+    fail the action itself — the password change, the sign-in or
+    the deletion still stands. A failure is logged and False is
+    returned; this function never raises."""
+    current = mode()
+    if current == "capture":
+        outbox.append(
+            {"to": to_email, "code": None, "purpose": "notice",
+             "subject": subject, "body": body}
+        )
+        return True
+    if current == "smtp":
+        try:
+            _send_smtp_message(_notice_message(to_email, subject, body))
+            return True
+        except Exception:
+            _log.error("Security notice to %s could not be delivered", to_email)
+            return False
+    if current == "log":
+        _log.warning(
+            "[EMAIL NOTICE LOG MODE] to=%s subject=%s (log mode "
+            "explicitly selected; see DEPLOY.md)", to_email, subject,
+        )
+        return True
+    _log.error(
+        "Email delivery is not configured; a security notice for "
+        "%s was NOT sent.", to_email,
+    )
+    return False

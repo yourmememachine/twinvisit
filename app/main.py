@@ -141,6 +141,11 @@ def _assert_one_worker() -> None:
 @asynccontextmanager
 async def _lifespan(_app):
     _assert_one_worker()
+    # The common-password blocklist must actually be loaded: a
+    # missing list file would otherwise make is_common() quietly
+    # false for every password, and the server would look healthy
+    # while accepting the most-guessed passwords there are.
+    passwords.assert_blocklist_ready()
     if mailer.mode() == "unconfigured":
         # Loud on purpose: with no SMTP and no explicitly chosen
         # log mode, sign-up and reset codes cannot be delivered at
