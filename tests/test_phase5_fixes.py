@@ -684,3 +684,36 @@ def test_due_checkins_skip_former_recipients_and_inactive_clones(client):
     # in on them is no longer the owner's to act on from here.
     _drop_connection(client, a_tok)
     assert due() == []
+
+
+# ----- 14. turning sharing off retires the clone's passes -----
+
+def test_share_off_deletes_conversation_passes(client):
+    a_tok, a_id, b_tok, b_id, clone = _pair(client)
+    res = client.patch(f"/api/clones/{clone['id']}",
+                       json={"share_memory": True}, headers=_h(a_tok))
+    assert res.status_code == 200, res.text
+    res = client.put(f"/api/clones/{clone['id']}/safe-word",
+                     json={"safe_word": "purple mango", "current_password": PW},
+                     headers=_h(a_tok))
+    assert res.status_code == 200, res.text
+    out = client.post(f"/api/clones/{clone['id']}/safe-word/verify",
+                      json={"safe_word": "purple mango"}, headers=_h(b_tok))
+    assert out.status_code == 200, out.text
+
+    def passes():
+        return len(_db("SELECT * FROM conversation_passes WHERE clone_id = ?",
+                       (clone["id"],)))
+
+    assert passes() == 1
+    # A patch that does not turn sharing off leaves passes alone.
+    res = client.patch(f"/api/clones/{clone['id']}",
+                       json={"share_memory": True}, headers=_h(a_tok))
+    assert res.status_code == 200 and passes() == 1
+    # Turning sharing off retires every pass for the clone in the
+    # same breath: a pass is a key to the shared memory, and the
+    # memory just stopped being shared.
+    res = client.patch(f"/api/clones/{clone['id']}",
+                       json={"share_memory": False}, headers=_h(a_tok))
+    assert res.status_code == 200, res.text
+    assert passes() == 0

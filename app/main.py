@@ -1811,7 +1811,7 @@ def get_clone(clone_id: int, user: dict = Depends(auth.current_user)):
 
 @app.patch("/api/clones/{clone_id}")
 def patch_clone(clone_id: int, body: ClonePatch, user: dict = Depends(auth.current_user)):
-    _own_clone(clone_id, user)
+    clone = _own_clone(clone_id, user)
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
     if not updates:
         raise HTTPException(status_code=422, detail="Nothing to update")
@@ -1819,6 +1819,17 @@ def patch_clone(clone_id: int, body: ClonePatch, user: dict = Depends(auth.curre
     conn = db.connect()
     try:
         conn.execute(f"UPDATE clones SET {cols} WHERE id = ?", (*updates.values(), clone_id))
+        if updates.get("share_memory") is False and clone["share_memory"]:
+            # Sharing just went off: every conversation pass for
+            # this clone is retired in the same transaction. A
+            # pass is a key to the shared memory — while sharing
+            # was on it also gated the memory reads — and a key
+            # must not outlive the sharing it was minted under.
+            # Open rooms are NOT ended: room access is gated by
+            # the connection, not by this switch, and the
+            # co-pilot already stops drawing on the memory while
+            # sharing is off.
+            conn.execute("DELETE FROM conversation_passes WHERE clone_id = ?", (clone_id,))
         conn.commit()
         row = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
     finally:
