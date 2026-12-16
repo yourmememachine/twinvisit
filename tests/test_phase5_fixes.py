@@ -289,3 +289,67 @@ def test_step_up_issuance_refused_once_failure_cap_reached(client, monkeypatch):
     done = client.post("/api/auth/login/verify",
                        json={"challenge_id": challenge, "code": code})
     assert done.status_code == 200 and "token" in done.json()
+
+
+# ----- 3. no platform-wide caps on the code-verify routes -----
+#
+# Each test pins the removed scope's env knob to 1: if the
+# global cap were still consulted, the SECOND independent flow
+# would be refused. Per-IP and per-account limits stay in force
+# (covered by the older suites); what is pinned here is that one
+# person's traffic can no longer freeze everyone else's.
+
+def test_register_global_cap_removed(client, monkeypatch):
+    monkeypatch.setenv("TWINVISIT_RL_REGISTER_GLOBAL_MAX", "1")
+    _register(client, "a@example.com")
+    _register(client, "b@example.com")
+
+
+def test_register_verify_global_cap_removed(client, monkeypatch):
+    monkeypatch.setenv("TWINVISIT_RL_OTP_VERIFY_GLOBAL_MAX", "1")
+    _register(client, "a@example.com")
+    _register(client, "b@example.com")
+
+
+def test_register_resend_global_cap_removed(client, monkeypatch):
+    monkeypatch.setenv("TWINVISIT_RL_OTP_RESEND_GLOBAL_MAX", "1")
+    monkeypatch.setenv("TWINVISIT_OTP_RESEND_COOLDOWN_SECONDS", "0")
+    handles = []
+    for email in ("a@example.com", "b@example.com"):
+        res = client.post("/api/auth/register", json={
+            "email": email, "password": PW, "display_name": "x", "age_confirmed": True})
+        assert res.status_code == 201, res.text
+        handles.append(res.json()["pending_id"])
+    for handle in handles:
+        res = client.post("/api/auth/register/resend", json={"pending_id": handle})
+        assert res.status_code == 200, res.text
+
+
+def test_reset_request_global_cap_removed(client, monkeypatch):
+    monkeypatch.setenv("TWINVISIT_RL_RESET_GLOBAL_MAX", "1")
+    _register(client, "a@example.com")
+    _register(client, "b@example.com")
+    assert _request_reset(client, "a@example.com").status_code == 200
+    assert _request_reset(client, "b@example.com").status_code == 200
+    # Both codes were really issued — the second request was not
+    # silently swallowed by a platform-wide cap either.
+    assert len(_mails_for("a@example.com", "reset")) == 1
+    assert len(_mails_for("b@example.com", "reset")) == 1
+
+
+def test_reset_verify_global_cap_removed(client, monkeypatch):
+    monkeypatch.setenv("TWINVISIT_RL_RESET_VERIFY_GLOBAL_MAX", "1")
+    _register(client, "a@example.com")
+    _register(client, "b@example.com")
+    for email in ("a@example.com", "b@example.com"):
+        _request_reset(client, email)
+        out = _verify_reset(client, _code_for(email, "reset"), email=email)
+        assert out.status_code == 200, out.text
+
+
+def test_upload_global_cap_removed(client, monkeypatch):
+    monkeypatch.setenv("TWINVISIT_RL_UPLOAD_GLOBAL_MAX", "1")
+    a_tok, _ = _register(client, "a@example.com")
+    b_tok, _ = _register(client, "b@example.com")
+    assert _activate(client, a_tok, _clone(client, a_tok)).status_code == 200
+    assert _activate(client, b_tok, _clone(client, b_tok)).status_code == 200

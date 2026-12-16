@@ -93,7 +93,14 @@ def test_token_tampering_and_fixation_fail(client):
 
 
 def test_forwarded_for_rotation_cannot_multiply_register_limit(client, monkeypatch):
-    monkeypatch.setenv("TWINVISIT_RL_REGISTER_GLOBAL_MAX", "3")
+    # The client key is the connection's peer address, never a
+    # forwarding header (the server is run without proxy-header
+    # trust), so rotating X-Forwarded-For changes nothing: the
+    # per-source cap still counts every request. A platform-wide
+    # cap used to stand as a second line of defence here; it was
+    # removed because it let garbage traffic freeze sign-ups for
+    # everyone — the peer-address key is the real defence.
+    monkeypatch.setenv("TWINVISIT_RL_REGISTER_MAX", "3")
     for i in range(3):
         res = client.post(
             "/api/auth/register",

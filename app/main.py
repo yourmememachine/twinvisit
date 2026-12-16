@@ -597,10 +597,11 @@ def register(body: RegisterBody, request: Request):
     code is verified — the password is held only as its PBKDF2 hash,
     exactly as it would be for a live account."""
     _rate("register", _client_key(request), 10, 3600)
-    # Global backstop: per-IP keys can be multiplied by forged
-    # forwarding headers in some proxy setups, so total account
-    # creation per hour is capped across all sources too.
-    _rate("register_global", "all", 200, 3600)
+    # No platform-wide cap here: a single "all" bucket would let
+    # garbage traffic from anywhere spend the whole platform's
+    # sign-up allowance and freeze account creation for everyone.
+    # The operative limits are per-source (above) and per-email
+    # (below) — one person's traffic can only ever slow itself.
     email = body.email.strip().lower()
     _rate("register_email", email, 5, 3600)
     if not _valid_email(email):
@@ -672,8 +673,10 @@ def register(body: RegisterBody, request: Request):
 def register_verify(body: RegisterVerifyBody, request: Request):
     """Sign-up step 2: the code turns the pending registration into
     a live account and issues the first session."""
+    # Per-source only: a platform-wide bucket on this route let
+    # a handful of sources burn the cap with garbage codes and
+    # freeze every honest sign-up completion behind them.
     _rate("otp_verify_ip", _client_key(request), 30, 900)
-    _rate("otp_verify_global", "all", 300, 900)
     now = time.time()
     conn = db.connect()
     try:
@@ -732,7 +735,6 @@ def register_resend(body: RegisterResendBody, request: Request):
     """Send a fresh sign-up code for a pending registration. The new
     code invalidates the old one; resends are cooled down."""
     _rate("otp_resend_ip", _client_key(request), 10, 3600)
-    _rate("otp_resend_global", "all", 200, 3600)
     now = time.time()
     conn = db.connect()
     try:
@@ -811,7 +813,6 @@ def password_reset_request(body: ResetRequestBody, request: Request):
     429 reveals nothing either."""
     email = body.email.strip().lower()
     _rate("reset_ip", _client_key(request), 10, 3600)
-    _rate("reset_global", "all", 200, 3600)
     _rate("reset_email", email, 5, 3600)
     now = time.time()
     code = None
@@ -893,8 +894,10 @@ def password_reset_verify(body: ResetVerifyBody, request: Request):
     """Forgot-password step 2: code + new password. On success the
     password hash is replaced and EVERY existing session for the
     account is invalidated. Every failure gets one generic message."""
+    # Per-source only, like register_verify: a platform-wide
+    # bucket here let garbage code tries freeze every password
+    # reset on the platform.
     _rate("reset_verify_ip", _client_key(request), 30, 900)
-    _rate("reset_verify_global", "all", 300, 900)
     email = body.email.strip().lower()
     now = time.time()
     conn = db.connect()
@@ -1886,7 +1889,6 @@ async def upload_voice_sample(
     """
     _rate("upload_user", str(user["id"]), 20, 3600)
     _rate("upload_ip", _client_key(request), 30, 3600)
-    _rate("upload_global", "all", 300, 3600)  # backstop if IP keys are forged via proxy headers
     clone = _own_clone(clone_id, user)
     if not recorded_in_browser:
         raise HTTPException(
