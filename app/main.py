@@ -3416,11 +3416,11 @@ def _append_event(conn, room_id: int, sender_id, kind: str, text: str = "",
     # schema's UNIQUE(room_id, seq) constraint. Two posts racing on
     # separate connections can compute the same seq; the constraint
     # stops any duplicate from landing, but the losing post used to
-    # fail outright. Retry the insert a bounded number of times,
-    # recomputing seq on every attempt: a lost race becomes a
-    # slightly later sequence number instead of a lost message.
+    # fail outright. Retry the insert a bounded number of times
+    # (ten), recomputing seq on every attempt: a lost race becomes
+    # a slightly later sequence number instead of a lost message.
     last_error = None
-    for _attempt in range(5):
+    for _attempt in range(10):
         try:
             cur = conn.execute(
                 "INSERT INTO room_events (room_id, seq, sender_id, kind, text, language, payload) "
