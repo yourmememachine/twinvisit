@@ -1586,7 +1586,7 @@ def _require_active(clone: dict) -> None:
 
 @app.post("/api/clones/{clone_id}/talks", status_code=201)
 def create_talk(clone_id: int, body: TalkBody, request: Request, user: dict = Depends(auth.current_user)):
-    _rate("talk_user", str(user["id"]), 300, 3600)
+    _rate("talk_user", str(user["id"]), _env_int("TWINVISIT_RL_TALK_USER_MAX", 300), 3600)
     clone = _own_clone(clone_id, user)
     _require_active(clone)
     conn = db.connect()
