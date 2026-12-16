@@ -152,8 +152,9 @@ def send_code(to_email: str, code: str, purpose: str) -> None:
 
 def send_notice(to_email: str, subject: str, body: str) -> bool:
     """Deliver a plain security notice (no code in it): a password
-    was changed, an extra sign-in check fired, an account was
-    deleted, a safe-word was guessed at too many times.
+    was changed or reset, an extra sign-in check fired, a sign-in
+    succeeded, an account was deleted, a safe-word was set,
+    removed or guessed at too many times, a clone was activated.
 
     Notices are best-effort BY DESIGN: they tell the owner
     something already happened, so a delivery failure must never

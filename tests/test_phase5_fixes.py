@@ -402,3 +402,45 @@ def test_wav_duration_floor(client):
     # Half a second clears the floor and activates the clone.
     res = _upload_raw(client, tok, clone, _wav_bytes(seconds=0.5))
     assert res.status_code == 200, res.text
+
+
+# ----- 6. security notices for the remaining events -----
+
+def test_safeword_set_and_remove_send_notices(client):
+    tok, _uid = _register(client, "a@example.com")
+    clone = _active_clone(client, tok)
+    res = client.put(f"/api/clones/{clone['id']}/safe-word",
+                     json={"safe_word": "purple mango", "current_password": PW},
+                     headers=_h(tok))
+    assert res.status_code == 200, res.text
+    subjects = [n["subject"] for n in _notices_for("a@example.com")]
+    assert any("Safe-word set" in s for s in subjects), subjects
+    res = client.post(f"/api/clones/{clone['id']}/safe-word/remove",
+                      json={"current_password": PW}, headers=_h(tok))
+    assert res.status_code == 200, res.text
+    subjects = [n["subject"] for n in _notices_for("a@example.com")]
+    assert any("Safe-word removed" in s for s in subjects), subjects
+
+
+def test_activation_notice_only_on_first_activation(client):
+    tok, _uid = _register(client, "a@example.com")
+    clone = _clone(client, tok)
+    assert _activate(client, tok, clone).status_code == 200
+    subjects = [n["subject"] for n in _notices_for("a@example.com")]
+    assert sum("is now active" in s for s in subjects) == 1, subjects
+    # Re-recording a sample is not a new activation: no second
+    # notice, and the consent timestamp stands.
+    assert _activate(client, tok, clone).status_code == 200
+    subjects = [n["subject"] for n in _notices_for("a@example.com")]
+    assert sum("is now active" in s for s in subjects) == 1, subjects
+
+
+def test_successful_password_login_sends_signin_notice(client):
+    _register(client, "a@example.com")
+    res = client.post("/api/auth/login", json={"email": "a@example.com", "password": PW})
+    assert res.status_code == 200 and "token" in res.json()
+    notices = [n for n in _notices_for("a@example.com")
+               if "New sign-in" in n["subject"]]
+    assert len(notices) == 1, notices
+    # The notice names the source the app saw the sign-in from.
+    assert "testclient" in notices[0]["body"]

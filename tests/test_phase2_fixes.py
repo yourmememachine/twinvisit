@@ -367,7 +367,7 @@ def test_safeword_failures_counted_in_database_and_owner_notified(client, monkey
     assert res.status_code == 429
     # The owner was emailed exactly one notice for the trip.
     notices = [n for n in _notices_for("a@example.com")
-               if "Safe-word" in n["subject"]]
+               if "Safe-word attempts" in n["subject"]]
     assert len(notices) == 1
     # A correct word clears the member's failure count.
     _db("DELETE FROM safeword_failures")  # window passing, simulated

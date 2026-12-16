@@ -1085,6 +1085,21 @@ def login(body: LoginBody, request: Request):
     ):
         return _start_login_challenge(row, email, now=time.time())
     token = auth.create_session(row["id"])
+    # The owner hears about every successful password sign-in:
+    # if it was not them, this email is the first warning they
+    # get, and it names the time and the source the sign-in came
+    # from, as this server saw it. Best-effort — the sign-in
+    # already happened either way.
+    when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
+    mailer.send_notice(
+        email,
+        "New sign-in to your TwinVisit account",
+        "Your TwinVisit account was just signed in with its "
+        f"password.\n\nTime: {when}\nFrom: {ip}\n\n"
+        "If this was you, no action is needed. If it was not "
+        "you, reset your password right away — a reset signs out "
+        "every session, including this one.\n",
+    )
     return {"token": token, "user": {"id": row["id"], "email": row["email"], "display_name": row["display_name"]}}
 
 
@@ -1963,9 +1978,25 @@ async def upload_voice_sample(
     # The streaming read above is async; the storage half (quota
     # check, file write, database update, all under the quota
     # lock) is blocking work, so it runs in a thread.
+    first_activation = clone.get("consent_confirmed_at") is None
     row = await run_in_threadpool(
         _store_voice_sample, clone, user, _client_key(request), bytes(data), suffix
     )
+    if first_activation:
+        # The moment a clone first goes live is worth an email:
+        # it is the point the owner's twin starts answering their
+        # circle. First activation only — re-recording a sample
+        # later is routine and does not re-notify. Best-effort,
+        # and sent outside the quota lock.
+        mailer.send_notice(
+            user["email"],
+            f"Your clone {row['name']} is now active",
+            f"Your TwinVisit clone {row['name']} was just "
+            "activated with the voice sample you recorded.\n\n"
+            "If this was not you, sign in and delete the clone — "
+            "and reset your password if you do not recognise "
+            "this at all.\n",
+        )
     return _clone_dict(row)
 
 
@@ -3289,6 +3320,21 @@ def set_safe_word(clone_id: int, body: SafeWordSetBody, request: Request, user: 
         row = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
     finally:
         conn.close()
+    # The owner hears that the word changed: the safe-word is
+    # the family's key to this clone, and a silent change by
+    # anyone holding the account would otherwise be invisible.
+    # Best-effort — the change already happened either way.
+    mailer.send_notice(
+        user["email"],
+        f"Safe-word set for {row['name']}",
+        f"The family safe-word for your TwinVisit clone "
+        f"{row['name']} was just set or changed. Passes earned "
+        "under the old word were retired and any open rooms "
+        "were ended.\n\n"
+        "If this was not you, sign in and change the word "
+        "again — and reset your password if you do not "
+        "recognise this at all.\n",
+    )
     return _clone_dict(row)
 
 
@@ -3308,6 +3354,21 @@ def remove_safe_word(clone_id: int, body: SafeWordRemoveBody, user: dict = Depen
         row = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
     finally:
         conn.close()
+    # The owner hears that the word was removed, for the same
+    # reason as a change: the clone's family gate just changed
+    # shape, and silently. Best-effort.
+    mailer.send_notice(
+        user["email"],
+        f"Safe-word removed for {row['name']}",
+        f"The family safe-word for your TwinVisit clone "
+        f"{row['name']} was just removed. Passes earned under "
+        "it were retired and any open rooms were ended; your "
+        "circle can now talk to this clone without the word "
+        "until you set a new one.\n\n"
+        "If this was not you, sign in and set a new word — "
+        "and reset your password if you do not recognise "
+        "this at all.\n",
+    )
     return _clone_dict(row)
 
 
