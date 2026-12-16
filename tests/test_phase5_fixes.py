@@ -253,3 +253,39 @@ def test_account_deletion_clears_reset_events(client):
                           json={"password": PW}, headers=_h(tok))
     assert gone.status_code == 200, gone.text
     assert _db("SELECT * FROM reset_events") == []
+
+
+# ----- 2. step-up issuance consults the failure count -----
+
+def test_step_up_issuance_refused_once_failure_cap_reached(client, monkeypatch):
+    monkeypatch.setenv("TWINVISIT_RL_LOGIN_ACCOUNT_ALL_MAX", "3")
+    monkeypatch.setenv("TWINVISIT_RL_LOGIN_CHALLENGE_FAIL_MAX", "2")
+    monkeypatch.setenv("TWINVISIT_OTP_RESEND_COOLDOWN_SECONDS", "0")
+    _register(client, "a@example.com")
+    # Three failed sign-ins arm the cross-source counter; the
+    # correct password then steps up instead of signing in.
+    for _ in range(3):
+        res = client.post("/api/auth/login",
+                          json={"email": "a@example.com", "password": "wrongwrong"})
+        assert res.status_code == 401
+    res = client.post("/api/auth/login", json={"email": "a@example.com", "password": PW})
+    assert res.status_code == 200 and res.json()["status"] == "step_up_required"
+    challenge = res.json()["challenge_id"]
+    # Two wrong codes spend the account's failure budget (the
+    # challenge itself survives: its own try cap is five).
+    for _ in range(2):
+        res = client.post("/api/auth/login/verify",
+                          json={"challenge_id": challenge, "code": "000000"})
+        assert res.status_code == 400
+    # A fresh correct-password sign-in still trips the step-up —
+    # but with the failure cap reached, no new challenge is
+    # issued: the answer is the issuance refusal, not a new code.
+    res = client.post("/api/auth/login", json={"email": "a@example.com", "password": PW})
+    assert res.status_code == 429, res.text
+    assert len(_mails_for("a@example.com", "login")) == 1  # only the first code
+    # The live challenge's correct code still completes: the
+    # refusal is on issuance, never on a correct code.
+    code = _code_for("a@example.com", "login")
+    done = client.post("/api/auth/login/verify",
+                       json={"challenge_id": challenge, "code": code})
+    assert done.status_code == 200 and "token" in done.json()

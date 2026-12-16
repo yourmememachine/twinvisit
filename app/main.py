@@ -1095,11 +1095,19 @@ def _start_login_challenge(user_row, email: str, now: float) -> dict:
     password would mint an endless stream of fresh challenges —
     each one an email to the owner and a fresh set of code
     guesses — and the step-up would become the attack surface it
-    exists to close."""
+    exists to close.
+
+    Issuance also consults the account's failed-code count (25
+    per day by default): once wrong tries across all challenges
+    reach it, no new challenge is minted until the window passes.
+    A live challenge is untouched by the refusal — its correct
+    code still completes (see login_verify) — and the owner who
+    is somehow locked out of the step-up can still reset their
+    password, which needs no challenge at all."""
     handle = otp.new_handle()
     conn = db.connect()
     try:
-        issued, _failed = _login_challenge_counts(conn, user_row["id"], now)
+        issued, failed = _login_challenge_counts(conn, user_row["id"], now)
         last_issued = conn.execute(
             "SELECT MAX(created_at) FROM login_challenge_events "
             "WHERE user_id = ? AND kind = 'issued'",
@@ -1107,7 +1115,7 @@ def _start_login_challenge(user_row, email: str, now: float) -> dict:
         ).fetchone()[0]
         if issued >= ratelimit.limit_for("login_challenge_issue", 5) or (
             last_issued is not None and now - last_issued < otp.resend_cooldown_seconds()
-        ):
+        ) or failed >= ratelimit.limit_for("login_challenge_fail", 25):
             raise HTTPException(
                 status_code=429,
                 detail="Too many sign-in codes have been sent for this account. "
