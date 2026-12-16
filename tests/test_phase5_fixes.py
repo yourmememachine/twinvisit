@@ -444,3 +444,59 @@ def test_successful_password_login_sends_signin_notice(client):
     assert len(notices) == 1, notices
     # The notice names the source the app saw the sign-in from.
     assert "testclient" in notices[0]["body"]
+
+
+# ----- 7. password-confirm throttle: reserve, then verify -----
+
+def test_check_password_reservation_semantics(client, monkeypatch):
+    monkeypatch.setenv("TWINVISIT_RL_PASSWORD_CONFIRM_MAX", "3")
+    tok, _uid = _register(client, "a@example.com")
+    clone = _active_clone(client, tok)
+
+    def attempt(password):
+        return client.put(f"/api/clones/{clone['id']}/safe-word",
+                          json={"safe_word": "purple mango",
+                                "current_password": password},
+                          headers=_h(tok))
+
+    def rows():
+        return len(_db("SELECT * FROM password_confirm_attempts"))
+
+    # (The safe-word route's refusal is a 401; the shared helper
+    # is what is under test, not the route's chosen code.)
+    assert attempt("wrongwrong").status_code == 401 and rows() == 1
+    assert attempt("wrongwrong").status_code == 401 and rows() == 2
+    # A success deletes its reservation: it never counts.
+    assert attempt(PW).status_code == 200 and rows() == 2
+    assert attempt("wrongwrong").status_code == 401 and rows() == 3
+    # At the cap, even the correct password waits for the window.
+    assert attempt(PW).status_code == 429 and rows() == 3
+
+
+def test_check_password_burst_cannot_exceed_cap(client, monkeypatch):
+    monkeypatch.setenv("TWINVISIT_RL_PASSWORD_CONFIRM_MAX", "10")
+    _tok, uid = _register(client, "a@example.com")
+    import threading
+    from fastapi import HTTPException
+    from app import main
+    outcomes = []
+
+    def guess():
+        try:
+            main._check_password({"id": uid}, "wrongwrong",
+                                 status_code=403, detail="nope")
+            outcomes.append(200)
+        except HTTPException as exc:
+            outcomes.append(exc.status_code)
+
+    threads = [threading.Thread(target=guess) for _ in range(20)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    # Exactly the cap's worth of guesses were verified (and
+    # failed); the rest were refused at the gate. Count-then-
+    # insert let a parallel burst verify far more than the cap.
+    assert outcomes.count(403) == 10, outcomes
+    assert outcomes.count(429) == 10, outcomes
+    assert len(_db("SELECT * FROM password_confirm_attempts")) == 10

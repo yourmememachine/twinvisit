@@ -1472,14 +1472,6 @@ class PasswordConfirmBody(BaseModel):
         return _clean_text(v)
 
 
-def _password_confirm_failure_count(conn, user_id: int, now: float) -> int:
-    return conn.execute(
-        "SELECT COUNT(*) FROM password_confirm_attempts "
-        "WHERE user_id = ? AND attempted_at > ?",
-        (user_id, now - 3600),
-    ).fetchone()[0]
-
-
 def _check_password(user: dict, password: str, *, status_code: int, detail: str) -> None:
     """Verify a re-entered account password, behind ONE shared
     failure throttle for every password-confirm endpoint.
@@ -1494,31 +1486,49 @@ def _check_password(user: dict, password: str, *, status_code: int, detail: str)
     hour by default) further tries are refused with a 429 until
     the window passes. A successful confirmation never counts:
     the throttle is fed by failures only, so it slows guessing
-    without punishing the owner for using the features."""
+    without punishing the owner for using the features.
+
+    The slot is RESERVED before the password is verified, in one
+    conditional insert that lands only while the failure count
+    is below the cap. The earlier shape — count, verify, then
+    insert — let a parallel burst all read the same pre-insert
+    count and every guess be verified before any failure landed,
+    so the cap bounded nothing under concurrency. Now the
+    reservation row IS the failure record if verification fails;
+    on success it is deleted again, which is what keeps a
+    success from ever counting."""
     now = time.time()
+    cap = ratelimit.limit_for("password_confirm", 10)
     conn = db.connect()
     try:
-        if _password_confirm_failure_count(conn, user["id"], now) >= ratelimit.limit_for(
-            "password_confirm", 10
-        ):
+        conn.execute(
+            "DELETE FROM password_confirm_attempts WHERE user_id = ? AND attempted_at <= ?",
+            (user["id"], now - 3600),
+        )
+        cur = conn.execute(
+            "INSERT INTO password_confirm_attempts (user_id, attempted_at) "
+            "SELECT ?, ? WHERE (SELECT COUNT(*) FROM password_confirm_attempts "
+            "WHERE user_id = ? AND attempted_at > ?) < ?",
+            (user["id"], now, user["id"], now - 3600, cap),
+        )
+        if cur.rowcount == 0:
+            conn.commit()
             raise HTTPException(
                 status_code=429,
                 detail="Too many password attempts. Please wait and try again.",
             )
+        reservation_id = cur.lastrowid
+        conn.commit()
         row = conn.execute(
             "SELECT password_hash FROM users WHERE id = ?", (user["id"],)
         ).fetchone()
         if row is None or not password or not auth.verify_password(password, row["password_hash"]):
-            conn.execute(
-                "INSERT INTO password_confirm_attempts (user_id, attempted_at) VALUES (?, ?)",
-                (user["id"], now),
-            )
-            conn.execute(
-                "DELETE FROM password_confirm_attempts WHERE user_id = ? AND attempted_at <= ?",
-                (user["id"], now - 3600),
-            )
-            conn.commit()
+            # The reservation stays: it is this failure's record.
             raise HTTPException(status_code=status_code, detail=detail)
+        conn.execute(
+            "DELETE FROM password_confirm_attempts WHERE id = ?", (reservation_id,)
+        )
+        conn.commit()
     finally:
         conn.close()
 
