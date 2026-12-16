@@ -1405,7 +1405,13 @@ def delete_account(
     because the schema's foreign keys need a row to point at. The
     deleter's participation rows — deliveries, conversation
     passes, lobby confirmations, connections, authorship of their
-    room messages — are removed or cleared outright.
+    room messages — are removed or cleared outright. One
+    exception to the anonymise-don't-erase rule: check-ins
+    ADDRESSED to the deleter are deleted, not anonymised — a
+    recurring schedule aimed at a person is meaningless once
+    their account and connections are gone, and pointing it at
+    the placeholder would leave someone else's clone "checking
+    in" on a shell account forever.
 
     Deleting an account is the most destructive action in the
     app, so it steps up: the account password must accompany the
@@ -1413,19 +1419,11 @@ def delete_account(
     """
     _rate("account_delete_user", str(user["id"]), 10, 3600)
     _require_account_password(user, body.password if body else "")
-    # The deletion notice goes out BEFORE the account row goes:
-    # afterwards there is no address left to send it to. It is
-    # best-effort — a failed notice never blocks a deletion the
-    # owner asked for and proved with their password.
-    mailer.send_notice(
-        user["email"],
-        "Your TwinVisit account has been deleted",
-        "Your TwinVisit account and the data stored with it have "
-        "been deleted, as requested. This address will not receive "
-        "further messages from TwinVisit.\n\n"
-        "If you did not ask for this deletion, please contact us "
-        "as soon as you can.\n",
-    )
+    # The owner's address is captured now, but the deletion
+    # notice is sent only AFTER the deletion has committed (see
+    # the end of this function): a deletion that fails must never
+    # announce itself as done.
+    email = user["email"]
     folder = db.data_dir() / "uploads" / f"user_{user['id']}"
     conn = db.connect()
     try:
@@ -1473,9 +1471,11 @@ def delete_account(
         conn.execute(
             "UPDATE capsules SET recipient_id = ? WHERE recipient_id = ?", (gone, uid)
         )
-        conn.execute(
-            "UPDATE checkins SET recipient_id = ? WHERE recipient_id = ?", (gone, uid)
-        )
+        # Check-ins addressed to the deleter are DELETED, not
+        # re-pointed like the capsules above: they are recurring
+        # schedules, and once the deleter's connections are gone
+        # (below) nothing remains that could ever act on them.
+        conn.execute("DELETE FROM checkins WHERE recipient_id = ?", (uid,))
         # The deleter's participation, then their own rows. Rows
         # are cleared by clone as well as by user: a guest's
         # conversation pass names the OWNER's clone (clone_id), not
@@ -1545,6 +1545,19 @@ def delete_account(
     # truncate the WAL so the deleted account's pages do not linger
     # in the write-ahead log either.
     db.checkpoint()
+    # The deletion has committed, so the notice can go out now —
+    # to the address captured before the account row went. It is
+    # best-effort: a failed notice never undoes a deletion the
+    # owner asked for and proved with their password.
+    mailer.send_notice(
+        email,
+        "Your TwinVisit account has been deleted",
+        "Your TwinVisit account and the data stored with it have "
+        "been deleted, as requested. This address will not receive "
+        "further messages from TwinVisit.\n\n"
+        "If you did not ask for this deletion, please contact us "
+        "as soon as you can.\n",
+    )
     if folder.exists():
         shutil.rmtree(folder)
     return {"ok": True}
