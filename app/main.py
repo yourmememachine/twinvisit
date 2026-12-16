@@ -1865,7 +1865,11 @@ def delete_clone(
         conn.close()
     db.checkpoint()  # keep deleted clone/talk pages out of the WAL
     if folder.exists():
-        shutil.rmtree(folder)
+        # The database deletion above is the record; a folder
+        # that cannot be removed (already gone, locked) must not
+        # fail it — account deletion already treats its tree
+        # exactly this way.
+        shutil.rmtree(folder, ignore_errors=True)
     return {"ok": True}
 
 
@@ -2548,9 +2552,11 @@ def _shared_memories(clone_id: int, user: dict, pass_token: str | None = None) -
     exactly the gate Ask My Clone applies, so the two reading
     paths can never disagree about who may read.
 
-    The read is bounded at 500 entries — the same cap the other
-    list surfaces use — so neither the shared view nor Ask's
-    matching ever scans an unbounded memory."""
+    The read is bounded by the per-clone memory quota itself —
+    the same number the write side enforces — so everything the
+    owner stored can be shared, while the read still never scans
+    more than a clone may hold. (A smaller fixed bound here used
+    to hide stored entries past it in silence.)"""
     conn = db.connect()
     try:
         clone = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
@@ -2559,8 +2565,8 @@ def _shared_memories(clone_id: int, user: dict, pass_token: str | None = None) -
         if clone["user_id"] == user["id"]:
             rows = conn.execute(
                 "SELECT * FROM memories WHERE clone_id = ? AND kind IN ('qa', 'story') "
-                "ORDER BY id ASC LIMIT 500",
-                (clone_id,),
+                "ORDER BY id ASC LIMIT ?",
+                (clone_id, max_memories_per_clone()),
             ).fetchall()
             return rows
         _require_connection(clone["user_id"], user)
@@ -2575,8 +2581,8 @@ def _shared_memories(clone_id: int, user: dict, pass_token: str | None = None) -
                 raise HTTPException(status_code=403, detail="Safe-word required")
         rows = conn.execute(
             "SELECT * FROM memories WHERE clone_id = ? AND kind IN ('qa', 'story') "
-            "ORDER BY id ASC LIMIT 500",
-            (clone_id,),
+            "ORDER BY id ASC LIMIT ?",
+            (clone_id, max_memories_per_clone()),
         ).fetchall()
     finally:
         conn.close()

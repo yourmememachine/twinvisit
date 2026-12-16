@@ -548,3 +548,51 @@ def test_request_connection_two_way_race_answers_409(client, monkeypatch):
     assert sorted(results) == [201, 409], results
     rows = _db("SELECT * FROM connections")
     assert len(rows) == 1 and rows[0]["status"] == "pending"
+
+
+# ----- 9. shared memories: the read bound is the quota -----
+
+def test_shared_memories_reach_the_full_quota(client):
+    a_tok, a_id, b_tok, _b, clone = _pair(client)
+    res = client.patch(f"/api/clones/{clone['id']}",
+                       json={"share_memory": True}, headers=_h(a_tok))
+    assert res.status_code == 200, res.text
+    # 550 stored Q&A memories — under the 1,000 per-clone quota,
+    # over the old 500 read bound.
+    conn_rows = [(clone["id"], a_id, "qa", f"Q{i}", f"A{i}") for i in range(550)]
+    from app import db
+    conn = db.connect()
+    try:
+        conn.executemany(
+            "INSERT INTO memories (clone_id, user_id, kind, question, answer) "
+            "VALUES (?, ?, ?, ?, ?)", conn_rows)
+        conn.commit()
+    finally:
+        conn.close()
+    res = client.get(f"/api/clones/{clone['id']}/shared-memories", headers=_h(b_tok))
+    assert res.status_code == 200, res.text
+    assert len(res.json()["memories"]) == 550
+
+
+# ----- 10. delete_clone tolerates an unremovable folder -----
+
+def test_delete_clone_survives_rmtree_failure(client, monkeypatch):
+    tok, _uid = _register(client, "a@example.com")
+    clone = _active_clone(client, tok)
+    from app import main
+
+    def boom(path, ignore_errors=False):
+        # Emulates a removal that fails: shutil raises for it
+        # unless the caller passed ignore_errors, in which case
+        # the failure is swallowed by the library itself.
+        if not ignore_errors:
+            raise OSError("folder already gone")
+
+    monkeypatch.setattr(main.shutil, "rmtree", boom)
+    res = client.request("DELETE", f"/api/clones/{clone['id']}",
+                         json={"password": PW}, headers=_h(tok))
+    # The database deletion is the record; a folder that cannot
+    # be removed (already gone, locked) must not fail it — the
+    # same tolerance account deletion already had.
+    assert res.status_code == 200, res.text
+    assert _db("SELECT * FROM clones WHERE id = ?", (clone["id"],)) == []
