@@ -1139,8 +1139,39 @@ def revoke_all_sessions(token: str = Depends(auth.bearer_token), user: dict = De
     return {"ok": True, "revoked": revoked}
 
 
+class PasswordConfirmBody(BaseModel):
+    password: str = Field(default="", max_length=128)
+
+    @field_validator("password")
+    @classmethod
+    def _clean(cls, v):
+        return _clean_text(v)
+
+
+def _require_account_password(user: dict, password: str) -> None:
+    """Step-up for destructive actions. The bearer token proves a
+    live session; deleting an account, deleting a clone or
+    exporting the vault additionally requires the account
+    password, so a borrowed unlocked session cannot do
+    irreversible damage with the token alone. A missing password
+    and a wrong one get the same refusal."""
+    conn = db.connect()
+    try:
+        row = conn.execute("SELECT password_hash FROM users WHERE id = ?", (user["id"],)).fetchone()
+    finally:
+        conn.close()
+    if row is None or not password or not auth.verify_password(password, row["password_hash"]):
+        raise HTTPException(
+            status_code=403, detail="Confirm with your account password to continue"
+        )
+
+
 @app.delete("/api/auth/me")
-def delete_account(user: dict = Depends(auth.current_user)):
+def delete_account(
+    request: Request,
+    body: PasswordConfirmBody | None = None,
+    user: dict = Depends(auth.current_user),
+):
     """Delete the whole account: every row of the deleter's own,
     and every stored file.
 
@@ -1157,7 +1188,13 @@ def delete_account(user: dict = Depends(auth.current_user)):
     deleter's participation rows — deliveries, conversation
     passes, lobby confirmations, connections, authorship of their
     room messages — are removed or cleared outright.
+
+    Deleting an account is the most destructive action in the
+    app, so it steps up: the account password must accompany the
+    request (see _require_account_password).
     """
+    _rate("account_delete_user", str(user["id"]), 10, 3600)
+    _require_account_password(user, body.password if body else "")
     folder = db.data_dir() / "uploads" / f"user_{user['id']}"
     conn = db.connect()
     try:
@@ -1193,8 +1230,14 @@ def delete_account(user: dict = Depends(auth.current_user)):
         conn.execute(
             "UPDATE room_summaries SET ended_by = NULL WHERE ended_by = ?", (uid,)
         )
+        # The deleter's words in OTHER people's rooms are erased
+        # too, not just their name: the event rows stay (they are
+        # the room owner's record of the call's shape) but the
+        # text and payload the deleter contributed are blanked.
         conn.execute(
-            "UPDATE room_events SET sender_id = NULL WHERE sender_id = ?", (uid,)
+            "UPDATE room_events SET sender_id = NULL, text = '', payload = NULL "
+            "WHERE sender_id = ?",
+            (uid,),
         )
         conn.execute(
             "UPDATE capsules SET recipient_id = ? WHERE recipient_id = ?", (gone, uid)
@@ -1325,8 +1368,15 @@ def patch_clone(clone_id: int, body: ClonePatch, user: dict = Depends(auth.curre
 
 
 @app.delete("/api/clones/{clone_id}")
-def delete_clone(clone_id: int, user: dict = Depends(auth.current_user)):
+def delete_clone(
+    clone_id: int,
+    body: PasswordConfirmBody | None = None,
+    user: dict = Depends(auth.current_user),
+):
     _own_clone(clone_id, user)
+    # Deleting a clone destroys its sample, memories and rooms:
+    # same password step-up as account deletion.
+    _require_account_password(user, body.password if body else "")
     folder = db.data_dir() / "uploads" / f"user_{user['id']}" / f"clone_{clone_id}"
     conn = db.connect()
     try:
@@ -2343,8 +2393,14 @@ def vault_attest(user: dict = Depends(auth.current_user)):
     return {"no_training_attested_at": row["no_training_attested_at"]}
 
 
-@app.get("/api/vault/export")
-def vault_export(user: dict = Depends(auth.current_user)):
+@app.post("/api/vault/export")
+def vault_export(body: PasswordConfirmBody, user: dict = Depends(auth.current_user)):
+    """The full export is the owner's whole account in one file,
+    so it steps up like the other destructive actions: the
+    account password must accompany the request. (A POST, not a
+    GET, so the password travels in the request body — never in
+    a URL.)"""
+    _require_account_password(user, body.password)
     conn = db.connect()
     try:
         profile = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
