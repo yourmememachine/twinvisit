@@ -116,6 +116,44 @@ def sniff_audio(data: bytes) -> tuple[str, str] | None:
     return None
 
 
+# A voice sample has to be a plausible recording, not a stub: a
+# four-byte file that merely starts with a container signature
+# ("OggS" and nothing else) sniffs as audio, and a clone
+# activated on it is a clone with no voice at all. Uploads under
+# the byte floor are refused outright, and a WAV — the format
+# the in-browser recorder produces — must also parse to at
+# least a fraction of a second of audio: the consent phrase
+# takes longer than that to say.
+MIN_VOICE_SAMPLE_BYTES = 512
+_MIN_WAV_SECONDS = 0.4
+
+
+def _wav_duration_seconds(data: bytes) -> float | None:
+    """Duration of a RIFF/WAVE file from its fmt chunk's byte
+    rate and its data chunk's size, or None when the chunks do
+    not parse — a malformed header is not a voice sample
+    either."""
+    if len(data) < 12 or data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        return None
+    byte_rate = None
+    data_size = None
+    offset = 12
+    while offset + 8 <= len(data):
+        chunk_id = data[offset:offset + 4]
+        chunk_size = int.from_bytes(data[offset + 4:offset + 8], "little")
+        body = offset + 8
+        if chunk_id == b"fmt " and chunk_size >= 12 and body + 12 <= len(data):
+            byte_rate = int.from_bytes(data[body + 8:body + 12], "little")
+        elif chunk_id == b"data":
+            data_size = min(chunk_size, len(data) - body)
+        # Chunks are word-aligned: an odd-sized chunk is followed
+        # by one pad byte.
+        offset = body + chunk_size + (chunk_size & 1)
+    if not byte_rate or data_size is None:
+        return None
+    return data_size / byte_rate
+
+
 def _safe_export_name(clone_id: int) -> str:
     """Export filenames are built only from the numeric clone id, so no
     user text (quotes, CR/LF, path parts) can reach a response header."""
@@ -1910,10 +1948,18 @@ async def upload_voice_sample(
             raise HTTPException(status_code=413, detail="Voice sample is too large (5 MB max)")
     if len(data) == 0:
         raise HTTPException(status_code=422, detail="Voice sample is empty")
+    if len(data) < MIN_VOICE_SAMPLE_BYTES:
+        # A stub — a container signature and little else — is not
+        # a recording of anyone saying anything.
+        raise HTTPException(status_code=422, detail="That recording is too short to be a voice sample")
     sniffed = sniff_audio(bytes(data))
     if sniffed is None:
         raise HTTPException(status_code=422, detail="That recording is not recognisable audio")
     suffix, _media = sniffed
+    if suffix == ".wav":
+        duration = _wav_duration_seconds(bytes(data))
+        if duration is None or duration < _MIN_WAV_SECONDS:
+            raise HTTPException(status_code=422, detail="That recording is too short to be a voice sample")
     # The streaming read above is async; the storage half (quota
     # check, file write, database update, all under the quota
     # lock) is blocking work, so it runs in a thread.

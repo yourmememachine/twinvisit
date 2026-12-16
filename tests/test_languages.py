@@ -69,7 +69,19 @@ def _headers(token):
     return {"Authorization": f"Bearer {token}"}
 
 
-WAV_BYTES = b"RIFF" + (36).to_bytes(4, "little") + b"WAVEfmt " + b"\x10\x00\x00\x00" + b"\x00" * 64
+def _real_wav(seconds=0.5, rate=8000):
+    """A real, minimal PCM WAV (silence) — uploads now enforce a
+    minimum size and, for WAV, a minimum duration, so the old
+    header-only stub bytes no longer pass as a voice sample."""
+    import struct
+    data = b"\x00\x00" * int(seconds * rate)
+    fmt = struct.pack("<HHIIHH", 1, 1, rate, rate * 2, 2, 16)
+    return (b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVE"
+            + b"fmt " + struct.pack("<I", 16) + fmt
+            + b"data" + struct.pack("<I", len(data)) + data)
+
+
+WAV_BYTES = _real_wav()
 
 
 def _active_clone(client, token):

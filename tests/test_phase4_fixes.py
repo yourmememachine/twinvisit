@@ -25,11 +25,23 @@ import pytest
 from fastapi.testclient import TestClient
 
 PW = "Str0ng!Pass-42"
-WAV = b"RIFF" + b"\x24\x00\x00\x00" + b"WAVEfmt " + b"\x10\x00\x00\x00" + b"\x00" * 64
+def _real_wav(seconds=0.5, rate=8000):
+    """A real, minimal PCM WAV (silence) — uploads now enforce a
+    minimum size and, for WAV, a minimum duration, so the old
+    header-only stub bytes no longer pass as a voice sample."""
+    import struct
+    data = b"\x00\x00" * int(seconds * rate)
+    fmt = struct.pack("<HHIIHH", 1, 1, rate, rate * 2, 2, 16)
+    return (b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVE"
+            + b"fmt " + struct.pack("<I", 16) + fmt
+            + b"data" + struct.pack("<I", len(data)) + data)
+
+
+WAV = _real_wav()
 
 
 def _ftyp(brand: bytes) -> bytes:
-    return b"\x00\x00\x00\x18" + b"ftyp" + brand + b"\x00" * 32
+    return b"\x00\x00\x00\x18" + b"ftyp" + brand + b"\x00" * 600
 
 
 @pytest.fixture()

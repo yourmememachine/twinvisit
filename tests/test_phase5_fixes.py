@@ -353,3 +353,52 @@ def test_upload_global_cap_removed(client, monkeypatch):
     b_tok, _ = _register(client, "b@example.com")
     assert _activate(client, a_tok, _clone(client, a_tok)).status_code == 200
     assert _activate(client, b_tok, _clone(client, b_tok)).status_code == 200
+
+
+# ----- 4. voice-sample minimum plausibility -----
+
+def _upload_raw(client, tok, clone, data, name="sample.wav"):
+    return client.post(f"/api/clones/{clone['id']}/voice-sample",
+                       files={"file": (name, io.BytesIO(data), "application/octet-stream")},
+                       data={"phrase": clone["consent_phrase"],
+                             "recorded_in_browser": "true"},
+                       headers=_h(tok))
+
+
+def test_tiny_audio_uploads_are_rejected(client):
+    tok, _uid = _register(client, "a@example.com")
+    clone = _clone(client, tok)
+    # A bare container signature and nothing else used to pass
+    # the sniff and activate a clone with no voice at all.
+    res = _upload_raw(client, tok, clone, b"OggS", name="sample.ogg")
+    assert res.status_code == 422, res.text
+    # Anything under the size floor is refused, whatever it
+    # claims to be.
+    res = _upload_raw(client, tok, clone, b"ID3" + b"\x00" * 100, name="sample.mp3")
+    assert res.status_code == 422, res.text
+    row = _db("SELECT status FROM clones WHERE id = ?", (clone["id"],))[0]
+    assert row["status"] == "draft"
+
+
+def test_wav_duration_floor(client):
+    tok, _uid = _register(client, "a@example.com")
+    clone = _clone(client, tok)
+    # A tenth of a second of real WAV: parses, but far too short
+    # to hold a spoken consent phrase.
+    res = _upload_raw(client, tok, clone, _wav_bytes(seconds=0.1))
+    assert res.status_code == 422, res.text
+    # A padded header-only WAV: over the size floor, but its
+    # data chunk holds almost nothing.
+    import struct
+    fmt = struct.pack("<HHIIHH", 1, 1, 8000, 16000, 2, 16)
+    junk = b"JUNK" + struct.pack("<I", 600) + b"\x00" * 600
+    data = b"\x00" * 100
+    body = (b"WAVE" + b"fmt " + struct.pack("<I", 16) + fmt + junk
+            + b"data" + struct.pack("<I", len(data)) + data)
+    stub = b"RIFF" + struct.pack("<I", len(body)) + body
+    assert len(stub) > 512
+    res = _upload_raw(client, tok, clone, stub)
+    assert res.status_code == 422, res.text
+    # Half a second clears the floor and activates the clone.
+    res = _upload_raw(client, tok, clone, _wav_bytes(seconds=0.5))
+    assert res.status_code == 200, res.text
