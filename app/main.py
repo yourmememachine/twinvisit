@@ -3597,6 +3597,19 @@ def capsule_inbox(
     now = _fmt_utc(datetime.now(timezone.utc))
     conn = db.connect()
     try:
+        # BEGIN IMMEDIATE: the read and the delivery recording
+        # are one serial step. On the deferred opening the
+        # read held no lock, so a capsule deleted in the gap
+        # reached the delivery insert as a foreign-key failure
+        # (INSERT OR IGNORE does not suppress those) and the
+        # whole fetch answered as a conflict. Under the write
+        # lock the deletion either committed before the read —
+        # and the capsule simply is not listed — or waits
+        # until the delivery is recorded, which is exactly the
+        # order delete_capsule's own lock assumes. A capsule
+        # is therefore only ever reported delivered with its
+        # delivery row standing.
+        conn.execute("BEGIN IMMEDIATE")
         # The two addressing shapes are gated separately, so the
         # circle-wide branch never scans platform-wide: directly
         # addressed capsules still prove the accepted connection
