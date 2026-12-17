@@ -2333,28 +2333,48 @@ def _store_voice_sample(clone: dict, user: dict, client_key: str, data: bytes, s
     stalling the event loop with it."""
     clone_id = clone["id"]
     with _sample_quota_lock:
-        existing = 0
-        if clone.get("voice_sample_path") and Path(clone["voice_sample_path"]).exists():
-            existing = Path(clone["voice_sample_path"]).stat().st_size
-        projected = db.user_upload_bytes(user["id"]) - existing + len(data)
-        if projected > max_sample_bytes_per_user():
-            raise HTTPException(status_code=413, detail="Voice sample storage limit for this account reached")
-        folder = db.uploads_dir(user["id"], clone_id)
-        target = folder / f"sample{suffix}"  # server-generated name only
-        # Atomic replacement: the new sample is written to a temp
-        # file in the same folder and renamed over the target, so
-        # the stored path never points at a missing or half-written
-        # file — a crash mid-write leaves the OLD sample intact.
-        # Only after the rename are the other files (the previous
-        # sample under a different suffix, any stray temp) removed.
-        tmp = folder / f".sample-{secrets.token_hex(6)}.tmp"
-        tmp.write_bytes(bytes(data))
-        os.replace(tmp, target)
-        for old in folder.iterdir():
-            if old != target:
-                old.unlink()
         conn = db.connect()
         try:
+            # The clone is re-read under the write lock before
+            # anything is stored: the snapshot the endpoint took
+            # before the upload streamed in can be stale by the
+            # time the bytes arrive. A clone deleted in between
+            # is answered here with the missing clone's own 404
+            # — before any file is written — instead of leaving
+            # an orphan sample behind and failing on the consent
+            # ledger's foreign key. Holding the lock across the
+            # file write is what makes the re-read decide the
+            # outcome: a deletion either committed before it
+            # (and is seen) or waits for the store to finish.
+            # The quota arithmetic and the ledger's phrase hash
+            # likewise use the row as it stands, not the
+            # snapshot. (Draft and active are both legitimate
+            # here — this upload is what activates a draft — so
+            # existence and ownership are the gate, as they are
+            # at the endpoint.)
+            conn.execute("BEGIN IMMEDIATE")
+            fresh = _own_clone_on(conn, clone_id, user)
+            first_activation = fresh.get("consent_confirmed_at") is None
+            existing = 0
+            if fresh.get("voice_sample_path") and Path(fresh["voice_sample_path"]).exists():
+                existing = Path(fresh["voice_sample_path"]).stat().st_size
+            projected = db.user_upload_bytes(user["id"]) - existing + len(data)
+            if projected > max_sample_bytes_per_user():
+                raise HTTPException(status_code=413, detail="Voice sample storage limit for this account reached")
+            folder = db.uploads_dir(user["id"], clone_id)
+            target = folder / f"sample{suffix}"  # server-generated name only
+            # Atomic replacement: the new sample is written to a temp
+            # file in the same folder and renamed over the target, so
+            # the stored path never points at a missing or half-written
+            # file — a crash mid-write leaves the OLD sample intact.
+            # Only after the rename are the other files (the previous
+            # sample under a different suffix, any stray temp) removed.
+            tmp = folder / f".sample-{secrets.token_hex(6)}.tmp"
+            tmp.write_bytes(bytes(data))
+            os.replace(tmp, target)
+            for old in folder.iterdir():
+                if old != target:
+                    old.unlink()
             # This upload is the ONLY path that activates a clone:
             # there is deliberately no text-only consent endpoint,
             # because the phrase is shown to the owner (they read it
@@ -2373,14 +2393,14 @@ def _store_voice_sample(clone: dict, user: dict, client_key: str, data: bytes, s
             conn.execute(
                 "INSERT INTO consent_events (clone_id, user_id, kind, phrase_hash, client_ip) "
                 "VALUES (?, ?, 'activated', ?, ?)",
-                (clone_id, user["id"], otp.phrase_hash(clone_id, clone["consent_phrase"]),
+                (clone_id, user["id"], otp.phrase_hash(clone_id, fresh["consent_phrase"]),
                  client_key),
             )
-            conn.commit()
             row = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
+            conn.commit()
         finally:
             conn.close()
-    return row
+    return row, first_activation
 
 
 @app.post("/api/clones/{clone_id}/voice-sample")
@@ -2442,8 +2462,11 @@ async def upload_voice_sample(
     # The streaming read above is async; the storage half (quota
     # check, file write, database update, all under the quota
     # lock) is blocking work, so it runs in a thread.
-    first_activation = clone.get("consent_confirmed_at") is None
-    row = await run_in_threadpool(
+    # Whether this is the first activation is judged on the
+    # row as it stands at the store, not the pre-stream
+    # snapshot: a parallel first upload that landed meanwhile
+    # already sent the notice.
+    row, first_activation = await run_in_threadpool(
         _store_voice_sample, clone, user, _client_key(request), bytes(data), suffix
     )
     if first_activation:
