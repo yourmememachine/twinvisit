@@ -3711,6 +3711,15 @@ def vault_export(body: PasswordConfirmBody, user: dict = Depends(auth.current_us
     _require_account_password(user, body.password)
     conn = db.connect()
     try:
+        # One explicit read transaction for the whole export:
+        # without it each SELECT took its own snapshot, so a
+        # write landing mid-export could tear the file — a
+        # talk line whose clone the export's clone list does
+        # not carry, a summary redacted against a circle that
+        # changed between sections. BEGIN (deferred) pins the
+        # snapshot at the first read and, in WAL, blocks no
+        # writer while it does.
+        conn.execute("BEGIN")
         profile = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
         clones = conn.execute("SELECT * FROM clones WHERE user_id = ?", (user["id"],)).fetchall()
         memories = conn.execute("SELECT * FROM memories WHERE user_id = ?", (user["id"],)).fetchall()
@@ -3719,6 +3728,7 @@ def vault_export(body: PasswordConfirmBody, user: dict = Depends(auth.current_us
         checkins = conn.execute("SELECT * FROM checkins WHERE owner_id = ?", (user["id"],)).fetchall()
         summaries = conn.execute("SELECT * FROM room_summaries WHERE owner_id = ?", (user["id"],)).fetchall()
         still_connected = _still_connected_ids(conn, user["id"])
+        conn.commit()  # the snapshot has served; release it
     finally:
         conn.close()
     # The summaries get the same redaction the summary list
