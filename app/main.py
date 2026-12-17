@@ -3459,6 +3459,16 @@ def delete_capsule(capsule_id: int, user: dict = Depends(auth.current_user)):
     capsule = _own_capsule(capsule_id, user)
     conn = db.connect()
     try:
+        # BEGIN IMMEDIATE: the delivered check and the delete
+        # are one serial step. On the deferred opening the
+        # module defaults to, the check read held no lock, and
+        # an inbox fetch recording the first delivery in the
+        # gap between the check and the delete was removed
+        # along with the capsule — a letter already out the
+        # door, called back. Holding the lock from the check
+        # makes the delivery either land first (and the check
+        # sees it) or wait for the delete to finish.
+        conn.execute("BEGIN IMMEDIATE")
         delivered = conn.execute(
             "SELECT 1 FROM capsule_deliveries WHERE capsule_id = ?", (capsule_id,)
         ).fetchone()
