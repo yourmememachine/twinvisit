@@ -266,6 +266,10 @@ CREATE INDEX IF NOT EXISTS idx_conversation_passes_clone ON conversation_passes(
 CREATE INDEX IF NOT EXISTS idx_talks_user ON talks(user_id);
 CREATE INDEX IF NOT EXISTS idx_memories_user ON memories(user_id);
 CREATE INDEX IF NOT EXISTS idx_checkins_owner ON checkins(owner_id);
+CREATE INDEX IF NOT EXISTS idx_checkins_clone ON checkins(clone_id);
+CREATE INDEX IF NOT EXISTS idx_rooms_clone ON rooms(clone_id);
+CREATE INDEX IF NOT EXISTS idx_login_challenges_user ON login_challenges(user_id);
+CREATE INDEX IF NOT EXISTS idx_capsules_due ON capsules(deliver_at_utc);
 CREATE INDEX IF NOT EXISTS idx_consent_events_user ON consent_events(user_id);
 CREATE INDEX IF NOT EXISTS idx_login_challenge_events_user ON login_challenge_events(user_id, kind, created_at);
 CREATE INDEX IF NOT EXISTS idx_reset_events_user ON reset_events(user_id, kind, created_at);
