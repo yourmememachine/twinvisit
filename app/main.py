@@ -626,6 +626,24 @@ def _own_clone(clone_id: int, user: dict) -> dict:
     return dict(row)
 
 
+def _own_clone_on(conn, clone_id: int, user: dict) -> dict:
+    """_own_clone's check on a caller-supplied connection. The
+    write paths that re-verify their gates inside the write
+    transaction (create_room, create_checkin) re-read the clone
+    there too, under the write lock: the row the insert is gated
+    on is the row as it stands at the insert, so a clone deleted
+    or switched off since the pre-check is answered here, with
+    the pre-check's own answers, instead of surfacing as a
+    foreign-key failure at the insert — or, for a deactivation,
+    not surfacing at all."""
+    row = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Clone not found")
+    if row["user_id"] != user["id"]:
+        raise HTTPException(status_code=404, detail="Clone not found")
+    return dict(row)
+
+
 # ---------- auth ----------
 
 # ---------- email one-time codes (sign-up + password reset) ----------
@@ -4445,7 +4463,7 @@ def create_room(body: RoomCreateBody, request: Request, user: dict = Depends(aut
     _require_confirmed(body.clone_id, body.guest_id)
     conn = db.connect()
     try:
-        # Both gates are re-verified HERE, on the connection that
+        # The gates are re-verified HERE, on the connection that
         # writes the room: the checks above ran on connections
         # that have since closed, and a connection removed — or a
         # lobby confirmation withdrawn — in between must not slip
@@ -4460,6 +4478,16 @@ def create_room(body: RoomCreateBody, request: Request, user: dict = Depends(aut
         # (and the re-verification sees it) or waits for the
         # room to exist.
         conn.execute("BEGIN IMMEDIATE")
+        # The clone is re-read HERE too, under the write lock:
+        # the pre-check read it on a connection that has since
+        # closed, and a clone deleted in between would reach
+        # the room insert and surface as a foreign-key conflict,
+        # while one switched off in between would not surface
+        # at all — the room would open for a clone that is no
+        # longer active. The answers are the pre-check's own:
+        # 404 for a clone that is gone, the active gate's 409
+        # for one that was switched off.
+        _require_active(_own_clone_on(conn, body.clone_id, user))
         link = _connection_between(conn, user["id"], body.guest_id)
         if link is None or link["status"] != "accepted":
             raise HTTPException(status_code=422, detail="That person cannot be added")
@@ -5212,6 +5240,16 @@ def create_checkin(body: CheckinBody, request: Request, user: dict = Depends(aut
         # re-verification sees it) or waits for the plan to
         # exist.
         conn.execute("BEGIN IMMEDIATE")
+        # The clone is re-read HERE too, under the write lock,
+        # for the same reason the link is: the pre-check read it
+        # on a connection that has since closed, and a clone
+        # deleted in between would reach the conditional insert
+        # and surface as a foreign-key conflict, while one
+        # switched off in between would not surface at all. The
+        # answers are the pre-check's own: 404 for a clone that
+        # is gone, the active gate's 409 for one that was
+        # switched off.
+        _require_active(_own_clone_on(conn, body.clone_id, user))
         link = _connection_between(conn, user["id"], body.recipient_id)
         if link is None or link["status"] != "accepted":
             raise HTTPException(status_code=422, detail="That person cannot be added")
