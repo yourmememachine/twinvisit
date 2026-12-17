@@ -8,7 +8,12 @@
 - the rate limiter sweeps its own buckets on the write path: a
   bucket whose newest hit is older than the widest window its
   scope has ever used is dropped, a live bucket is untouched,
-  and the limits themselves do not move.
+  and the limits themselves do not move;
+- when the password-reset issuance gate trips, the owner is
+  emailed about the pause — exactly once per episode, however
+  many further requests are refused — while the caller still
+  gets only the generic answer and the already-issued code
+  still completes.
 
 Run with the rest of the suite: .venv/bin/python -m pytest -q
 """
@@ -259,3 +264,51 @@ def test_limiter_limits_do_not_move_across_a_sweep():
     assert ratelimit.hits("cap", "k", 3600) == 3
     assert ratelimit.allow("cap", "k", 3, 3600) is False
     ratelimit.reset()
+
+
+# ----- 6. a tripped reset gate tells the owner, once -----
+
+def _request_reset(client, email="a@example.com"):
+    return client.post("/api/auth/password-reset/request", json={"email": email})
+
+
+def _verify_reset(client, code, email="a@example.com", new_password="An0ther!Pass-7"):
+    return client.post("/api/auth/password-reset/verify", json={
+        "email": email, "code": code, "new_password": new_password})
+
+
+def _wrong_code(real):
+    return "000000" if real != "000000" else "111111"
+
+
+def _paused_notices(email="a@example.com"):
+    return [n for n in _notices_for(email) if "paused" in n["subject"]]
+
+
+def test_reset_gate_trip_notifies_the_owner_exactly_once(client, monkeypatch):
+    monkeypatch.setenv("TWINVISIT_RL_RESET_FAIL_ACCOUNT_MAX", "3")
+    monkeypatch.setenv("TWINVISIT_OTP_RESEND_COOLDOWN_SECONDS", "0")
+    _register(client, "a@example.com")
+    assert _request_reset(client).status_code == 200
+    code = _code_for("a@example.com", "reset")
+    # Spend the account's failure budget with wrong codes.
+    for _ in range(3):
+        assert _verify_reset(client, _wrong_code(code)).status_code == 400
+    # The gate has tripped: the answer is the same generic line,
+    # no new code is issued — and the owner is told about the
+    # pause, which is the part that used to happen in silence.
+    res = _request_reset(client)
+    assert res.status_code == 200
+    assert res.json()["detail"] == "If that email has an account, a code is on its way."
+    assert len(_mails_for("a@example.com", "reset")) == 1  # no new code email
+    assert len(_paused_notices()) == 1
+    # Further refused requests in the same episode do not tell
+    # the owner again: the notice cannot be farmed for mail.
+    res = _request_reset(client)
+    assert res.status_code == 200
+    assert len(_mails_for("a@example.com", "reset")) == 1
+    assert len(_paused_notices()) == 1
+    # The code issued before the failures still completes — the
+    # gate (and its notice) are about issuance, never about the
+    # owner's live code.
+    assert _verify_reset(client, code).status_code == 200

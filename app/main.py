@@ -883,6 +883,7 @@ def password_reset_request(body: ResetRequestBody, request: Request):
     code = None
     reset_id = None
     reset_user_id = None
+    gate_notice = False
     conn = db.connect()
     try:
         _cleanup_otp_rows(conn, now)
@@ -923,6 +924,29 @@ def password_reset_request(body: ResetRequestBody, request: Request):
                     reset_id = cur.lastrowid
                     reset_user_id = user["id"]
                     _record_reset_event(conn, user["id"], "issued", now)
+                else:
+                    # The gate has tripped: the account's failure
+                    # budget is spent — quite possibly by someone
+                    # else working the address over — and no new
+                    # code can be issued until the window passes.
+                    # The owner is told, once per episode: the
+                    # refusal itself stays silent (the generic
+                    # answer below), but silence toward the OWNER
+                    # would leave them locked out of recovery with
+                    # no idea why. The once-per-episode mark lives
+                    # in the same event table, so the notice cannot
+                    # be turned into a mail lever either; a
+                    # completed reset clears the table, and a later
+                    # episode notifies anew.
+                    noticed = conn.execute(
+                        "SELECT COUNT(*) FROM reset_events "
+                        "WHERE user_id = ? AND kind = 'blocked_notice' "
+                        "AND created_at > ?",
+                        (user["id"], now - 86400),
+                    ).fetchone()[0]
+                    if not noticed:
+                        _record_reset_event(conn, user["id"], "blocked_notice", now)
+                        gate_notice = True
         conn.commit()
     finally:
         conn.close()
@@ -951,6 +975,21 @@ def password_reset_request(body: ResetRequestBody, request: Request):
                 conn.commit()
             finally:
                 conn.close()
+    if gate_notice:
+        # Best-effort, like every notice — and it changes nothing
+        # about the answer: the caller still gets the generic line.
+        mailer.send_notice(
+            email,
+            "Password reset requests paused on your TwinVisit account",
+            "So many wrong reset codes were tried for your "
+            "TwinVisit account that issuing new reset codes is "
+            "paused for a while (up to a day). A code that was "
+            "already sent to you still works.\n\n"
+            "If you are trying to reset your password, wait and "
+            "ask again later. If you are not, someone may be "
+            "guessing at your account — your password itself has "
+            "not been changed.\n",
+        )
     return {"detail": _RESET_GENERIC}
 
 
