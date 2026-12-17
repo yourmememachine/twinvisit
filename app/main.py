@@ -2405,7 +2405,10 @@ def download_voice_sample(clone_id: int, user: dict = Depends(auth.current_user)
     if not path or not Path(path).exists():
         raise HTTPException(status_code=404, detail="No voice sample saved for this clone")
     stored = Path(path)
-    media = sniff_audio(stored.read_bytes()[:64])
+    # Only the header is sniffed (the sniffer looks at the first
+    # bytes), so only the header is read — not the whole sample.
+    with stored.open("rb") as fh:
+        media = sniff_audio(fh.read(64))
     return FileResponse(
         stored,
         media_type=media[1] if media else "application/octet-stream",
