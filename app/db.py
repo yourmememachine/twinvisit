@@ -221,6 +221,11 @@ CREATE TABLE IF NOT EXISTS reset_events (
     kind TEXT NOT NULL,
     created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS login_failure_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS password_confirm_attempts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL REFERENCES users(id),
@@ -264,6 +269,7 @@ CREATE INDEX IF NOT EXISTS idx_checkins_owner ON checkins(owner_id);
 CREATE INDEX IF NOT EXISTS idx_consent_events_user ON consent_events(user_id);
 CREATE INDEX IF NOT EXISTS idx_login_challenge_events_user ON login_challenge_events(user_id, kind, created_at);
 CREATE INDEX IF NOT EXISTS idx_reset_events_user ON reset_events(user_id, kind, created_at);
+CREATE INDEX IF NOT EXISTS idx_login_failure_events_email ON login_failure_events(email, created_at);
 CREATE INDEX IF NOT EXISTS idx_password_confirm_attempts_user ON password_confirm_attempts(user_id, attempted_at);
 CREATE INDEX IF NOT EXISTS idx_safeword_failures_pair ON safeword_failures(clone_id, user_id, failed_at);
 """

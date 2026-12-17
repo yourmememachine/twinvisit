@@ -1024,9 +1024,9 @@ def password_reset_verify(body: ResetVerifyBody, request: Request):
         conn.commit()
     finally:
         conn.close()
-    # A completed reset also clears the in-memory cross-source
-    # sign-in failure counter that guards this account.
-    ratelimit.clear("login_account_all", email)
+    # A completed reset also clears the cross-source sign-in
+    # failure count that guards this account.
+    _clear_login_failures(email)
     # The owner hears that the reset completed: if it was not
     # them, their mailbox itself may be compromised, and silence
     # would leave them signed out everywhere with no idea why.
@@ -1090,26 +1090,30 @@ def login(body: LoginBody, request: Request):
         auth.verify_password(body.password, auth.DUMMY_HASH)
         ratelimit.note("login_account", pair)
         ratelimit.note("login_ip", ip)
-        ratelimit.note("login_account_all", email)
+        _note_login_failure(email, time.time())
         raise HTTPException(status_code=401, detail="Email or password is wrong")
     if not auth.verify_password(body.password, row["password_hash"]):
         ratelimit.note("login_account", pair)
         ratelimit.note("login_ip", ip)
-        ratelimit.note("login_account_all", email)
+        _note_login_failure(email, time.time())
         raise HTTPException(status_code=401, detail="Email or password is wrong")
     # The password is right — but the pair counter alone cannot
     # see a distributed guess: an attacker rotating source
     # addresses gets a fresh pair allowance from every address.
-    # The cross-source counter (login_account_all, fed by every
-    # failure against this account in the last hour) is that
-    # signal. Past the threshold, sign-in is not refused — it
-    # steps up: the owner proves control of the account's mailbox
-    # with an emailed code before a session is issued. That is a
-    # challenge the real owner can always pass, not a lockout an
-    # attacker can weaponise against them.
-    if ratelimit.hits("login_account_all", email, 3600) >= ratelimit.limit_for(
-        "login_account_all", 25
-    ):
+    # The cross-source count (failed sign-ins against this
+    # account in the last hour, kept in the database — see
+    # _note_login_failure) is that signal. Past the threshold,
+    # sign-in is not refused — it steps up: the owner proves
+    # control of the account's mailbox with an emailed code
+    # before a session is issued. That is a challenge the real
+    # owner can always pass, not a lockout an attacker can
+    # weaponise against them.
+    conn = db.connect()
+    try:
+        failures = _login_failure_count(conn, email, time.time())
+    finally:
+        conn.close()
+    if failures >= ratelimit.limit_for("login_account_all", 25):
         return _start_login_challenge(row, email, now=time.time())
     token = auth.create_session(row["id"])
     # The owner hears about every successful password sign-in:
@@ -1128,6 +1132,62 @@ def login(body: LoginBody, request: Request):
         "every session, including this one.\n",
     )
     return {"token": token, "user": {"id": row["id"], "email": row["email"], "display_name": row["display_name"]}}
+
+
+def _login_failure_count(conn, email: str, now: float) -> int:
+    """Failed sign-ins against one account in the last hour.
+
+    Counted in the database, not in process memory — the same
+    reasoning as _login_challenge_counts: this count decides
+    whether a correct-password sign-in must step up to an emailed
+    code, and a counter that resets when the server restarts
+    would hand an attacker a fresh allowance at every restart
+    (and quietly stop stepping up until failures piled up again).
+    The rows are keyed by the account's email — the same key the
+    sign-in paths have at hand, including for addresses with no
+    account, whose failures are recorded exactly as before."""
+    return conn.execute(
+        "SELECT COUNT(*) FROM login_failure_events "
+        "WHERE email = ? AND created_at > ?",
+        (email, now - 3600),
+    ).fetchone()[0]
+
+
+def _record_login_failure(conn, email: str, now: float) -> None:
+    conn.execute(
+        "INSERT INTO login_failure_events (email, created_at) VALUES (?, ?)",
+        (email, now),
+    )
+    # Prune this address's events once the window cannot see them.
+    conn.execute(
+        "DELETE FROM login_failure_events WHERE email = ? AND created_at <= ?",
+        (email, now - 3600),
+    )
+
+
+def _note_login_failure(email: str, now: float) -> None:
+    """Record one failed sign-in against an account (own
+    connection: the sign-in paths call this after their lookup
+    connection has closed)."""
+    conn = db.connect()
+    try:
+        _record_login_failure(conn, email, now)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _clear_login_failures(email: str) -> None:
+    """Forget an account's failed sign-ins. A completed password
+    reset or sign-in step-up is a mailbox proof, so the episode
+    that triggered the step-up ends there (own connection: the
+    callers have already closed theirs)."""
+    conn = db.connect()
+    try:
+        conn.execute("DELETE FROM login_failure_events WHERE email = ?", (email,))
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def _login_challenge_counts(conn, user_id: int, now: float) -> tuple[int, int]:
@@ -1339,7 +1399,7 @@ def login_verify(body: LoginVerifyBody, request: Request):
         conn.close()
     if user is None:
         raise HTTPException(status_code=400, detail=_CODE_WRONG)
-    ratelimit.clear("login_account_all", user["email"])
+    _clear_login_failures(user["email"])
     token = auth.create_session(user["id"])
     return {
         "token": token,
@@ -1743,6 +1803,7 @@ def delete_account(
             # failures against the deleter's clones).
             conn.execute("DELETE FROM login_challenge_events WHERE user_id = ?", (uid,))
             conn.execute("DELETE FROM reset_events WHERE user_id = ?", (uid,))
+            conn.execute("DELETE FROM login_failure_events WHERE email = ?", (user["email"],))
             conn.execute("DELETE FROM password_confirm_attempts WHERE user_id = ?", (uid,))
             conn.execute(
                 "DELETE FROM safeword_failures WHERE user_id = ? OR clone_id IN "

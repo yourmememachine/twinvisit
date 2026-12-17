@@ -1,0 +1,215 @@
+"""Phase-7 fix round: what this file pins.
+
+- the cross-source sign-in failure count that arms the emailed
+  step-up lives in the database (login_failure_events), not in
+  process memory: failures recorded by hand in the table arm the
+  step-up with the in-memory limiters wiped, and a completed
+  step-up or password reset clears the table again.
+
+Run with the rest of the suite: .venv/bin/python -m pytest -q
+"""
+import io
+import threading
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+PW = "Str0ng!Pass-42"
+
+
+def _wav_bytes(seconds=1.0, rate=8000):
+    """A real PCM WAV: proper fmt/data chunks, `seconds` of
+    silence at 16-bit mono (the minimum-plausibility check
+    refuses header-only files, so the fixture builds a genuine
+    one)."""
+    frames = int(rate * seconds)
+    pcm = b"\x00\x00" * frames
+    fmt = (
+        (1).to_bytes(2, "little") + (1).to_bytes(2, "little")
+        + rate.to_bytes(4, "little") + (rate * 2).to_bytes(4, "little")
+        + (2).to_bytes(2, "little") + (16).to_bytes(2, "little")
+    )
+    return (
+        b"RIFF" + (36 + len(pcm)).to_bytes(4, "little") + b"WAVE"
+        + b"fmt " + (16).to_bytes(4, "little") + fmt
+        + b"data" + len(pcm).to_bytes(4, "little") + pcm
+    )
+
+
+WAV = _wav_bytes()
+
+
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("TWINVISIT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("TWINVISIT_MAIL_MODE", "capture")
+    monkeypatch.setenv("TWINVISIT_ALLOW_CAPTURE", "1")
+    from app import db, mailer, ratelimit
+    ratelimit.reset()
+    mailer.outbox.clear()
+    db.init_db()
+    from app.main import app
+    with TestClient(app) as c:
+        yield c
+
+
+def _h(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _code_for(email, purpose="signup"):
+    from app import mailer
+    return [m for m in mailer.outbox if m["to"] == email and m["purpose"] == purpose][-1]["code"]
+
+
+def _mails_for(email, purpose):
+    from app import mailer
+    return [m for m in mailer.outbox if m["to"] == email and m["purpose"] == purpose]
+
+
+def _notices_for(email):
+    return _mails_for(email, "notice")
+
+
+def _register(client, email, password=PW):
+    res = client.post("/api/auth/register", json={
+        "email": email, "password": password, "display_name": email.split("@")[0],
+        "age_confirmed": True})
+    assert res.status_code == 201, res.text
+    done = client.post("/api/auth/register/verify", json={
+        "pending_id": res.json()["pending_id"], "code": _code_for(email)})
+    assert done.status_code == 201, done.text
+    body = done.json()
+    return body["token"], body["user"]["id"]
+
+
+def _db(sql, params=()):
+    from app import db
+    conn = db.connect()
+    try:
+        rows = conn.execute(sql, params).fetchall()
+        conn.commit()
+        return rows
+    finally:
+        conn.close()
+
+
+def _clone(client, token, name="My Clone"):
+    res = client.post("/api/clones", json={"name": name}, headers=_h(token))
+    assert res.status_code == 201, res.text
+    return res.json()
+
+
+def _activate(client, token, clone, data=WAV, filename="sample.wav", media="audio/wav"):
+    return client.post(
+        f"/api/clones/{clone['id']}/voice-sample",
+        files={"file": (filename, io.BytesIO(data), media)},
+        data={"phrase": clone["consent_phrase"], "recorded_in_browser": "true"},
+        headers=_h(token),
+    )
+
+
+def _active_clone(client, token, name="My Clone"):
+    clone = _clone(client, token, name)
+    res = _activate(client, token, clone)
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def _connect(client, a_tok, b_email, b_tok):
+    res = client.post("/api/connections", json={"email": b_email}, headers=_h(a_tok))
+    assert res.status_code == 201, res.text
+    cid = res.json()["id"]
+    done = client.post(f"/api/connections/{cid}/accept", headers=_h(b_tok))
+    assert done.status_code == 200, done.text
+    return cid
+
+
+def _pair(client):
+    a_tok, a_id = _register(client, "a@example.com")
+    b_tok, b_id = _register(client, "b@example.com")
+    clone = _active_clone(client, a_tok)
+    _connect(client, a_tok, "b@example.com", b_tok)
+    return a_tok, a_id, b_tok, b_id, clone
+
+
+def _login(client, email="a@example.com", password=PW):
+    return client.post("/api/auth/login", json={"email": email, "password": password})
+
+
+def _seed_login_failures(email, count):
+    now = time.time()
+    for i in range(count):
+        _db("INSERT INTO login_failure_events (email, created_at) VALUES (?, ?)",
+            (email, now - i))
+
+
+# ----- 1. the cross-source sign-in failure count lives in the DB -----
+
+def test_failed_logins_are_counted_in_the_database(client):
+    _register(client, "a@example.com")
+    for _ in range(3):
+        assert _login(client, password="wrongwrong").status_code == 401
+    rows = _db("SELECT * FROM login_failure_events WHERE email = ?",
+               ("a@example.com",))
+    assert len(rows) == 3
+    # Below the threshold, a correct password still signs straight
+    # in — and a plain successful sign-in does not clear the
+    # record (only a mailbox proof does: step-up or reset).
+    assert "token" in _login(client).json()
+    assert len(_db("SELECT * FROM login_failure_events")) == 3
+
+
+def test_step_up_arms_from_the_database_count_alone(client):
+    from app import ratelimit
+    _register(client, "a@example.com")
+    # Twenty-five failures recorded directly in the table — the
+    # shape a server restart used to erase. The in-memory
+    # limiters are wiped too, so nothing but the database can
+    # arm the step-up.
+    _seed_login_failures("a@example.com", 25)
+    ratelimit.reset()
+    res = _login(client)
+    assert res.status_code == 200, res.text
+    assert res.json()["status"] == "step_up_required"
+    assert "token" not in res.json()
+
+
+def test_step_up_completion_clears_the_database_count(client):
+    _register(client, "a@example.com")
+    _seed_login_failures("a@example.com", 25)
+    res = _login(client)
+    challenge = res.json()["challenge_id"]
+    done = client.post("/api/auth/login/verify", json={
+        "challenge_id": challenge, "code": _code_for("a@example.com", "login")})
+    assert done.status_code == 200 and "token" in done.json(), done.text
+    # The mailbox proof ended the episode, in the table as well.
+    assert _db("SELECT * FROM login_failure_events") == []
+    assert "token" in _login(client).json()
+
+
+def test_reset_completion_clears_the_database_count(client):
+    _register(client, "a@example.com")
+    _seed_login_failures("a@example.com", 25)
+    res = client.post("/api/auth/password-reset/request",
+                      json={"email": "a@example.com"})
+    assert res.status_code == 200, res.text
+    done = client.post("/api/auth/password-reset/verify", json={
+        "email": "a@example.com", "code": _code_for("a@example.com", "reset"),
+        "new_password": "An0ther!Pass-7"})
+    assert done.status_code == 200, done.text
+    assert _db("SELECT * FROM login_failure_events") == []
+    # And the account signs in with the new password directly:
+    # no step-up hangs over it from the cleared episode.
+    assert "token" in _login(client, password="An0ther!Pass-7").json()
+
+
+def test_account_deletion_clears_login_failure_events(client):
+    tok, _uid = _register(client, "a@example.com")
+    assert _login(client, password="wrongwrong").status_code == 401
+    assert len(_db("SELECT * FROM login_failure_events")) == 1
+    gone = client.request("DELETE", "/api/auth/me",
+                          json={"password": PW}, headers=_h(tok))
+    assert gone.status_code == 200, gone.text
+    assert _db("SELECT * FROM login_failure_events") == []
