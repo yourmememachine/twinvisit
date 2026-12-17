@@ -27,6 +27,7 @@ import os
 import secrets
 import shutil
 import sqlite3
+import sys
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -196,6 +197,28 @@ def _assert_one_worker() -> None:
             continue
         if workers > 1:
             raise RuntimeError(f"{ONE_WORKER_NOTICE} ({var}={raw})")
+    # The environment is only half the launch surface: the
+    # server command line takes the same setting as a flag
+    # (--workers 2, or --workers=2), and a launch that uses it
+    # sets no variable at all. Scan for that literal flag so
+    # the refusal covers both ways of asking for more workers.
+    # Only the flag itself is read — a test runner's arguments,
+    # which carry no such token, pass straight through.
+    args = sys.argv[1:]
+    for index, arg in enumerate(args):
+        raw = None
+        if arg == "--workers" and index + 1 < len(args):
+            raw = args[index + 1]
+        elif arg.startswith("--workers="):
+            raw = arg.split("=", 1)[1]
+        if raw is None:
+            continue
+        try:
+            workers = int(raw)
+        except ValueError:
+            continue
+        if workers > 1:
+            raise RuntimeError(f"{ONE_WORKER_NOTICE} (--workers {raw})")
     _log.warning(ONE_WORKER_NOTICE)
 
 
