@@ -1864,8 +1864,15 @@ def _attempt_file_cleanups() -> None:
             _log.error("file cleanup skipped, path outside uploads: %s", row["path"])
             continue
         try:
-            if target.exists():
-                shutil.rmtree(target)
+            shutil.rmtree(target)
+        except FileNotFoundError:
+            # Already gone — the cleanup is done, whoever removed
+            # it. The removal itself is the existence test: asking
+            # first would be weaker, because a stat that fails
+            # transiently (a permission error, say) reads as "not
+            # there" and would clear the row while the folder —
+            # and the deleted account's files in it — still stand.
+            pass
         except OSError:
             _log.exception("file cleanup failed, will retry: %s", row["path"])
             continue
