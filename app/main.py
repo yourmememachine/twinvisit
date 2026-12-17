@@ -230,20 +230,26 @@ app = FastAPI(title="TwinVisit", lifespan=_lifespan, docs_url=None, redoc_url=No
 
 @app.exception_handler(sqlite3.IntegrityError)
 def _integrity_conflict(request: Request, exc: sqlite3.IntegrityError):
-    """A foreign-key or uniqueness failure that escapes a route's
-    own handling means the request raced a change to the very rows
-    it was writing — above all a deletion: an account or clone
-    teardown runs in one transaction, so a write that was checked
-    against the parent row a moment earlier can reach its insert
-    after the parent is gone, and the database refuses it. That is
-    a conflict the caller can act on (the thing they were writing
+    """A foreign-key failure that escapes a route's own handling
+    means the request raced a change to the very rows it was
+    writing — above all a deletion: an account or clone teardown
+    runs in one transaction, so a write that was checked against
+    the parent row a moment earlier can reach its insert after
+    the parent is gone, and the database refuses it. That is a
+    conflict the caller can act on (the thing they were writing
     to no longer exists), not a server fault, so it is answered
     409 instead of 500. Routes that expect a specific integrity
     failure catch it themselves first (sign-up's duplicate email,
-    the connection pair, event sequence allocation); anything
-    reaching here is logged in full, so a genuine defect still
-    shows up in the server log rather than passing silently."""
-    _log.exception("integrity conflict on %s %s", request.method, request.url.path)
+    the connection pair, event sequence allocation).
+
+    Only foreign-key failures are translated. A uniqueness
+    failure the code did not anticipate stays a loud server
+    error, exactly as before: it signals something no route
+    planned for, and quietly renaming it a conflict would hide
+    it. Either way the failure is logged in full."""
+    _log.exception("integrity error on %s %s", request.method, request.url.path)
+    if "FOREIGN KEY" not in str(exc):
+        raise exc
     return JSONResponse(
         status_code=409,
         content={
