@@ -3678,6 +3678,11 @@ def vault_export(body: PasswordConfirmBody, user: dict = Depends(auth.current_us
         item = dict(s)
         if item["guest_id"] not in still_connected:
             item["guest_id"] = None
+            # Marked, like the capsules and check-ins below, so
+            # a redacted copy can be told apart from a summary
+            # whose guest is simply still in the circle: without
+            # the marker the two read identically in the export.
+            item["guest_redacted"] = True
             # ended_by follows the same rule the summary list
             # applies: it is nulled only when it names someone
             # no longer in the circle. When the owner ended the
@@ -5147,6 +5152,11 @@ def list_room_summaries(user: dict = Depends(auth.current_user)):
             item["guest_id"] = None
             item["guest_email"] = ""
             item["guest_name"] = "Former connection"
+            # Marked, as the vault export marks its redacted
+            # capsules, check-ins and summaries, so a redacted
+            # entry can be told apart from one whose guest is
+            # still in the circle.
+            item["guest_redacted"] = True
             # ended_by names them too when they hung up: the
             # vault export already nulled it, and this list now
             # matches — no surface may keep identifying a person
