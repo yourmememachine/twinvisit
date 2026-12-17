@@ -2150,8 +2150,24 @@ def patch_clone(clone_id: int, body: ClonePatch, user: dict = Depends(auth.curre
     cols = ", ".join(f"{k} = ?" for k in updates)
     conn = db.connect()
     try:
+        # One write transaction, opened with the write lock: the
+        # share-off transition below is judged on the row as it
+        # stands inside THIS transaction (the fresh read), not on
+        # the snapshot _own_clone took before it. Judged on that
+        # snapshot, a sharing-on patch and a pass mint landing
+        # between the check and the update could leave live
+        # passes standing under sharing that had just been
+        # switched off — the update and the pass retirement have
+        # to be decided against the same, current row.
+        conn.execute("BEGIN IMMEDIATE")
+        fresh = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
+        if fresh is None:
+            # Gone since the ownership check above — the clone,
+            # or the whole account, was deleted in between. The
+            # same 404 a missing clone gets.
+            raise HTTPException(status_code=404, detail="Clone not found")
         conn.execute(f"UPDATE clones SET {cols} WHERE id = ?", (*updates.values(), clone_id))
-        if updates.get("share_memory") is False and clone["share_memory"]:
+        if updates.get("share_memory") is False and fresh["share_memory"]:
             # Sharing just went off: every conversation pass for
             # this clone is retired in the same transaction. A
             # pass is a key to the shared memory — while sharing
@@ -2189,6 +2205,14 @@ def delete_clone(
     folder = db.data_dir() / "uploads" / f"user_{user['id']}" / f"clone_{clone_id}"
     conn = db.connect()
     try:
+        # The teardown is one write transaction, opened with the
+        # write lock: a child write racing it (a talk, a memory,
+        # a capsule against this clone) either committed before
+        # the lock was taken — and is swept by the deletes below
+        # — or waits for the teardown and then meets the foreign
+        # key on a clone that no longer exists, instead of
+        # landing inside a half-torn-down clone.
+        conn.execute("BEGIN IMMEDIATE")
         conn.execute(
             "DELETE FROM room_events WHERE room_id IN "
             "(SELECT id FROM rooms WHERE clone_id = ?)",
@@ -3340,6 +3364,16 @@ def patch_capsule(capsule_id: int, body: CapsulePatch, user: dict = Depends(auth
     # it stood when the request began.
     conn = db.connect()
     try:
+        # BEGIN IMMEDIATE: the write lock is taken before the
+        # checks read, not upgraded to at the update. Under the
+        # deferred opening the module defaults to, the delivered
+        # and due reads above ran outside any transaction, and a
+        # delivery landing between them and the update was edited
+        # after it had already gone out. Holding the lock from
+        # the first read makes check and update one serial step:
+        # a delivery now either lands first (and the checks see
+        # it) or waits for this patch to finish.
+        conn.execute("BEGIN IMMEDIATE")
         capsule = dict(
             conn.execute("SELECT * FROM capsules WHERE id = ?", (capsule_id,)).fetchone()
         )
@@ -3862,6 +3896,12 @@ def verify_safe_word(clone_id: int, body: SafeWordVerifyBody, request: Request, 
         # from ever counting.
         conn = db.connect()
         try:
+            # BEGIN IMMEDIATE: the write lock is held from the
+            # prune onward, so the prune, the conditional insert
+            # and the count below are one serial step — the
+            # guarantee is the transaction's shape, not the
+            # accident of the prune being its first write.
+            conn.execute("BEGIN IMMEDIATE")
             conn.execute(
                 "DELETE FROM safeword_failures WHERE clone_id = ? AND user_id = ? "
                 "AND failed_at <= ?",
@@ -4837,7 +4877,9 @@ def end_room(room_id: int, user: dict = Depends(auth.current_user)):
     row = _room_participant(room_id, user)
     conn = db.connect()
     try:
-        # Re-read on the write connection: the other side may
+        conn.execute("BEGIN IMMEDIATE")
+        # Re-read on the write connection, under the write lock
+        # the transaction opens with: the other side may
         # have ended the room first (then the existing summary is
         # the answer), or a guest may have been removed from the
         # circle since the check above (then the room is simply
