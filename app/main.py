@@ -3222,7 +3222,7 @@ def _clean_tz_name(value):
     return value
 
 
-def _parse_deliver_at(value: str, tz_offset_minutes: int, tz_name: str | None = None) -> datetime:
+def _parse_deliver_at(value: str, tz_offset_minutes: int, tz_name: str | None = None, fold: int = 0) -> datetime:
     """Parse the owner's chosen delivery moment into an aware UTC
     datetime. A value with its own offset is honoured; a naive
     value is read in the owner's timezone and converted. The
@@ -3236,7 +3236,11 @@ def _parse_deliver_at(value: str, tz_offset_minutes: int, tz_name: str | None = 
     with a 422: silently delivering an hour late would rewrite
     the moment the owner chose. A local time that occurs twice
     — the fall-back fold — is read as its FIRST occurrence
-    (fold=0, the earlier, daylight-time reading)."""
+    (fold=0, the earlier, daylight-time reading), unless the
+    caller carries a fold of its own: a timezone-only patch
+    re-reads a wall time that came out of a stored instant,
+    and that instant may sit in the SECOND occurrence, which
+    the re-read must keep rather than slide an hour earlier."""
     text = value.strip()
     parsed = None
     try:
@@ -3254,12 +3258,12 @@ def _parse_deliver_at(value: str, tz_offset_minutes: int, tz_name: str | None = 
         if parsed.tzinfo is None:
             if tz_name:
                 zone = ZoneInfo(tz_name)
-                parsed = parsed.replace(tzinfo=zone)
+                parsed = parsed.replace(tzinfo=zone, fold=fold)
                 # Round-trip through UTC: a wall time inside the
                 # spring-forward gap comes back wearing a
                 # different wall time, because that local moment
                 # never happened. A real local time (including a
-                # fold time, read at fold=0) round-trips exactly.
+                # fold time, read at the carried fold) round-trips exactly.
                 back = parsed.astimezone(timezone.utc).astimezone(zone)
                 if back.replace(tzinfo=None) != parsed.replace(tzinfo=None):
                     raise HTTPException(
@@ -3502,6 +3506,7 @@ def patch_capsule(capsule_id: int, body: CapsulePatch, user: dict = Depends(auth
             offset = updates.get("tz_offset_minutes", capsule["tz_offset_minutes"])
             zone = updates.get("tz_name", capsule.get("tz_name"))
             raw = updates.get("deliver_at")
+            fold = 0
             if raw is None:
                 # A timezone-only change: the moment the owner picked
                 # is a wall-clock time ("9:00 on her birthday"), so the
@@ -3522,7 +3527,13 @@ def patch_capsule(capsule_id: int, body: CapsulePatch, user: dict = Depends(auth
                         timezone(timedelta(minutes=capsule["tz_offset_minutes"]))
                     )
                 raw = wall.strftime("%Y-%m-%dT%H:%M:%S")
-            when = _parse_deliver_at(raw, offset, zone)
+                # The wall time alone does not say WHICH
+                # occurrence of a repeated hour the stored
+                # instant sat in; the fold does. Carry it into
+                # the re-parse, or a second-occurrence capsule
+                # slides an hour earlier on a zone-only change.
+                fold = wall.fold
+            when = _parse_deliver_at(raw, offset, zone, fold=fold)
             if when <= datetime.now(timezone.utc):
                 raise HTTPException(status_code=422, detail="Delivery time must be in the future")
             updates["deliver_at_utc"] = _fmt_utc(when)
