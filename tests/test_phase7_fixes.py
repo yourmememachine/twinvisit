@@ -36,7 +36,11 @@
 - check-ins carry an account-level stored cap behind the
   per-clone one, and the due list filters circle membership
   and clone status in SQL, bounded by that cap — the Python
-  pass keeps only the per-row timezone weekday/clock work.
+  pass keeps only the per-row timezone weekday/clock work;
+- a vault-export capsule or check-in whose recipient was
+  redacted is marked recipient_redacted on the exported copy,
+  so it can be told apart from a genuine whole-circle entry;
+  stored rows are untouched.
 
 Run with the rest of the suite: .venv/bin/python -m pytest -q
 """
@@ -656,3 +660,54 @@ def test_due_checkins_sql_stage_bounds_what_it_loads(client, monkeypatch):
     # The SQL stage returned at most the account bound, so the
     # page is capped no matter how large limit= is.
     assert len(res.json()["checkins"]) == 2
+
+
+# ----- 9. vault export marks redacted recipients -----
+
+def test_vault_export_marks_redacted_recipients(client):
+    a_tok, a_id, b_tok, b_id, clone = _pair(client)
+    targeted = client.post(f"/api/clones/{clone['id']}/capsules", json={
+        "text": "For you, later.", "deliver_at": "2999-01-01T09:00",
+        "tz_offset_minutes": 0, "recipient_id": b_id}, headers=_h(a_tok))
+    assert targeted.status_code == 201, targeted.text
+    circle = client.post(f"/api/clones/{clone['id']}/capsules", json={
+        "text": "For everyone.", "deliver_at": "2999-01-01T09:00",
+        "tz_offset_minutes": 0}, headers=_h(a_tok))
+    assert circle.status_code == 201, circle.text
+    assert _make_checkin(client, a_tok, clone["id"], b_id).status_code == 201
+
+    def _export():
+        res = client.post("/api/vault/export", json={"password": PW},
+                          headers=_h(a_tok))
+        assert res.status_code == 200, res.text
+        return res.json()
+
+    def _by_text(payload, text):
+        return [c for c in payload["capsules"] if c["text"] == text][0]
+
+    # In the circle: the recipient is named and nothing is
+    # marked; the whole-circle entry has neither id nor marker.
+    payload = _export()
+    assert _by_text(payload, "For you, later.")["recipient_id"] == b_id
+    assert "recipient_redacted" not in _by_text(payload, "For you, later.")
+    assert _by_text(payload, "For everyone.")["recipient_id"] is None
+    assert "recipient_redacted" not in _by_text(payload, "For everyone.")
+    assert "recipient_redacted" not in payload["checkins"][0]
+
+    # Out of the circle: the redacted copies are marked as
+    # redacted — distinguishable from the genuine whole-circle
+    # entry, which still carries no marker.
+    cid = _db("SELECT id FROM connections")[0]["id"]
+    gone = client.request("DELETE", f"/api/connections/{cid}", headers=_h(a_tok))
+    assert gone.status_code == 200, gone.text
+    payload = _export()
+    redacted = _by_text(payload, "For you, later.")
+    assert redacted["recipient_id"] is None
+    assert redacted["recipient_redacted"] is True
+    assert "recipient_redacted" not in _by_text(payload, "For everyone.")
+    checkin = payload["checkins"][0]
+    assert checkin["recipient_id"] is None
+    assert checkin["recipient_redacted"] is True
+    # The stored rows keep the owner's full record, unmarked.
+    stored = _db("SELECT recipient_id FROM capsules WHERE text = 'For you, later.'")
+    assert stored[0]["recipient_id"] == b_id

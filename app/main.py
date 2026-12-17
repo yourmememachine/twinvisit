@@ -3496,12 +3496,19 @@ def vault_export(body: PasswordConfirmBody, user: dict = Depends(auth.current_us
         item = dict(c)
         if item["recipient_id"] is not None and item["recipient_id"] not in still_connected:
             item["recipient_id"] = None
+            # Marked, so a redacted copy can be told apart from
+            # an entry that was always for the whole circle (a
+            # genuine recipient_id of None): in the export the
+            # two read identically without the marker, and they
+            # mean opposite things about the owner's history.
+            item["recipient_redacted"] = True
         exported_capsules.append(item)
     exported_checkins = []
     for c in checkins:
         item = dict(c)
         if item["recipient_id"] is not None and item["recipient_id"] not in still_connected:
             item["recipient_id"] = None
+            item["recipient_redacted"] = True
         exported_checkins.append(item)
     payload = {
         "exported_for": {"id": profile["id"], "email": profile["email"], "display_name": profile["display_name"]},
