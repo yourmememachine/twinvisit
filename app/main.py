@@ -993,6 +993,18 @@ def password_reset_request(body: ResetRequestBody, request: Request):
     gate_notice = False
     conn = db.connect()
     try:
+        # BEGIN IMMEDIATE: the cooldown and issuance-gate reads
+        # below and the writes they gate are one serial step.
+        # The cleanup sweep's deletes happened to open the
+        # write transaction first, so the reads were already
+        # serialised in practice — but the guarantee should be
+        # the transaction's shape, not an accident of which
+        # statement runs first. The email itself is still sent
+        # after the commit, below: holding the write lock
+        # across a mail send would stall every other writer
+        # behind the mail server, and the by-id rollback
+        # already covers a send that fails.
+        conn.execute("BEGIN IMMEDIATE")
         _cleanup_otp_rows(conn, now)
         user = None
         if _valid_email(email):
@@ -1435,6 +1447,16 @@ def _start_login_challenge(user_row, email: str, now: float) -> dict:
     handle = otp.new_handle()
     conn = db.connect()
     try:
+        # BEGIN IMMEDIATE: the cap/cooldown counts and the
+        # issuance they gate are one serial step. On the
+        # deferred opening the counts were read outside any
+        # transaction, so two parallel sign-ins for one
+        # account both passed the check against the same
+        # pre-write counts and each sent a code — the
+        # cooldown and the hourly cap held only for sequential
+        # traffic. The email is still sent after the commit,
+        # below, for the same reason as the reset request's.
+        conn.execute("BEGIN IMMEDIATE")
         issued, failed = _login_challenge_counts(conn, user_row["id"], now)
         last_issued = conn.execute(
             "SELECT MAX(created_at) FROM login_challenge_events "
