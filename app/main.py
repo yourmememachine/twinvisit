@@ -35,7 +35,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, PlainTextResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
@@ -226,6 +226,31 @@ async def _lifespan(_app):
 # The interactive API schema pages are disabled: the public surface
 # is the app itself, and an open schema map only helps probing.
 app = FastAPI(title="TwinVisit", lifespan=_lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.exception_handler(sqlite3.IntegrityError)
+def _integrity_conflict(request: Request, exc: sqlite3.IntegrityError):
+    """A foreign-key or uniqueness failure that escapes a route's
+    own handling means the request raced a change to the very rows
+    it was writing — above all a deletion: an account or clone
+    teardown runs in one transaction, so a write that was checked
+    against the parent row a moment earlier can reach its insert
+    after the parent is gone, and the database refuses it. That is
+    a conflict the caller can act on (the thing they were writing
+    to no longer exists), not a server fault, so it is answered
+    409 instead of 500. Routes that expect a specific integrity
+    failure catch it themselves first (sign-up's duplicate email,
+    the connection pair, event sequence allocation); anything
+    reaching here is logged in full, so a genuine defect still
+    shows up in the server log rather than passing silently."""
+    _log.exception("integrity conflict on %s %s", request.method, request.url.path)
+    return JSONResponse(
+        status_code=409,
+        content={
+            "detail": "That conflicts with a change that just happened — "
+                      "the account or item may have been removed. Refresh and try again."
+        },
+    )
 
 # Request body ceilings. JSON calls are tiny by design; the voice
 # sample route gets room for its own 5 MB streaming cap plus the
@@ -2115,6 +2140,13 @@ def patch_clone(clone_id: int, body: ClonePatch, user: dict = Depends(auth.curre
             conn.execute("DELETE FROM conversation_passes WHERE clone_id = ?", (clone_id,))
         conn.commit()
         row = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
+        if row is None:
+            # The clone stood when the ownership check above read
+            # it, but a deletion (of the clone, or of the whole
+            # account) landed before this re-read: the update
+            # touched nothing, and there is nothing to answer with
+            # but the same 404 a missing clone gets.
+            raise HTTPException(status_code=404, detail="Clone not found")
     finally:
         conn.close()
     return _clone_dict(row)
