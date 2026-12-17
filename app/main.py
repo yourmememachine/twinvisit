@@ -3874,6 +3874,29 @@ def _safeword_failure_count(conn, clone_id: int, user_id: int, now: float) -> in
     ).fetchone()[0]
 
 
+def _notify_safeword_cap(owner_email: str, clone_name: str, cap: int) -> None:
+    """Tell the owner the safe-word failure cap just tripped.
+
+    Called only on the failure that reaches the cap: the count
+    is read with the reservation already in, reservations
+    cannot push the count past the cap, and every later try is
+    refused at the gate — so the owner is told exactly once per
+    episode. Best-effort, like every notice: the refusal stands
+    either way."""
+    mailer.send_notice(
+        owner_email,
+        "Safe-word attempts on your TwinVisit clone",
+        f"Someone in your circle tried the family safe-word "
+        f"for your clone {clone_name} {cap} times in a "
+        f"row without getting it right, so further tries "
+        f"are paused for a while.\n\n"
+        "If this was not expected, consider changing the "
+        "safe-word in your clone's settings — changing it "
+        "ends any open rooms and retires passes earned "
+        "under the old word.\n",
+    )
+
+
 @app.post("/api/clones/{clone_id}/safe-word/verify")
 def verify_safe_word(clone_id: int, body: SafeWordVerifyBody, request: Request, user: dict = Depends(auth.current_user)):
     """A circle member proves they know the family's word for this
@@ -3892,6 +3915,13 @@ def verify_safe_word(clone_id: int, body: SafeWordVerifyBody, request: Request, 
     try reserves its failure slot before the word is checked, so
     a parallel burst cannot slip extra guesses past the cap in
     the gap between counting and recording.
+
+    The word is judged against the hash as it stands when the
+    try is reserved — re-read under the write lock, not taken
+    from the snapshot the guards read — and judged once more at
+    the mint if the hash moved while the check itself ran: an
+    owner's rotation takes effect for a try already in flight,
+    not just for the next one.
 
     Pass policy: the pass authorises JOINING a room. It does not
     time-box the conversation itself — once a guest is in, the
@@ -3914,7 +3944,11 @@ def verify_safe_word(clone_id: int, body: SafeWordVerifyBody, request: Request, 
     if clone["user_id"] != user["id"]:
         _require_connection(clone["user_id"], user)
         _require_active(dict(clone))
-    if clone["safe_word_hash"]:
+    judged_hash = clone["safe_word_hash"]
+    required = bool(judged_hash)
+    failures = 0
+    owner = None
+    if required:
         now = time.time()
         cap = ratelimit.limit_for("safeword_verify", 5)
         # The failure slot is RESERVED before the word is
@@ -3938,71 +3972,101 @@ def verify_safe_word(clone_id: int, body: SafeWordVerifyBody, request: Request, 
             # guarantee is the transaction's shape, not the
             # accident of the prune being its first write.
             conn.execute("BEGIN IMMEDIATE")
-            conn.execute(
-                "DELETE FROM safeword_failures WHERE clone_id = ? AND user_id = ? "
-                "AND failed_at <= ?",
-                (clone_id, user["id"], now - 900),
-            )
-            cur = conn.execute(
-                "INSERT INTO safeword_failures (clone_id, user_id, failed_at) "
-                "SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM safeword_failures "
-                "WHERE clone_id = ? AND user_id = ? AND failed_at > ?) < ?",
-                (clone_id, user["id"], now, clone_id, user["id"], now - 900, cap),
-            )
-            if cur.rowcount == 0:
-                conn.commit()
-                raise HTTPException(
-                    status_code=429,
-                    detail="Too many safe-word attempts. Please wait and try again.",
-                )
-            failures = _safeword_failure_count(conn, clone_id, user["id"], now)
-            owner = conn.execute(
-                "SELECT email FROM users WHERE id = ?", (clone["user_id"],)
+            # The clone is re-read inside the reservation, and
+            # the word is judged against THIS row's hash, not
+            # the snapshot the guards read above: a rotation
+            # that landed in between must not leave the request
+            # proving itself against a word the owner has
+            # already replaced. A clone deleted in the gap gets
+            # the same 404 its snapshot guard gives — not a
+            # foreign-key crash on the reservation insert below.
+            fresh = conn.execute(
+                "SELECT * FROM clones WHERE id = ?", (clone_id,)
             ).fetchone()
-            conn.commit()
-        finally:
-            conn.close()
-        if not auth.verify_password(body.safe_word.strip(), clone["safe_word_hash"]):
-            if failures == cap and owner is not None:
-                # This failure is the one that tripped the cap:
-                # the count was read with the reservation already
-                # in, reservations cannot push the count past the
-                # cap, and every later try is refused at the gate
-                # above — so the owner is told exactly once.
-                # Best-effort, like every notice — the refusal
-                # stands either way.
-                mailer.send_notice(
-                    owner["email"],
-                    "Safe-word attempts on your TwinVisit clone",
-                    f"Someone in your circle tried the family safe-word "
-                    f"for your clone {clone['name']} {cap} times in a "
-                    f"row without getting it right, so further tries "
-                    f"are paused for a while.\n\n"
-                    "If this was not expected, consider changing the "
-                    "safe-word in your clone's settings — changing it "
-                    "ends any open rooms and retires passes earned "
-                    "under the old word.\n",
+            if fresh is None:
+                raise HTTPException(status_code=404, detail="Clone not found")
+            if fresh["user_id"] != user["id"]:
+                _require_active(dict(fresh))
+            if fresh["safe_word_hash"]:
+                judged_hash = fresh["safe_word_hash"]
+                clone = fresh
+                conn.execute(
+                    "DELETE FROM safeword_failures WHERE clone_id = ? AND user_id = ? "
+                    "AND failed_at <= ?",
+                    (clone_id, user["id"], now - 900),
                 )
-            raise HTTPException(status_code=403, detail=_SAFE_WORD_FAILED)
-        # A correct word ends the guessing episode: the member's
-        # failure count for this clone starts over — the
-        # reservation this try made goes with the rest.
-        conn = db.connect()
-        try:
-            conn.execute(
-                "DELETE FROM safeword_failures WHERE clone_id = ? AND user_id = ?",
-                (clone_id, user["id"]),
-            )
+                cur = conn.execute(
+                    "INSERT INTO safeword_failures (clone_id, user_id, failed_at) "
+                    "SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM safeword_failures "
+                    "WHERE clone_id = ? AND user_id = ? AND failed_at > ?) < ?",
+                    (clone_id, user["id"], now, clone_id, user["id"], now - 900, cap),
+                )
+                if cur.rowcount == 0:
+                    conn.commit()
+                    raise HTTPException(
+                        status_code=429,
+                        detail="Too many safe-word attempts. Please wait and try again.",
+                    )
+                failures = _safeword_failure_count(conn, clone_id, user["id"], now)
+                owner = conn.execute(
+                    "SELECT email FROM users WHERE id = ?", (clone["user_id"],)
+                ).fetchone()
+            else:
+                # The word was REMOVED in the gap: there is no
+                # word to judge and nothing to reserve against.
+                # No reservation is made, and the request
+                # continues as the no-word case below — the same
+                # answer a fresh request gets now that no word
+                # is set.
+                required = False
             conn.commit()
         finally:
             conn.close()
-        required = True
-    else:
-        required = False
+        if required and not auth.verify_password(body.safe_word.strip(), judged_hash):
+            if failures == cap and owner is not None:
+                _notify_safeword_cap(owner["email"], clone["name"], cap)
+            raise HTTPException(status_code=403, detail=_SAFE_WORD_FAILED)
     token = secrets.token_urlsafe(32)
     expires = datetime.now(timezone.utc) + timedelta(minutes=_PASS_TTL_MINUTES)
     conn = db.connect()
     try:
+        if required:
+            # The mint re-reads the clone under the write lock
+            # before the episode is cleared and the pass written:
+            # the word check above runs outside any transaction,
+            # and a rotation that landed while it ran must not
+            # let the pass mint under the word it replaced. If
+            # the hash moved, the presented word is judged once
+            # more, against the current hash, here — a word that
+            # fails that judgement takes the ordinary failure
+            # exit, its reservation standing as the failure
+            # record; a word that passes it was proved against
+            # the word now in force, and mints.
+            conn.execute("BEGIN IMMEDIATE")
+            fresh = conn.execute(
+                "SELECT * FROM clones WHERE id = ?", (clone_id,)
+            ).fetchone()
+            if fresh is None:
+                raise HTTPException(status_code=404, detail="Clone not found")
+            if fresh["user_id"] != user["id"]:
+                _require_active(dict(fresh))
+            if fresh["safe_word_hash"] != judged_hash and (
+                not fresh["safe_word_hash"]
+                or not auth.verify_password(body.safe_word.strip(), fresh["safe_word_hash"])
+            ):
+                if failures == cap and owner is not None:
+                    _notify_safeword_cap(owner["email"], fresh["name"], cap)
+                raise HTTPException(status_code=403, detail=_SAFE_WORD_FAILED)
+            # A correct word ends the guessing episode: the
+            # member's failure count for this clone starts over
+            # — the reservation this try made goes with the
+            # rest. The clear and the mint are one write, so a
+            # pass never stands alongside the failures it was
+            # supposed to erase.
+            conn.execute(
+                "DELETE FROM safeword_failures WHERE clone_id = ? AND user_id = ?",
+                (clone_id, user["id"]),
+            )
         # One live pass per member per clone: the new pass
         # replaces any earlier ones this member holds for this
         # clone, in the same write as the mint.
