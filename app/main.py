@@ -3377,9 +3377,13 @@ def patch_capsule(capsule_id: int, body: CapsulePatch, user: dict = Depends(auth
         # a delivery now either lands first (and the checks see
         # it) or waits for this patch to finish.
         conn.execute("BEGIN IMMEDIATE")
-        capsule = dict(
-            conn.execute("SELECT * FROM capsules WHERE id = ?", (capsule_id,)).fetchone()
-        )
+        fresh = conn.execute("SELECT * FROM capsules WHERE id = ?", (capsule_id,)).fetchone()
+        if fresh is None:
+            # Gone since the ownership check above — the capsule
+            # was deleted in between. The same 404 a missing
+            # capsule gets (see patch_clone's identical guard).
+            raise HTTPException(status_code=404, detail="Capsule not found")
+        capsule = dict(fresh)
         delivered = conn.execute(
             "SELECT 1 FROM capsule_deliveries WHERE capsule_id = ?", (capsule_id,)
         ).fetchone()
@@ -3440,6 +3444,11 @@ def patch_capsule(capsule_id: int, body: CapsulePatch, user: dict = Depends(auth
         conn.execute(f"UPDATE capsules SET {cols} WHERE id = ?", (*updates.values(), capsule_id))
         conn.commit()
         row = conn.execute("SELECT * FROM capsules WHERE id = ?", (capsule_id,)).fetchone()
+        if row is None:
+            # Deleted between the commit and this re-read: there
+            # is nothing to answer with but the same 404 a
+            # missing capsule gets (see patch_clone).
+            raise HTTPException(status_code=404, detail="Capsule not found")
     finally:
         conn.close()
     return _capsule_dict(row)
