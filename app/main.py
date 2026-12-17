@@ -3776,6 +3776,15 @@ def set_safe_word(clone_id: int, body: SafeWordSetBody, request: Request, user: 
     _require_current_password(user, body.current_password)
     conn = db.connect()
     try:
+        # BEGIN IMMEDIATE: the rotation is one serial step. The
+        # steps below already share this connection and commit
+        # together, but on the deferred opening the module
+        # defaults to, the write lock arrived only with the
+        # first write — the guarantee should be the
+        # transaction's shape, not the accident of the hash
+        # update happening to be its first statement (the same
+        # opening the other multi-step writes use).
+        conn.execute("BEGIN IMMEDIATE")
         conn.execute(
             "UPDATE clones SET safe_word_hash = ? WHERE id = ?",
             (auth.hash_password(body.safe_word.strip()), clone_id),
@@ -3814,6 +3823,11 @@ def remove_safe_word(clone_id: int, body: SafeWordRemoveBody, user: dict = Depen
     _require_current_password(user, body.current_password)
     conn = db.connect()
     try:
+        # BEGIN IMMEDIATE: removing the word is the same
+        # rotation as setting it (see set_safe_word) — the hash
+        # clear, the pass retirement and the room endings are
+        # one serial step under the write lock.
+        conn.execute("BEGIN IMMEDIATE")
         conn.execute("UPDATE clones SET safe_word_hash = NULL WHERE id = ?", (clone_id,))
         conn.execute("DELETE FROM conversation_passes WHERE clone_id = ?", (clone_id,))
         # Removing the word is a gate change too: rooms that were
