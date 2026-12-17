@@ -4378,7 +4378,16 @@ def create_room(body: RoomCreateBody, request: Request, user: dict = Depends(aut
         # that have since closed, and a connection removed — or a
         # lobby confirmation withdrawn — in between must not slip
         # a room through on a stale read. The refusals are the
-        # same ones the pre-checks give.
+        # same ones the pre-checks give. BEGIN IMMEDIATE makes
+        # the re-verification and the insert one serial step:
+        # on the deferred opening the module defaults to, the
+        # re-verification reads held no lock, and a removal
+        # landing between them and the insert still slipped a
+        # room through on a read that had stopped being true.
+        # Under the write lock the removal either lands first
+        # (and the re-verification sees it) or waits for the
+        # room to exist.
+        conn.execute("BEGIN IMMEDIATE")
         link = _connection_between(conn, user["id"], body.guest_id)
         if link is None or link["status"] != "accepted":
             raise HTTPException(status_code=422, detail="That person cannot be added")
