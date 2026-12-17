@@ -22,7 +22,11 @@
 - the room read routes check membership and read their data on
   one connection inside one transaction: a removed guest is
   refused, the check and the read provably share a snapshot,
-  and neither route still goes through the split helpers.
+  and neither route still goes through the split helpers;
+- ending a room is one transaction — conditional transition,
+  ending event, summary — and a second end, sequential or
+  racing, returns the same summary without a second ending
+  event or an overwritten ended_by.
 
 Run with the rest of the suite: .venv/bin/python -m pytest -q
 """
@@ -474,3 +478,39 @@ def test_room_reads_do_not_use_the_split_check(client, monkeypatch):
     assert client.get(f"/api/rooms/{room['id']}", headers=_h(b_tok)).status_code == 200
     assert client.get(f"/api/rooms/{room['id']}/events",
                       headers=_h(b_tok)).status_code == 200
+
+
+# ----- 3. ending a room is one transaction -----
+
+def _ending_events(room_id):
+    return _db("SELECT * FROM room_events WHERE room_id = ? AND kind = 'system' "
+               "AND text = 'The room ended.'", (room_id,))
+
+
+def test_second_end_returns_the_same_summary(client):
+    a_tok, a_id, b_tok, b_id, room = _room_with_guest(client)
+    first = client.post(f"/api/rooms/{room['id']}/end", headers=_h(a_tok))
+    assert first.status_code == 200, first.text
+    second = client.post(f"/api/rooms/{room['id']}/end", headers=_h(b_tok))
+    assert second.status_code == 200, second.text
+    assert second.json()["id"] == first.json()["id"]
+    assert second.json()["ended_by"] == first.json()["ended_by"] == a_id
+    assert len(_ending_events(room["id"])) == 1
+
+
+def test_concurrent_ends_produce_one_summary_and_one_event(client):
+    a_tok, a_id, b_tok, b_id, room = _room_with_guest(client)
+    callers = [(a_tok,), (b_tok,)]
+    results = _burst(lambda c: c.post(
+        f"/api/rooms/{room['id']}/end",
+        headers=_h(callers.pop(0)[0] if callers else a_tok)), n=2)
+    assert all(r.status_code == 200 for r in results), [r.text for r in results]
+    summaries = {r.json()["id"] for r in results}
+    assert len(summaries) == 1
+    assert len(_db("SELECT * FROM room_summaries WHERE room_id = ?",
+                   (room["id"],))) == 1
+    assert len(_ending_events(room["id"])) == 1
+    room_row = _db("SELECT * FROM rooms WHERE id = ?", (room["id"],))[0]
+    summary_row = _db("SELECT * FROM room_summaries WHERE room_id = ?",
+                      (room["id"],))[0]
+    assert room_row["ended_by"] == summary_row["ended_by"] in (a_id, b_id)

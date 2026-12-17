@@ -4681,13 +4681,43 @@ def end_room(room_id: int, user: dict = Depends(auth.current_user)):
             ).fetchone()
             if existing is not None:
                 return _summary_dict(existing)
+            # Ended without a summary: only an interruption
+            # between the two commits of the old end shape could
+            # leave this behind. Complete it from the room's own
+            # record — no second ending event, no overwriting
+            # who ended it.
+            summary = _make_summary(conn, fresh, fresh["ended_by"] or user["id"])
+            conn.commit()
+            return summary
+        # The transition, the ending event and the summary are
+        # ONE transaction. The old shape committed the ending
+        # first and summarised second, so an interruption between
+        # the commits left an ended room with no summary — and
+        # the next end request then appended a second ending
+        # event and overwrote ended_by. The conditional UPDATE
+        # makes the transition itself the race arbiter between
+        # two callers ending at once.
         _append_event(conn, room_id, user["id"], "system", "The room ended.")
-        conn.execute(
+        cur = conn.execute(
             "UPDATE rooms SET status = 'ended', ended_at = datetime('now'), ended_by = ?, "
-            "guest_speaking = 0 WHERE id = ?",
+            "guest_speaking = 0 WHERE id = ? AND status = 'open'",
             (user["id"], room_id),
         )
-        conn.commit()
+        if cur.rowcount != 1:
+            # The other caller's ending landed first; discard
+            # this transaction's ending event with the rollback
+            # and answer with the summary that was committed
+            # alongside the winning transition.
+            conn.rollback()
+            existing = conn.execute(
+                "SELECT * FROM room_summaries WHERE room_id = ?", (room_id,)
+            ).fetchone()
+            if existing is not None:
+                return _summary_dict(existing)
+            fresh = conn.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
+            summary = _make_summary(conn, fresh, fresh["ended_by"] or user["id"])
+            conn.commit()
+            return summary
         row = conn.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
         summary = _make_summary(conn, row, user["id"])
         conn.commit()
