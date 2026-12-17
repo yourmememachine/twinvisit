@@ -32,7 +32,11 @@
   removal keeps its queue row (and the files) for the next
   sweep instead of vanishing silently, a successful sweep
   clears it, and the sweep never touches a path outside the
-  uploads tree.
+  uploads tree;
+- check-ins carry an account-level stored cap behind the
+  per-clone one, and the due list filters circle membership
+  and clone status in SQL, bounded by that cap — the Python
+  pass keeps only the per-row timezone weekday/clock work.
 
 Run with the rest of the suite: .venv/bin/python -m pytest -q
 """
@@ -609,3 +613,46 @@ def test_cleanup_sweep_never_touches_paths_outside_uploads(client, tmp_path):
     assert (outside / "keep.txt").exists()
     # And the planted row is not cleared as if it were done.
     assert len(_db("SELECT * FROM pending_file_cleanups")) == 1
+
+
+# ----- 5. check-ins: account cap + bounded, SQL-filtered due list -----
+
+def _make_checkin(client, tok, clone_id, recipient_id, weekday=0, local_time="09:00"):
+    return client.post("/api/checkins", json={
+        "clone_id": clone_id, "recipient_id": recipient_id, "weekday": weekday,
+        "local_time": local_time, "template_text": "Thinking of you"},
+        headers=_h(tok))
+
+
+def test_checkin_account_cap_binds_across_clones(client, monkeypatch):
+    monkeypatch.setenv("TWINVISIT_MAX_CHECKINS_PER_ACCOUNT", "3")
+    a_tok, a_id, b_tok, b_id, clone = _pair(client)
+    clone2 = _active_clone(client, a_tok, "Second Clone")
+    assert _make_checkin(client, a_tok, clone["id"], b_id).status_code == 201
+    assert _make_checkin(client, a_tok, clone["id"], b_id).status_code == 201
+    assert _make_checkin(client, a_tok, clone2["id"], b_id).status_code == 201
+    # Neither clone is anywhere near its own per-clone cap (200),
+    # but the account total is spent.
+    res = _make_checkin(client, a_tok, clone2["id"], b_id)
+    assert res.status_code == 409, res.text
+    assert "per account" in res.json()["detail"]
+
+
+def test_due_checkins_sql_stage_bounds_what_it_loads(client, monkeypatch):
+    monkeypatch.setenv("TWINVISIT_MAX_CHECKINS_PER_ACCOUNT", "2")
+    a_tok, a_id, b_tok, b_id, clone = _pair(client)
+    # Three due plans written straight into the table (past the
+    # creation caps, the way a long-lived account's rows would
+    # sit): all for today (UTC weekday, offset 0), all reached.
+    from datetime import datetime, timezone
+    weekday = datetime.now(timezone.utc).weekday()
+    for i in range(3):
+        _db("INSERT INTO checkins (owner_id, clone_id, recipient_id, weekday, "
+            "local_time, tz_offset_minutes, tz_name, template_text, language) "
+            "VALUES (?, ?, ?, ?, '00:00', 0, NULL, ?, 'en')",
+            (a_id, clone["id"], b_id, weekday, f"Plan {i}"))
+    res = client.get("/api/checkins/due?limit=500", headers=_h(a_tok))
+    assert res.status_code == 200, res.text
+    # The SQL stage returned at most the account bound, so the
+    # page is capped no matter how large limit= is.
+    assert len(res.json()["checkins"]) == 2

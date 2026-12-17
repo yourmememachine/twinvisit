@@ -83,6 +83,15 @@ def max_checkins_per_clone() -> int:
     return _env_int("TWINVISIT_MAX_CHECKINS_PER_CLONE", 200)
 
 
+def max_checkins_per_account() -> int:
+    # The account-level stored bound behind the per-clone one:
+    # the due list's SQL stage caps what it loads by this, and
+    # creation refuses past it. The default is the clone cap
+    # times the clone quota (5 x 200), so it binds only an
+    # account spreading plans across many clones.
+    return _env_int("TWINVISIT_MAX_CHECKINS_PER_ACCOUNT", 1000)
+
+
 # ---------- audio sniffing ----------
 
 # The ISO BMFF major brands that carry audio only (M4A audio,
@@ -4925,24 +4934,36 @@ def create_checkin(body: CheckinBody, request: Request, user: dict = Depends(aut
         link = _connection_between(conn, user["id"], body.recipient_id)
         if link is None or link["status"] != "accepted":
             raise HTTPException(status_code=422, detail="That person cannot be added")
-        # Stored-row quota per clone, enforced by the same
-        # conditional insert as talks and memories: the rate
-        # limit above slows creation, but without a stored cap a
-        # patient account could accumulate plans without bound,
-        # and every due-list read walks the whole table.
+        # Stored-row quotas, enforced by the same conditional
+        # insert as talks and memories: the rate limit above
+        # slows creation, but without a stored cap a patient
+        # account could accumulate plans without bound, and
+        # every due-list read walks the whole table. Two caps:
+        # per clone (as before) and per account, so the total
+        # the due list can ever be asked to load is bounded too.
         cur = conn.execute(
             "INSERT INTO checkins (owner_id, clone_id, recipient_id, weekday, local_time, "
             "tz_offset_minutes, tz_name, template_text, language) "
             "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? "
-            "WHERE (SELECT COUNT(*) FROM checkins WHERE clone_id = ?) < ?",
+            "WHERE (SELECT COUNT(*) FROM checkins WHERE clone_id = ?) < ? "
+            "AND (SELECT COUNT(*) FROM checkins WHERE owner_id = ?) < ?",
             (user["id"], body.clone_id, body.recipient_id, body.weekday, body.local_time,
              body.tz_offset_minutes, body.tz_name, body.template_text.strip(), body.language,
-             body.clone_id, max_checkins_per_clone()),
+             body.clone_id, max_checkins_per_clone(),
+             user["id"], max_checkins_per_account()),
         )
         if cur.rowcount == 0:
+            per_clone = conn.execute(
+                "SELECT COUNT(*) FROM checkins WHERE clone_id = ?", (body.clone_id,)
+            ).fetchone()[0]
+            if per_clone >= max_checkins_per_clone():
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Check-in limit reached ({max_checkins_per_clone()} per clone). Delete some check-ins first.",
+                )
             raise HTTPException(
                 status_code=409,
-                detail=f"Check-in limit reached ({max_checkins_per_clone()} per clone). Delete some check-ins first.",
+                detail=f"Check-in limit reached ({max_checkins_per_account()} per account). Delete some check-ins first.",
             )
         conn.commit()
         row = conn.execute("SELECT * FROM checkins WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -4981,33 +5002,30 @@ def due_checkins(
     now_utc = datetime.now(timezone.utc)
     conn = db.connect()
     try:
+        # The hygiene filter runs in SQL now, not over the whole
+        # table in Python: only plans whose recipient is still in
+        # the owner's circle and whose clone is still active can
+        # be due (checked the same way the capsule inbox checks
+        # at delivery time — a departed person's plan is not due,
+        # and listing it would keep it in front of the owner
+        # forever). The account's stored cap bounds what this
+        # loads. The weekday/clock test itself stays in Python
+        # below: it is per-row timezone work SQL cannot do.
         rows = conn.execute(
-            "SELECT * FROM checkins WHERE owner_id = ? ORDER BY local_time ASC",
-            (user["id"],),
+            "SELECT c.* FROM checkins c "
+            "JOIN clones cl ON cl.id = c.clone_id AND cl.user_id = c.owner_id "
+            "AND cl.status = 'active' "
+            "WHERE c.owner_id = ? AND EXISTS ("
+            "SELECT 1 FROM connections WHERE status = 'accepted' AND "
+            "((requester_id = c.owner_id AND addressee_id = c.recipient_id) "
+            "OR (requester_id = c.recipient_id AND addressee_id = c.owner_id))"
+            ") ORDER BY c.local_time ASC LIMIT ?",
+            (user["id"], max_checkins_per_account()),
         ).fetchall()
-        # Hygiene, checked the same way the capsule inbox checks
-        # at delivery time: a plan whose recipient has left the
-        # owner's circle, or whose clone is no longer active, is
-        # not due — it cannot be acted on, and listing it would
-        # keep a departed person's plan in front of the owner
-        # forever. One batched lookup for each side, not a query
-        # per row.
-        still_connected = _still_connected_ids(conn, user["id"])
-        active_clones = {
-            r["id"]
-            for r in conn.execute(
-                "SELECT id FROM clones WHERE user_id = ? AND status = 'active'",
-                (user["id"],),
-            ).fetchall()
-        }
     finally:
         conn.close()
     due = []
     for row in rows:
-        if row["recipient_id"] not in still_connected:
-            continue
-        if row["clone_id"] not in active_clones:
-            continue
         # "Today" is read in the check-in's own timezone: the
         # stored IANA zone when one is set (so the weekday and the
         # clock follow daylight saving), the fixed offset
