@@ -1120,6 +1120,20 @@ def password_reset_verify(body: ResetVerifyBody, request: Request):
         row = conn.execute(
             "SELECT * FROM password_resets WHERE email = ?", (email,)
         ).fetchone()
+        if row is not None and row["code_expires_at"] < now:
+            # The reset row's only lifetime is its code's: once
+            # the code has expired the row can never be used
+            # again (a fresh request replaces it wholesale), so
+            # it is spent here on read — the same treatment the
+            # sign-up and sign-in flows give their own dead
+            # rows. The answer is the generic failure either
+            # way, and nothing else can change: the code's life
+            # (10 minutes) always outlasts the resend cooldown
+            # (1 minute), so removing the row cannot reopen a
+            # window the cooldown was holding shut.
+            conn.execute("DELETE FROM password_resets WHERE id = ?", (row["id"],))
+            conn.commit()
+            raise HTTPException(status_code=400, detail=_RESET_FAILED)
         ok = (
             user is not None
             and row is not None
