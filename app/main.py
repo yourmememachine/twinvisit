@@ -1874,9 +1874,9 @@ def delete_account(
     a capsule another person wrote stays in their outbox history,
     a room they own (and its summary) stays in their records. The
     deleter's place inside those records is anonymised instead:
-    references to the deleter are pointed at one placeholder
-    account created for the purpose (a "Deleted account" shell
-    with a random, unusable address and no sign-in), purely
+    references to the deleter are pointed at a shared placeholder
+    account (a "Deleted account" shell with an unusable address
+    and no sign-in), purely
     because the schema's foreign keys need a row to point at. The
     deleter's participation rows — deliveries, conversation
     passes, lobby confirmations, connections, authorship of their
@@ -1916,15 +1916,33 @@ def delete_account(
             ).fetchone()
             if standing is None:
                 raise HTTPException(status_code=404, detail="Account not found")
-            cur = conn.execute(
-                "INSERT INTO users (email, display_name, password_hash) VALUES (?, ?, ?)",
-                (
-                    f"deleted-{secrets.token_hex(8)}@deleted.invalid",
-                    "Deleted account",
-                    "deleted-account-no-login",
-                ),
-            )
-            gone = cur.lastrowid
+            # References in other people's records point at the
+            # placeholder account — ONE shell shared by every
+            # deletion, not a fresh row per deletion: the
+            # references only need a row to point at, and a new
+            # shell each time grew the users table by one row per
+            # deletion forever. The shell is recognised by its
+            # marker password hash (a real account's stored hash
+            # is never that literal string), and the oldest one
+            # is reused, so an installation that already carries
+            # several converges on the first and adds no more.
+            existing = conn.execute(
+                "SELECT id FROM users WHERE email LIKE 'deleted-%@deleted.invalid' "
+                "AND password_hash = 'deleted-account-no-login' "
+                "ORDER BY id ASC LIMIT 1"
+            ).fetchone()
+            if existing is not None:
+                gone = existing["id"]
+            else:
+                cur = conn.execute(
+                    "INSERT INTO users (email, display_name, password_hash) VALUES (?, ?, ?)",
+                    (
+                        f"deleted-{secrets.token_hex(8)}@deleted.invalid",
+                        "Deleted account",
+                        "deleted-account-no-login",
+                    ),
+                )
+                gone = cur.lastrowid
             uid = user["id"]
             # The deleter's own rooms, with their events and summaries.
             conn.execute(
