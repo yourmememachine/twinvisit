@@ -1704,7 +1704,7 @@ def revoke_session(session_ref: str, user: dict = Depends(auth.current_user)):
     more than one session — or, crafted, the wrong one — and
     the list never exposes anything shorter to aim with, so
     nothing legitimate is lost by refusing it."""
-    if len(session_ref) < 12:
+    if len(session_ref) != 12:
         raise HTTPException(status_code=404, detail="Session not found")
     conn = db.connect()
     try:
