@@ -5122,6 +5122,17 @@ def create_checkin(body: CheckinBody, request: Request, user: dict = Depends(aut
         # removed in between must not slip a plan through on a
         # stale read (the same re-verification create_room
         # does). The refusal is the same one the pre-check gives.
+        # BEGIN IMMEDIATE makes the re-verification and the
+        # insert one serial step: on the deferred opening the
+        # module defaults to, the re-verification read held no
+        # lock, and a removal landing between it and the insert
+        # still slipped a plan through — the conditional
+        # insert's WHERE guards the quota counts atomically,
+        # but not the link it was gated on. Under the write
+        # lock the removal either lands first (and the
+        # re-verification sees it) or waits for the plan to
+        # exist.
+        conn.execute("BEGIN IMMEDIATE")
         link = _connection_between(conn, user["id"], body.recipient_id)
         if link is None or link["status"] != "accepted":
             raise HTTPException(status_code=422, detail="That person cannot be added")
