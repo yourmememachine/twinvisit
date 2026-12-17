@@ -40,7 +40,10 @@
 - a vault-export capsule or check-in whose recipient was
   redacted is marked recipient_redacted on the exported copy,
   so it can be told apart from a genuine whole-circle entry;
-  stored rows are untouched.
+  stored rows are untouched;
+- the sign-in notice is sent as a background task: against a
+  real server, the sign-in response completes while the notice
+  is still blocked in a hanging mailer.
 
 Run with the rest of the suite: .venv/bin/python -m pytest -q
 """
@@ -711,3 +714,54 @@ def test_vault_export_marks_redacted_recipients(client):
     # The stored rows keep the owner's full record, unmarked.
     stored = _db("SELECT recipient_id FROM capsules WHERE text = 'For you, later.'")
     assert stored[0]["recipient_id"] == b_id
+
+
+# ----- 10. the sign-in notice is off the request path -----
+
+def test_login_response_does_not_wait_for_the_notice(client, monkeypatch):
+    # A real server, not the test client (which waits for
+    # background tasks before returning): the mailer is made to
+    # hang on an event that is only released after the response
+    # has been read, so a sign-in that still sent its notice
+    # synchronously could not answer at all.
+    import json as jsonlib
+    import urllib.request
+
+    import uvicorn
+
+    import app.main as main
+    _register(client, "a@example.com")
+    release = threading.Event()
+
+    def _hang(*args, **kwargs):
+        release.wait(timeout=30)
+
+    monkeypatch.setattr(main.mailer, "send_notice", _hang)
+    server = uvicorn.Server(uvicorn.Config(
+        main.app, host="127.0.0.1", port=0, log_level="error"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        for _ in range(100):
+            if server.started:
+                break
+            time.sleep(0.05)
+        assert server.started
+        port = server.servers[0].sockets[0].getsockname()[1]
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/auth/login",
+            data=jsonlib.dumps(
+                {"email": "a@example.com", "password": PW}).encode(),
+            headers={"Content-Type": "application/json"}, method="POST")
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        started = time.time()
+        with opener.open(req, timeout=10) as resp:
+            body = jsonlib.loads(resp.read())
+        assert "token" in body
+        # Answered while the notice was still hanging.
+        assert time.time() - started < 10
+        assert not release.is_set()
+    finally:
+        release.set()
+        server.should_exit = True
+        thread.join(timeout=15)

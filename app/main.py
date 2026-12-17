@@ -34,7 +34,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
@@ -1144,7 +1144,7 @@ def password_reset_verify(body: ResetVerifyBody, request: Request):
 
 
 @app.post("/api/auth/login")
-def login(body: LoginBody, request: Request):
+def login(body: LoginBody, request: Request, background: BackgroundTasks):
     email = body.email.strip().lower()
     ip = _client_key(request)
     # Per-source throttling counts FAILED attempts only (peeked,
@@ -1218,9 +1218,13 @@ def login(body: LoginBody, request: Request):
     # if it was not them, this email is the first warning they
     # get, and it names the time and the source the sign-in came
     # from, as this server saw it. Best-effort — the sign-in
-    # already happened either way.
+    # already happened either way. It goes out as a background
+    # task, not on the request path: it fires on every sign-in,
+    # and a slow mail server must not stall sign-ins (or hold a
+    # request thread) while it connects.
     when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
-    mailer.send_notice(
+    background.add_task(
+        mailer.send_notice,
         email,
         "New sign-in to your TwinVisit account",
         "Your TwinVisit account was just signed in with its "
