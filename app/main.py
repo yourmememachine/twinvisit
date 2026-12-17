@@ -4666,7 +4666,9 @@ def list_rooms(
             "ORDER BY (r.status = 'open') DESC, r.id DESC LIMIT ? OFFSET ?",
             (user["id"], user["id"], limit, offset),
         ).fetchall()
-        return {"rooms": [_room_view(r, user, conn) for r in rows]}
+        views = [_room_view(r, user, conn) for r in rows]
+        conn.commit()  # the snapshot has served; release it
+        return {"rooms": views}
     finally:
         conn.close()
 
@@ -4681,7 +4683,9 @@ def get_room(room_id: int, user: dict = Depends(auth.current_user)):
     try:
         conn.execute("BEGIN")
         row = _room_participant_on(conn, room_id, user)
-        return _room_view(row, user, conn)
+        view = _room_view(row, user, conn)
+        conn.commit()  # the snapshot has served; release it
+        return view
     finally:
         conn.close()
 
@@ -5009,6 +5013,7 @@ def list_room_events(room_id: int, after: int = 0, user: dict = Depends(auth.cur
             (room_id, after),
         ).fetchall()
         view = _room_view(row, user, conn)
+        conn.commit()  # the snapshot has served; release it
     finally:
         conn.close()
     events = [_event_dict(r) for r in rows]
