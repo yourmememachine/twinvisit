@@ -4,7 +4,11 @@
   step-up lives in the database (login_failure_events), not in
   process memory: failures recorded by hand in the table arm the
   step-up with the in-memory limiters wiped, and a completed
-  step-up or password reset clears the table again.
+  step-up or password reset clears the table again;
+- the rate limiter sweeps its own buckets on the write path: a
+  bucket whose newest hit is older than the widest window its
+  scope has ever used is dropped, a live bucket is untouched,
+  and the limits themselves do not move.
 
 Run with the rest of the suite: .venv/bin/python -m pytest -q
 """
@@ -213,3 +217,45 @@ def test_account_deletion_clears_login_failure_events(client):
                           json={"password": PW}, headers=_h(tok))
     assert gone.status_code == 200, gone.text
     assert _db("SELECT * FROM login_failure_events") == []
+
+
+# ----- 7. the limiter sweeps fully-expired buckets on writes -----
+
+def test_limiter_sweep_evicts_only_fully_expired_buckets():
+    from collections import deque
+
+    from app import ratelimit
+    ratelimit.reset()
+    now = time.monotonic()
+    # Register both scopes' windows through the normal write path.
+    assert ratelimit.allow("stale", "k", 5, 60) is True
+    assert ratelimit.allow("fresh", "k", 5, 60) is True
+    # Age one bucket far beyond its window, leave the other live,
+    # and park a third whose scope has no known window at all
+    # (fed only by note()): the sweep may only drop the first.
+    ratelimit._hits[("stale", "k")] = deque([now - 3600])
+    ratelimit._hits[("fresh", "k")] = deque([now])
+    ratelimit.note("nowin", "k")
+    ratelimit._hits[("nowin", "k")] = deque([now - 3600])
+    # Enough writes to trigger the amortised sweep.
+    for _ in range(2 * ratelimit._SWEEP_EVERY):
+        ratelimit.note("fresh", "writer")
+    assert ("stale", "k") not in ratelimit._hits
+    assert ("fresh", "k") in ratelimit._hits
+    assert ("nowin", "k") in ratelimit._hits
+    ratelimit.reset()
+
+
+def test_limiter_limits_do_not_move_across_a_sweep():
+    from app import ratelimit
+    ratelimit.reset()
+    for _ in range(3):
+        assert ratelimit.allow("cap", "k", 3, 3600) is True
+    assert ratelimit.allow("cap", "k", 3, 3600) is False
+    # Writes elsewhere trigger sweeps; the live bucket and its
+    # count are exactly as they were.
+    for _ in range(2 * ratelimit._SWEEP_EVERY):
+        ratelimit.note("other", "k")
+    assert ratelimit.hits("cap", "k", 3600) == 3
+    assert ratelimit.allow("cap", "k", 3, 3600) is False
+    ratelimit.reset()

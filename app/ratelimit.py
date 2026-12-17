@@ -11,6 +11,43 @@ from collections import defaultdict, deque
 
 _hits: dict = defaultdict(deque)
 
+# The widest window each scope has ever been read or written
+# with. A bucket is provably dead once its newest hit is older
+# than that window — no future read of the scope can see it —
+# and the sweep below uses exactly that test, so a bucket whose
+# scope's window is unknown (only ever fed by note()) is kept.
+_scope_windows: dict = {}
+
+# Writes between sweeps: eviction is amortised, a few buckets at
+# a time over the process's life, never a scan per call.
+_SWEEP_EVERY = 128
+_writes_since_sweep = 0
+
+
+def _remember_window(scope: str, window_seconds: float) -> None:
+    if window_seconds > _scope_windows.get(scope, 0):
+        _scope_windows[scope] = window_seconds
+
+
+def _sweep(now: float) -> None:
+    global _writes_since_sweep
+    _writes_since_sweep = 0
+    stale = [
+        skey
+        for skey, bucket in _hits.items()
+        if _scope_windows.get(skey[0]) is not None
+        and (not bucket or bucket[-1] <= now - _scope_windows[skey[0]])
+    ]
+    for skey in stale:
+        _hits.pop(skey, None)
+
+
+def _count_write(now: float) -> None:
+    global _writes_since_sweep
+    _writes_since_sweep += 1
+    if _writes_since_sweep >= _SWEEP_EVERY:
+        _sweep(now)
+
 
 def _max_for(scope: str, default: int) -> int:
     raw = os.environ.get(f"TWINVISIT_RL_{scope.upper()}_MAX")
@@ -45,6 +82,7 @@ def hits(scope: str, key: str, window_seconds: float) -> int:
     bucket = _hits.get((scope, key))
     if bucket is None:
         return 0
+    _remember_window(scope, window_seconds)
     _prune(bucket, window_seconds, time.monotonic())
     if not bucket:
         _hits.pop((scope, key), None)
@@ -54,12 +92,16 @@ def hits(scope: str, key: str, window_seconds: float) -> int:
 
 def note(scope: str, key: str) -> None:
     """Record one hit in a (scope, key) bucket."""
-    _hits[(scope, key)].append(time.monotonic())
+    now = time.monotonic()
+    _hits[(scope, key)].append(now)
+    _count_write(now)
 
 
 def allow(scope: str, key: str, default_max: int, window_seconds: float) -> bool:
     limit = _max_for(scope, default_max)
     now = time.monotonic()
+    _remember_window(scope, window_seconds)
+    _count_write(now)
     bucket = _hits.get((scope, key))
     if bucket is None:
         bucket = _hits[(scope, key)]
@@ -75,7 +117,10 @@ def allow(scope: str, key: str, default_max: int, window_seconds: float) -> bool
 
 
 def reset() -> None:
+    global _writes_since_sweep
     _hits.clear()
+    _scope_windows.clear()
+    _writes_since_sweep = 0
 
 
 def clear(scope: str, key: str) -> None:
