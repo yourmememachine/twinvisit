@@ -4,10 +4,21 @@ Sliding-window counters keyed by (scope, key). Limits can be tuned
 with environment variables: TWINVISIT_RL_<SCOPE>_MAX overrides the
 per-scope maximum. Counters live in the single server process, which
 matches the supported one-worker deployment (see README).
+
+One worker is not one thread: the server's threadpool runs many
+requests at once, and every public function here mutates the shared
+counters — appending a hit, pruning a bucket, sweeping dead ones.
+All of that happens under one lock, so a check and the append it
+justifies can never interleave with another thread's sweep or
+append. The private helpers below assume the lock is already held;
+only the public entry points take it.
 """
 import os
+import threading
 import time
 from collections import defaultdict, deque
+
+_lock = threading.Lock()
 
 _hits: dict = defaultdict(deque)
 
@@ -79,48 +90,52 @@ def hits(scope: str, key: str, window_seconds: float) -> int:
     dict by one entry per distinct address anyone ever typed —
     forever. Unknown keys read as zero and stay unknown, and a
     bucket that prunes to empty is dropped for the same reason."""
-    bucket = _hits.get((scope, key))
-    if bucket is None:
-        return 0
-    _remember_window(scope, window_seconds)
-    _prune(bucket, window_seconds, time.monotonic())
-    if not bucket:
-        _hits.pop((scope, key), None)
-        return 0
-    return len(bucket)
+    with _lock:
+        bucket = _hits.get((scope, key))
+        if bucket is None:
+            return 0
+        _remember_window(scope, window_seconds)
+        _prune(bucket, window_seconds, time.monotonic())
+        if not bucket:
+            _hits.pop((scope, key), None)
+            return 0
+        return len(bucket)
 
 
 def note(scope: str, key: str) -> None:
     """Record one hit in a (scope, key) bucket."""
-    now = time.monotonic()
-    _hits[(scope, key)].append(now)
-    _count_write(now)
+    with _lock:
+        now = time.monotonic()
+        _hits[(scope, key)].append(now)
+        _count_write(now)
 
 
 def allow(scope: str, key: str, default_max: int, window_seconds: float) -> bool:
-    limit = _max_for(scope, default_max)
-    now = time.monotonic()
-    _remember_window(scope, window_seconds)
-    _count_write(now)
-    bucket = _hits.get((scope, key))
-    if bucket is None:
-        bucket = _hits[(scope, key)]
-    _prune(bucket, window_seconds, now)
-    if len(bucket) >= limit:
-        if not bucket:
-            # Refused by a zero limit with nothing recorded: do
-            # not leave the empty bucket behind either.
-            _hits.pop((scope, key), None)
-        return False
-    bucket.append(now)
-    return True
+    with _lock:
+        limit = _max_for(scope, default_max)
+        now = time.monotonic()
+        _remember_window(scope, window_seconds)
+        _count_write(now)
+        bucket = _hits.get((scope, key))
+        if bucket is None:
+            bucket = _hits[(scope, key)]
+        _prune(bucket, window_seconds, now)
+        if len(bucket) >= limit:
+            if not bucket:
+                # Refused by a zero limit with nothing recorded: do
+                # not leave the empty bucket behind either.
+                _hits.pop((scope, key), None)
+            return False
+        bucket.append(now)
+        return True
 
 
 def reset() -> None:
     global _writes_since_sweep
-    _hits.clear()
-    _scope_windows.clear()
-    _writes_since_sweep = 0
+    with _lock:
+        _hits.clear()
+        _scope_windows.clear()
+        _writes_since_sweep = 0
 
 
 def clear(scope: str, key: str) -> None:
@@ -128,4 +143,5 @@ def clear(scope: str, key: str) -> None:
     event the bucket guards against has been resolved by a
     stronger proof (e.g. a completed email step-up clears the
     sign-in failure count that triggered it)."""
-    _hits.pop((scope, key), None)
+    with _lock:
+        _hits.pop((scope, key), None)
