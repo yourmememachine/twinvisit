@@ -3842,6 +3842,24 @@ def _room_row(room_id: int):
         conn.close()
 
 
+def _room_participant_on(conn, room_id: int, user: dict, check_circle: bool = True):
+    """_room_participant's check, run on a caller-supplied
+    connection: same room row, same refusals. The read endpoints
+    use this form so the membership check and the data they
+    return are read inside ONE transaction — a guest removed
+    between the check and the read cannot be handed one last
+    room response off a stale check (the write endpoints close
+    the same gap their way, with _room_for_write)."""
+    row = conn.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
+    if row is None or user["id"] not in (row["owner_id"], row["guest_id"]):
+        raise HTTPException(status_code=404, detail="Room not found")
+    if check_circle and user["id"] == row["guest_id"]:
+        link = _connection_between(conn, row["owner_id"], row["guest_id"])
+        if link is None or link["status"] != "accepted":
+            raise HTTPException(status_code=404, detail="Room not found")
+    return row
+
+
 def _room_participant(room_id: int, user: dict, check_circle: bool = True):
     """The room, when the caller is its owner or its guest. Anyone
     else gets the same 404 as a missing room — other people's calls
@@ -3852,16 +3870,11 @@ def _room_participant(room_id: int, user: dict, check_circle: bool = True):
     removed from the owner's circle gets that same 404: removal is
     immediate, and it ends access to rooms that are already open,
     not just the power to create or join new ones."""
-    row = _room_row(room_id)
-    if row is None or user["id"] not in (row["owner_id"], row["guest_id"]):
-        raise HTTPException(status_code=404, detail="Room not found")
-    if (
-        check_circle
-        and user["id"] == row["guest_id"]
-        and not are_connected(row["owner_id"], row["guest_id"])
-    ):
-        raise HTTPException(status_code=404, detail="Room not found")
-    return row
+    conn = db.connect()
+    try:
+        return _room_participant_on(conn, room_id, user, check_circle)
+    finally:
+        conn.close()
 
 
 def _room_for_write(conn, room_id: int, user: dict, *, guest_circle: bool = False):
@@ -3890,14 +3903,17 @@ def _room_for_write(conn, room_id: int, user: dict, *, guest_circle: bool = Fals
     return row
 
 
-def _room_view(row, user: dict) -> dict:
-    conn = db.connect()
+def _room_view(row, user: dict, conn=None) -> dict:
+    own = conn is None
+    if own:
+        conn = db.connect()
     try:
         owner = conn.execute("SELECT * FROM users WHERE id = ?", (row["owner_id"],)).fetchone()
         guest = conn.execute("SELECT * FROM users WHERE id = ?", (row["guest_id"],)).fetchone()
         clone = conn.execute("SELECT * FROM clones WHERE id = ?", (row["clone_id"],)).fetchone()
     finally:
-        conn.close()
+        if own:
+            conn.close()
     now = datetime.now(timezone.utc)
 
     def _present(stamp) -> bool:
@@ -4188,7 +4204,17 @@ def list_rooms(
 
 @app.get("/api/rooms/{room_id}")
 def get_room(room_id: int, user: dict = Depends(auth.current_user)):
-    return _room_view(_room_participant(room_id, user), user)
+    # One connection, one explicit transaction: the membership
+    # check and everything the view is built from are read from
+    # the same snapshot, so a removal that lands mid-request
+    # cannot slip one last room view past the check.
+    conn = db.connect()
+    try:
+        conn.execute("BEGIN")
+        row = _room_participant_on(conn, room_id, user)
+        return _room_view(row, user, conn)
+    finally:
+        conn.close()
 
 
 class RoomJoinBody(BaseModel):
@@ -4499,22 +4525,27 @@ def list_room_events(room_id: int, after: int = 0, user: dict = Depends(auth.cur
     after joining — the same door the posting path checks — and
     sees whispers the way a guest is meant to experience them:
     as lines the clone speaks (see _guest_event_view)."""
-    row = _room_participant(room_id, user)
-    is_guest = user["id"] == row["guest_id"]
-    if is_guest and row["guest_joined_at"] is None:
-        raise HTTPException(status_code=409, detail="Join the room first")
+    # One connection, one explicit transaction, like get_room:
+    # the membership check, the events and the room view are all
+    # read from the same snapshot.
     conn = db.connect()
     try:
+        conn.execute("BEGIN")
+        row = _room_participant_on(conn, room_id, user)
+        is_guest = user["id"] == row["guest_id"]
+        if is_guest and row["guest_joined_at"] is None:
+            raise HTTPException(status_code=409, detail="Join the room first")
         rows = conn.execute(
             "SELECT * FROM room_events WHERE room_id = ? AND seq > ? ORDER BY seq ASC LIMIT 200",
             (room_id, after),
         ).fetchall()
+        view = _room_view(row, user, conn)
     finally:
         conn.close()
     events = [_event_dict(r) for r in rows]
     if is_guest:
         events = [_guest_event_view(e) for e in events]
-    return {"events": events, "room": _room_view(row, user)}
+    return {"events": events, "room": view}
 
 
 class CopilotBody(BaseModel):

@@ -18,7 +18,11 @@
   (reserve-then-verify) on all three verify routes: a 12-way
   parallel burst of wrong codes against a 5-try code records
   exactly 5 failures and retires the code, where the old
-  check-then-count shape measured 12 guesses getting through.
+  check-then-count shape measured 12 guesses getting through;
+- the room read routes check membership and read their data on
+  one connection inside one transaction: a removed guest is
+  refused, the check and the read provably share a snapshot,
+  and neither route still goes through the split helpers.
 
 Run with the rest of the suite: .venv/bin/python -m pytest -q
 """
@@ -389,3 +393,84 @@ def test_step_up_code_burst_gets_exactly_five_tries(client):
     done = client.post("/api/auth/login/verify", json={
         "challenge_id": challenge, "code": code})
     assert done.status_code == 400
+
+
+# ----- 2. room reads: check and data on one connection -----
+
+def _room_with_guest(client):
+    a_tok, a_id, b_tok, b_id, clone = _pair(client)
+    r1 = client.post(f"/api/clones/{clone['id']}/lobby-confirm",
+                     json={"other_id": b_id}, headers=_h(a_tok))
+    assert r1.status_code == 200, r1.text
+    r2 = client.post(f"/api/clones/{clone['id']}/lobby-confirm",
+                     json={"other_id": a_id}, headers=_h(b_tok))
+    assert r2.status_code == 200, r2.text
+    res = client.post("/api/rooms", json={"clone_id": clone["id"], "guest_id": b_id},
+                      headers=_h(a_tok))
+    assert res.status_code == 201, res.text
+    room = res.json()
+    joined = client.post(f"/api/rooms/{room['id']}/join", json={}, headers=_h(b_tok))
+    assert joined.status_code == 200, joined.text
+    return a_tok, a_id, b_tok, b_id, room
+
+
+def test_room_reads_refuse_a_removed_guest(client):
+    a_tok, a_id, b_tok, b_id, room = _room_with_guest(client)
+    assert client.get(f"/api/rooms/{room['id']}", headers=_h(b_tok)).status_code == 200
+    assert client.get(f"/api/rooms/{room['id']}/events",
+                      headers=_h(b_tok)).status_code == 200
+    cid = _db("SELECT id FROM connections")[0]["id"]
+    gone = client.request("DELETE", f"/api/connections/{cid}", headers=_h(a_tok))
+    assert gone.status_code == 200, gone.text
+    assert client.get(f"/api/rooms/{room['id']}",
+                      headers=_h(b_tok)).status_code == 404
+    assert client.get(f"/api/rooms/{room['id']}/events",
+                      headers=_h(b_tok)).status_code == 404
+
+
+def test_room_check_and_read_share_one_snapshot(client):
+    from fastapi import HTTPException
+
+    from app import db
+    from app.main import _room_participant, _room_participant_on
+    a_tok, a_id, b_tok, b_id, room = _room_with_guest(client)
+    user_b = {"id": b_id}
+    conn = db.connect()
+    try:
+        conn.execute("BEGIN")
+        assert _room_participant_on(conn, room["id"], user_b)["id"] == room["id"]
+        # The owner removes B from the circle on another
+        # connection, mid-transaction.
+        other = db.connect()
+        try:
+            other.execute(
+                "DELETE FROM connections WHERE (requester_id = ? AND addressee_id = ?) "
+                "OR (requester_id = ? AND addressee_id = ?)", (a_id, b_id, b_id, a_id))
+            other.commit()
+        finally:
+            other.close()
+        # Inside the open transaction the check still reads the
+        # snapshot it started from — which is the point: the
+        # check and the data a response is built from can never
+        # disagree with each other.
+        assert _room_participant_on(conn, room["id"], user_b)["id"] == room["id"]
+    finally:
+        conn.close()
+    # A fresh check sees the removal and refuses.
+    with pytest.raises(HTTPException) as exc:
+        _room_participant(room["id"], user_b)
+    assert exc.value.status_code == 404
+
+
+def test_room_reads_do_not_use_the_split_check(client, monkeypatch):
+    import app.main as main
+    a_tok, a_id, b_tok, b_id, room = _room_with_guest(client)
+
+    def _boom(*args, **kwargs):
+        raise AssertionError("room read used the split check-then-read path")
+
+    monkeypatch.setattr(main, "_room_participant", _boom)
+    monkeypatch.setattr(main, "are_connected", _boom)
+    assert client.get(f"/api/rooms/{room['id']}", headers=_h(b_tok)).status_code == 200
+    assert client.get(f"/api/rooms/{room['id']}/events",
+                      headers=_h(b_tok)).status_code == 200
