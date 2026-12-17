@@ -4316,9 +4316,17 @@ def list_rooms(
     # rooms are filtered out before the LIMIT applies, so they
     # can neither appear nor push the owner's visible rooms out
     # of the page — and the list costs one query, not one
-    # connection check per room.
+    # connection check per room. The page and every view built
+    # from it are read on ONE connection inside one transaction,
+    # the same shape the single-room reads use: the names and
+    # states the views are built from come from the same snapshot
+    # as the rooms themselves (a deletion landing mid-list cannot
+    # mix an old room row with a half-updated cast), and the page
+    # costs one connection, not one per room on top of the list's
+    # own.
     conn = db.connect()
     try:
+        conn.execute("BEGIN")
         rows = conn.execute(
             "SELECT * FROM rooms r WHERE (r.owner_id = ? OR (r.guest_id = ? AND EXISTS("
             "  SELECT 1 FROM connections cn WHERE cn.status = 'accepted' AND "
@@ -4327,9 +4335,9 @@ def list_rooms(
             "ORDER BY (r.status = 'open') DESC, r.id DESC LIMIT ? OFFSET ?",
             (user["id"], user["id"], limit, offset),
         ).fetchall()
+        return {"rooms": [_room_view(r, user, conn) for r in rows]}
     finally:
         conn.close()
-    return {"rooms": [_room_view(r, user) for r in rows]}
 
 
 @app.get("/api/rooms/{room_id}")
