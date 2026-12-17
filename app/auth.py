@@ -86,10 +86,27 @@ def delete_session(token: str) -> None:
         conn.close()
 
 
+def _parse_bearer(authorization: str) -> str:
+    """The one rule for reading an Authorization header.
+
+    Surrounding whitespace is trimmed and the scheme must be
+    "Bearer" (any case) followed by exactly one token: extra
+    spaces between scheme and token are tolerated, but a token
+    with whitespace inside it — or anything that is not exactly
+    scheme-plus-token — reads as no token at all. Every caller
+    goes through here, so the token a request is authenticated
+    by is always the token the session endpoints act on.
+    """
+    parts = authorization.strip().split()
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return ""
+    return parts[1]
+
+
 def current_user(authorization: str = Header(default="")) -> dict:
     """FastAPI dependency: resolve the bearer token to a user row."""
-    scheme, _, token = authorization.partition(" ")
-    if scheme.lower() != "bearer" or not token:
+    token = _parse_bearer(authorization)
+    if not token:
         raise HTTPException(status_code=401, detail="Sign in required")
     conn = db.connect()
     try:
@@ -116,5 +133,4 @@ def current_user(authorization: str = Header(default="")) -> dict:
 
 
 def bearer_token(authorization: str = Header(default="")) -> str:
-    _, _, token = authorization.partition(" ")
-    return token
+    return _parse_bearer(authorization)
