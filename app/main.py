@@ -285,7 +285,12 @@ class _RequestSizeLimitMiddleware:
             if scope["method"] == "POST" and scope["path"].endswith("/voice-sample")
             else _JSON_BODY_LIMIT
         )
-        headers = dict(scope.get("headers") or [])
+        # Header names are case-insensitive by spec, and not
+        # every server or proxy lowercases them before building
+        # the scope: normalise before the lookup, or a capitalised
+        # Content-Length would slip past the early refusal below
+        # and only be caught by counting the body as it streams.
+        headers = {name.lower(): value for name, value in scope.get("headers") or []}
         declared = headers.get(b"content-length", b"")
         if declared.isdigit() and int(declared) > limit:
             return await self._too_large(send)
