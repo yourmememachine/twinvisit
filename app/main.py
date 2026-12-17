@@ -2185,6 +2185,18 @@ def delete_clone(
         conn.execute("DELETE FROM safeword_failures WHERE clone_id = ?", (clone_id,))
         conn.execute("DELETE FROM consent_events WHERE clone_id = ?", (clone_id,))
         conn.execute("DELETE FROM talks WHERE clone_id = ?", (clone_id,))
+        # A voice note saved on ANOTHER of the owner's clones can
+        # point at this clone's sample (voice_sample_clone_id is
+        # validated as one of the owner's own clones when the note
+        # is written). The sample goes with this clone, so the
+        # pointer is cleared rather than left naming a clone that
+        # no longer exists — in the owner's lists and in their
+        # vault export alike.
+        conn.execute(
+            "UPDATE memories SET voice_sample_clone_id = NULL "
+            "WHERE voice_sample_clone_id = ?",
+            (clone_id,),
+        )
         conn.execute("DELETE FROM clones WHERE id = ?", (clone_id,))
         # The clone's uploads folder is owed work from this
         # transaction on (see _queue_file_cleanup).
