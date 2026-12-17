@@ -3634,7 +3634,15 @@ def vault_export(body: PasswordConfirmBody, user: dict = Depends(auth.current_us
         item = dict(s)
         if item["guest_id"] not in still_connected:
             item["guest_id"] = None
-            item["ended_by"] = None
+            # ended_by follows the same rule the summary list
+            # applies: it is nulled only when it names someone
+            # no longer in the circle. When the owner ended the
+            # call it is the owner's own id and stays — the
+            # redaction hides the person who left, not the
+            # owner's own part in their own record.
+            if item["ended_by"] is not None and item["ended_by"] != user["id"] \
+                    and item["ended_by"] not in still_connected:
+                item["ended_by"] = None
         exported_summaries.append(item)
     exported_capsules = []
     for c in capsules:
@@ -5088,8 +5096,15 @@ def list_room_summaries(user: dict = Depends(auth.current_user)):
             # ended_by names them too when they hung up: the
             # vault export already nulled it, and this list now
             # matches — no surface may keep identifying a person
-            # who left through a field the others redacted.
-            item["ended_by"] = None
+            # who left through a field the others redacted. The
+            # redaction follows the person it names, though, not
+            # the row: when the owner ended the call themselves,
+            # ended_by is the viewer's own id and stays — erasing
+            # it would falsify the owner's own record ("you ended
+            # this call") to hide someone it never identified.
+            if item["ended_by"] is not None and item["ended_by"] != user["id"] \
+                    and item["ended_by"] not in still_connected:
+                item["ended_by"] = None
         item["clone_name"] = r["clone_name"]
         out.append(item)
     return {"summaries": out}
