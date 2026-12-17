@@ -26,7 +26,13 @@
 - ending a room is one transaction — conditional transition,
   ending event, summary — and a second end, sequential or
   racing, returns the same summary without a second ending
-  event or an overwritten ended_by.
+  event or an overwritten ended_by;
+- folder removal after a clone or account deletion is owed
+  work, recorded in the deletion transaction itself: a failed
+  removal keeps its queue row (and the files) for the next
+  sweep instead of vanishing silently, a successful sweep
+  clears it, and the sweep never touches a path outside the
+  uploads tree.
 
 Run with the rest of the suite: .venv/bin/python -m pytest -q
 """
@@ -514,3 +520,92 @@ def test_concurrent_ends_produce_one_summary_and_one_event(client):
     summary_row = _db("SELECT * FROM room_summaries WHERE room_id = ?",
                       (room["id"],))[0]
     assert room_row["ended_by"] == summary_row["ended_by"] in (a_id, b_id)
+
+
+# ----- 4. file cleanup after deletion is durable and retried -----
+
+def _clone_folder(user_id, clone_id):
+    from app import db
+    return db.uploads_dir(user_id, clone_id)
+
+
+def test_clone_deletion_removes_files_and_clears_the_queue(client):
+    tok, uid = _register(client, "a@example.com")
+    clone = _active_clone(client, tok)
+    folder = _clone_folder(uid, clone["id"])
+    assert folder.exists()
+    gone = client.request("DELETE", f"/api/clones/{clone['id']}",
+                          json={"password": PW}, headers=_h(tok))
+    assert gone.status_code == 200, gone.text
+    assert not folder.exists()
+    assert _db("SELECT * FROM pending_file_cleanups") == []
+
+
+def test_failed_clone_cleanup_is_queued_and_retried(client, monkeypatch):
+    import shutil
+
+    import app.main as main
+    tok, uid = _register(client, "a@example.com")
+    clone = _active_clone(client, tok)
+    folder = _clone_folder(uid, clone["id"])
+    assert folder.exists()
+
+    def _boom(*args, **kwargs):
+        raise OSError("simulated filesystem failure")
+
+    real_rmtree = shutil.rmtree
+    monkeypatch.setattr(shutil, "rmtree", _boom)
+    gone = client.request("DELETE", f"/api/clones/{clone['id']}",
+                          json={"password": PW}, headers=_h(tok))
+    # The deletion itself still succeeds from the caller's view —
+    # but the failure is no longer silent: the folder is still
+    # there and the queue says exactly what is owed.
+    assert gone.status_code == 200, gone.text
+    assert folder.exists()
+    queued = _db("SELECT * FROM pending_file_cleanups")
+    assert len(queued) == 1 and queued[0]["path"] == str(folder)
+    # The next sweep (startup, or the next deletion) retries and
+    # finishes it.
+    monkeypatch.setattr(shutil, "rmtree", real_rmtree)
+    main._attempt_file_cleanups()
+    assert not folder.exists()
+    assert _db("SELECT * FROM pending_file_cleanups") == []
+
+
+def test_failed_account_cleanup_is_queued_and_retried(client, monkeypatch):
+    import shutil
+
+    import app.main as main
+    from app import db
+    tok, uid = _register(client, "a@example.com")
+    _active_clone(client, tok)
+    folder = db.data_dir() / "uploads" / f"user_{uid}"
+    assert folder.exists()
+
+    def _boom(*args, **kwargs):
+        raise OSError("simulated filesystem failure")
+
+    real_rmtree = shutil.rmtree
+    monkeypatch.setattr(shutil, "rmtree", _boom)
+    gone = client.request("DELETE", "/api/auth/me",
+                          json={"password": PW}, headers=_h(tok))
+    assert gone.status_code == 200, gone.text
+    assert folder.exists()
+    assert len(_db("SELECT * FROM pending_file_cleanups")) == 1
+    monkeypatch.setattr(shutil, "rmtree", real_rmtree)
+    main._attempt_file_cleanups()
+    assert not folder.exists()
+    assert _db("SELECT * FROM pending_file_cleanups") == []
+
+
+def test_cleanup_sweep_never_touches_paths_outside_uploads(client, tmp_path):
+    import app.main as main
+    outside = tmp_path / "not-uploads"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep")
+    _db("INSERT INTO pending_file_cleanups (path, created_at) VALUES (?, ?)",
+        (str(outside), time.time()))
+    main._attempt_file_cleanups()
+    assert (outside / "keep.txt").exists()
+    # And the planted row is not cleared as if it were done.
+    assert len(_db("SELECT * FROM pending_file_cleanups")) == 1

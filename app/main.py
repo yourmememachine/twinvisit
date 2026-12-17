@@ -208,6 +208,9 @@ async def _lifespan(_app):
             "Sign-up and password-reset codes cannot be sent until then."
         )
     db.init_db()
+    # Retry any folder removals owed by deletions that could not
+    # finish them (see _attempt_file_cleanups).
+    _attempt_file_cleanups()
     yield
 
 
@@ -1736,6 +1739,60 @@ def _require_account_password(user: dict, password: str) -> None:
     )
 
 
+def _queue_file_cleanup(conn, folder) -> None:
+    """Record, durably and inside the caller's deletion
+    transaction, that an uploads folder must go. The database
+    deletion committing is what makes the cleanup owed; the row
+    is cleared only when the folder is actually gone (see
+    _attempt_file_cleanups)."""
+    conn.execute(
+        "INSERT INTO pending_file_cleanups (path, created_at) VALUES (?, ?)",
+        (str(folder), time.time()),
+    )
+
+
+def _attempt_file_cleanups() -> None:
+    """Try every owed folder removal; forget the ones that are
+    done. Best-effort and quiet about success, loud about
+    failure: a folder that cannot be removed keeps its row and
+    is retried on the next deletion and at every startup, so a
+    filesystem failure can no longer silently orphan a deleted
+    account's or clone's voice files the way a bare
+    rmtree(ignore_errors=True) could. Only paths inside the data
+    dir's uploads tree are ever acted on — the table is written
+    solely by the deletion paths, and this keeps it that way
+    even if a row were somehow planted."""
+    conn = db.connect()
+    try:
+        rows = conn.execute("SELECT * FROM pending_file_cleanups ORDER BY id").fetchall()
+    finally:
+        conn.close()
+    if not rows:
+        return
+    uploads_root = (db.data_dir() / "uploads").resolve()
+    for row in rows:
+        target = Path(row["path"])
+        try:
+            resolved = target.resolve()
+        except OSError:
+            resolved = target
+        if uploads_root not in resolved.parents and resolved != uploads_root:
+            _log.error("file cleanup skipped, path outside uploads: %s", row["path"])
+            continue
+        try:
+            if target.exists():
+                shutil.rmtree(target)
+        except OSError:
+            _log.exception("file cleanup failed, will retry: %s", row["path"])
+            continue
+        conn = db.connect()
+        try:
+            conn.execute("DELETE FROM pending_file_cleanups WHERE id = ?", (row["id"],))
+            conn.commit()
+        finally:
+            conn.close()
+
+
 # Serialises account deletion (see delete_account): the supported
 # deployment is one process, so one lock is the whole guard.
 _account_delete_lock = threading.Lock()
@@ -1911,6 +1968,11 @@ def delete_account(
             conn.execute("DELETE FROM password_resets WHERE user_id = ?", (uid,))
             conn.execute("DELETE FROM pending_registrations WHERE email = ?", (user["email"],))
             conn.execute("DELETE FROM users WHERE id = ?", (uid,))
+            # The uploads tree goes too — recorded as owed work
+            # in this same transaction, so the cleanup survives
+            # even if the removal below fails (see
+            # _queue_file_cleanup).
+            _queue_file_cleanup(conn, folder)
             conn.commit()
         finally:
             conn.close()
@@ -1931,10 +1993,11 @@ def delete_account(
         "If you did not ask for this deletion, please contact us "
         "as soon as you can.\n",
     )
-    if folder.exists():
-        # ignore_errors: a racing cleanup (or a folder already
-        # gone) must never turn a completed deletion into a 500.
-        shutil.rmtree(folder, ignore_errors=True)
+    # Attempt the owed folder removal (queued in the deletion
+    # transaction above): success clears the queue row, failure
+    # keeps it for the next sweep — at the next deletion or at
+    # startup — instead of silently orphaning the files.
+    _attempt_file_cleanups()
     return {"ok": True}
 
 
@@ -2061,16 +2124,14 @@ def delete_clone(
         conn.execute("DELETE FROM consent_events WHERE clone_id = ?", (clone_id,))
         conn.execute("DELETE FROM talks WHERE clone_id = ?", (clone_id,))
         conn.execute("DELETE FROM clones WHERE id = ?", (clone_id,))
+        # The clone's uploads folder is owed work from this
+        # transaction on (see _queue_file_cleanup).
+        _queue_file_cleanup(conn, folder)
         conn.commit()
     finally:
         conn.close()
     db.checkpoint()  # keep deleted clone/talk pages out of the WAL
-    if folder.exists():
-        # The database deletion above is the record; a folder
-        # that cannot be removed (already gone, locked) must not
-        # fail it — account deletion already treats its tree
-        # exactly this way.
-        shutil.rmtree(folder, ignore_errors=True)
+    _attempt_file_cleanups()
     return {"ok": True}
 
 
