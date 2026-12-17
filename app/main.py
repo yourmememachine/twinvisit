@@ -318,7 +318,23 @@ class _RequestSizeLimitMiddleware:
         if declared.isdigit() and int(declared) > limit:
             return await self._too_large(send)
         counted = 0
-        state = {"overflow": False, "started": False, "answered_413": False}
+        state = {"overflow": False, "started": False, "answered_413": False,
+                 "finished": False, "terminated": False}
+
+        async def terminate_started():
+            # Headers are already on the wire, so a 413 can no
+            # longer be sent: end the response stream instead of
+            # letting the overflow escape as an unhandled error.
+            if state["finished"] or state["terminated"]:
+                return
+            state["terminated"] = True
+            state["finished"] = True
+            try:
+                await send({"type": "http.response.body", "body": b""})
+            except Exception:
+                # The client may already be gone; ending the
+                # exchange is best-effort from here.
+                pass
 
         async def counting_receive():
             nonlocal counted
@@ -337,25 +353,36 @@ class _RequestSizeLimitMiddleware:
 
         async def tracking_send(message):
             if state["overflow"]:
+                if state["answered_413"] or state["terminated"]:
+                    return
+                if state["started"]:
+                    # The app swallowed the signal and tried to
+                    # keep answering after its headers went out:
+                    # nothing more of its answer can be used, so
+                    # close the stream it already started.
+                    await terminate_started()
+                    return
                 # The app may swallow the signal and try to answer
                 # anyway (a body-parse 400, typically): whatever it
                 # sends is replaced by the one honest answer, 413.
-                if not state["answered_413"]:
-                    state["answered_413"] = True
-                    await self._too_large(send)
+                state["answered_413"] = True
+                await self._too_large(send)
                 return
             if message["type"] == "http.response.start":
                 state["started"] = True
+            elif message["type"] == "http.response.body" and not message.get("more_body"):
+                state["finished"] = True
             await send(message)
 
         try:
             return await self.app(scope, counting_receive, tracking_send)
         except _BodyTooLarge:
-            if not state["started"] and not state["answered_413"]:
-                return await self._too_large(send)
-            if state["answered_413"]:
+            if state["answered_413"] or state["terminated"]:
                 return
-            raise
+            if not state["started"]:
+                return await self._too_large(send)
+            await terminate_started()
+            return
 
     @staticmethod
     async def _too_large(send):
