@@ -13,7 +13,12 @@
   emailed about the pause — exactly once per episode, however
   many further requests are refused — while the caller still
   gets only the generic answer and the already-issued code
-  still completes.
+  still completes;
+- a code's tries are spent BEFORE the code is checked
+  (reserve-then-verify) on all three verify routes: a 12-way
+  parallel burst of wrong codes against a 5-try code records
+  exactly 5 failures and retires the code, where the old
+  check-then-count shape measured 12 guesses getting through.
 
 Run with the rest of the suite: .venv/bin/python -m pytest -q
 """
@@ -312,3 +317,75 @@ def test_reset_gate_trip_notifies_the_owner_exactly_once(client, monkeypatch):
     # gate (and its notice) are about issuance, never about the
     # owner's live code.
     assert _verify_reset(client, code).status_code == 200
+
+
+# ----- 11. code tries are reserved before the check -----
+
+def _burst(fn, n=12):
+    """Run fn(TestClient) from n threads released together."""
+    from app.main import app
+    barrier = threading.Barrier(n)
+    results = []
+
+    def worker():
+        c = TestClient(app, raise_server_exceptions=False)
+        barrier.wait()
+        results.append(fn(c))
+
+    threads = [threading.Thread(target=worker) for _ in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return results
+
+
+def test_reset_code_burst_gets_exactly_five_tries(client):
+    _register(client, "a@example.com")
+    assert _request_reset(client).status_code == 200
+    code = _code_for("a@example.com", "reset")
+    results = _burst(lambda c: c.post("/api/auth/password-reset/verify", json={
+        "email": "a@example.com", "code": _wrong_code(code),
+        "new_password": "An0ther!Pass-7"}))
+    assert all(r.status_code == 400 for r in results)
+    # Twelve parallel guesses, five recorded failures: the cap is
+    # the cap even when the tries race, and the spent code is
+    # retired — its correct value is no use to anyone now.
+    failed = _db("SELECT * FROM reset_events WHERE kind = 'failed'")
+    assert len(failed) == 5
+    assert _db("SELECT * FROM password_resets") == []
+    assert _verify_reset(client, code).status_code == 400
+
+
+def test_signup_code_burst_gets_exactly_five_tries(client):
+    res = client.post("/api/auth/register", json={
+        "email": "burst@example.com", "password": PW,
+        "display_name": "Burst", "age_confirmed": True})
+    assert res.status_code == 201, res.text
+    pending_id = res.json()["pending_id"]
+    code = _code_for("burst@example.com")
+    results = _burst(lambda c: c.post("/api/auth/register/verify", json={
+        "pending_id": pending_id, "code": _wrong_code(code)}))
+    assert all(r.status_code == 400 for r in results)
+    # The pending registration was retired by the fifth try.
+    assert _db("SELECT * FROM pending_registrations") == []
+    done = client.post("/api/auth/register/verify", json={
+        "pending_id": pending_id, "code": code})
+    assert done.status_code == 400
+
+
+def test_step_up_code_burst_gets_exactly_five_tries(client):
+    _register(client, "a@example.com")
+    _seed_login_failures("a@example.com", 25)
+    res = _login(client)
+    challenge = res.json()["challenge_id"]
+    code = _code_for("a@example.com", "login")
+    results = _burst(lambda c: c.post("/api/auth/login/verify", json={
+        "challenge_id": challenge, "code": _wrong_code(code)}))
+    assert all(r.status_code == 400 for r in results)
+    failed = _db("SELECT * FROM login_challenge_events WHERE kind = 'failed'")
+    assert len(failed) == 5
+    assert _db("SELECT * FROM login_challenges") == []
+    done = client.post("/api/auth/login/verify", json={
+        "challenge_id": challenge, "code": code})
+    assert done.status_code == 400

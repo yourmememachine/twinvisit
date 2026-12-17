@@ -614,21 +614,48 @@ def _issue_code(conn, table: str, row_id: int, now: float) -> str:
     return code
 
 
-def _record_code_failure(conn, table: str, row_id: int) -> None:
-    """Count one wrong code try, atomically.
+def _reserve_code_try(conn, table: str, row_id: int) -> bool:
+    """Atomically spend one of a code's tries, BEFORE the code
+    itself is checked. Returns False when the code's tries are
+    already spent (or the row is gone).
 
-    The increment is a single UPDATE (attempts = attempts + 1), so
-    the database — not a value read into Python earlier — does the
-    counting: parallel guesses each move the counter exactly once
-    and cannot slip past the cap in a read-modify-write gap. When
-    the counter reaches the cap the row is deleted in the same
-    transaction, which is what "the fifth wrong try kills the code"
-    means for both flows. `table` is only ever one of the two
+    The reservation has to come first: the verify endpoints used
+    to check the presented code against a snapshot and only count
+    the failure afterwards, so a burst of parallel wrong codes
+    all passed the "tries left" check together and every one of
+    them got its guess — twelve parallel tries were measured
+    against a five-try code. Spending the try in one conditional
+    statement makes the cap hold no matter how the tries race:
+    at most max_attempts checks ever run against one code, the
+    same bound sequential traffic always had. A correct code is
+    refused only when the code's own tries are already gone —
+    which is the code being retired, exactly as five sequential
+    wrong tries retire it. `table` is only ever one of the
     internal OTP table names."""
-    conn.execute(f"UPDATE {table} SET attempts = attempts + 1 WHERE id = ?", (row_id,))
-    row = conn.execute(f"SELECT attempts FROM {table} WHERE id = ?", (row_id,)).fetchone()
-    if row is not None and row["attempts"] >= otp.max_attempts():
-        conn.execute(f"DELETE FROM {table} WHERE id = ?", (row_id,))
+    cur = conn.execute(
+        f"UPDATE {table} SET attempts = attempts + 1 WHERE id = ? AND attempts < ?",
+        (row_id, otp.max_attempts()),
+    )
+    return cur.rowcount == 1
+
+
+def _settle_failed_try(conn, table: str, row_id: int) -> None:
+    """After a reserved try failed its check: retire the code if
+    that try spent the last one. (A try that SUCCEEDS needs no
+    settling — the success paths delete the row themselves.)"""
+    conn.execute(
+        f"DELETE FROM {table} WHERE id = ? AND attempts >= ?",
+        (row_id, otp.max_attempts()),
+    )
+
+
+def _record_code_failure(conn, table: str, row_id: int) -> None:
+    """Count one wrong code try, atomically: reserve the try and
+    settle it (see the pair above). The verify endpoints reserve
+    first and settle only on a mismatch; this one-shot form is
+    for a failure that is already known."""
+    if _reserve_code_try(conn, table, row_id):
+        _settle_failed_try(conn, table, row_id)
     conn.commit()
 
 
@@ -759,11 +786,18 @@ def register_verify(body: RegisterVerifyBody, request: Request):
                 status_code=400,
                 detail="That code has expired. Ask for a new code and try again.",
             )
+        if not _reserve_code_try(conn, "pending_registrations", row["id"]):
+            # The code's tries are already spent (or the row just
+            # went away under a parallel try): the same generic
+            # answer as any wrong code.
+            raise HTTPException(status_code=400, detail=_CODE_WRONG)
         if not otp.code_matches("pending_registrations", row["id"], body.code, row["code_hash"]):
-            # Atomic increment-and-maybe-kill (see the helper): a
-            # read-modify-write here let parallel guesses each see
-            # the same count and exceed the cap together.
-            _record_code_failure(conn, "pending_registrations", row["id"])
+            # Settle the reserved try — retire the code if it was
+            # the last one — and persist it before answering. (The
+            # try is spent BEFORE the check, not counted after it:
+            # see _reserve_code_try.)
+            _settle_failed_try(conn, "pending_registrations", row["id"])
+            conn.commit()
             raise HTTPException(status_code=400, detail=_CODE_WRONG)
         try:
             cur = conn.execute(
@@ -1015,34 +1049,47 @@ def password_reset_verify(body: ResetVerifyBody, request: Request):
             and row is not None
             and row["user_id"] == user["id"]
             and row["code_expires_at"] >= now
-            and row["attempts"] < otp.max_attempts()
         )
+        if ok and not _reserve_code_try(conn, "password_resets", row["id"]):
+            # The code's own tries are already spent (or the row
+            # just went away under a parallel try) — the code is
+            # retired, and the answer is the generic failure.
+            ok = False
         if ok and not otp.code_matches("password_resets", row["id"], body.code, row["code_hash"]):
             ok = False
-            # Same atomic counting as sign-up (see the helper),
-            # plus a cross-code account counter kept in the
-            # database. The counter gates the ISSUANCE of new
-            # codes (see password_reset_request), never the
-            # verification of a code already issued: the code is
-            # checked FIRST and a correct code completes the
-            # reset no matter how many failures came before it —
-            # those failures may all be an attacker's, and
-            # refusing the owner's correct code for them would
-            # hand the attacker a 24-hour lockout lever against
-            # the account. Wrong codes count toward the cap (25
-            # per 24 hours); at or past it they get exactly what
-            # every wrong code gets, the same generic failure, so
-            # the cap reveals nothing. (The event insert rides
-            # the same transaction the helper commits.)
+            # The try was reserved before the check (see
+            # _reserve_code_try): settle it, retiring the code if
+            # it was the last one. Plus a cross-code account
+            # counter kept in the database. The counter gates the
+            # ISSUANCE of new codes (see password_reset_request),
+            # never the verification of a code already issued: the
+            # code is checked on its own tries and a correct code
+            # completes the reset no matter how many ACCOUNT-level
+            # failures came before it — those failures may all be
+            # an attacker's, and refusing the owner's correct code
+            # for them would hand the attacker a 24-hour lockout
+            # lever against the account. Wrong codes count toward
+            # the cap (25 per 24 hours); at or past it they get
+            # exactly what every wrong code gets, the same generic
+            # failure, so the cap reveals nothing. (The commit
+            # below persists the settled try and the event
+            # together, before the generic answer goes out.)
+            _settle_failed_try(conn, "password_resets", row["id"])
             _record_reset_event(conn, user["id"], "failed", now)
-            _record_code_failure(conn, "password_resets", row["id"])
+            conn.commit()
         if not ok:
             raise HTTPException(status_code=400, detail=_RESET_FAILED)
         if passwords.is_common(body.new_password):
             # The code proved the mailbox; the new password still
             # has to pass the same blocklist as sign-up. The code
             # is not consumed — the owner can retry with a better
-            # password while the code lives.
+            # password while the code lives — so the try reserved
+            # above is handed back.
+            conn.execute(
+                "UPDATE password_resets SET attempts = attempts - 1 WHERE id = ?",
+                (row["id"],),
+            )
+            conn.commit()
             raise HTTPException(status_code=422, detail=passwords.rejection_message())
         # The hash is computed as its own step before the UPDATE
         # runs; only SELECTs precede it on this connection, so no
@@ -1404,13 +1451,22 @@ def login_verify(body: LoginVerifyBody, request: Request):
                 status_code=400,
                 detail="That code has expired. Sign in again to get a new one.",
             )
+        if not _reserve_code_try(conn, "login_challenges", row["id"]):
+            # The challenge's own tries are already spent (or the
+            # row just went away under a parallel try): retired,
+            # with the same generic answer as any wrong code.
+            raise HTTPException(status_code=400, detail=_CODE_WRONG)
         if not otp.code_matches("login_challenges", row["id"], body.code, row["code_hash"]):
-            # The code is wrong. Two counters apply, and neither
-            # can ever refuse a CORRECT code (the match above runs
-            # first, before any counting):
-            # - the code's own 5-try kill, which is absolute: five
-            #   wrong tries retire this challenge whatever else is
-            #   true, so no single code can be guessed at forever;
+            # The try was reserved before the check (see
+            # _reserve_code_try): settle it, retiring the challenge
+            # if it was the last one. Two counters apply to the
+            # failure, and neither can ever refuse a CORRECT code
+            # on a live challenge (the account count gates only
+            # the ISSUANCE of new challenges):
+            # - the challenge's own 5-try kill, which is absolute:
+            #   five wrong tries retire this challenge whatever
+            #   else is true, so no single code can be guessed at
+            #   forever;
             # - the account's failure count across ALL challenges
             #   (25 per day, in the database), which stops being
             #   added to once it reaches the cap — past the cap a
@@ -1419,11 +1475,11 @@ def login_verify(body: LoginVerifyBody, request: Request):
             #   failures cannot keep the episode pinned at the cap
             #   forever, and can never lock the owner out of
             #   finishing a sign-in with the right code.
-            _record_code_failure(conn, "login_challenges", row["id"])
+            _settle_failed_try(conn, "login_challenges", row["id"])
             _issued, failed = _login_challenge_counts(conn, row["user_id"], now)
             if failed < ratelimit.limit_for("login_challenge_fail", 25):
                 _record_login_challenge_event(conn, row["user_id"], "failed", now)
-                conn.commit()
+            conn.commit()
             raise HTTPException(status_code=400, detail=_CODE_WRONG)
         user = conn.execute("SELECT * FROM users WHERE id = ?", (row["user_id"],)).fetchone()
         conn.execute("DELETE FROM login_challenges WHERE id = ?", (row["id"],))
