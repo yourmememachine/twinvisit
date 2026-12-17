@@ -152,7 +152,7 @@ def test_patch_capsule_delivery_cannot_land_between_check_and_update(client, mon
     outcome = {}
     real_parse = main._parse_deliver_at
 
-    def parse_with_delivery_attempt(raw, offset, zone):
+    def parse_with_delivery_attempt(raw, offset, zone, **kwargs):
         # patch_capsule has run its delivered/due checks and is
         # computing the update when a delivery lands (the inbox
         # recording one). Under the deferred opening this insert
@@ -170,7 +170,7 @@ def test_patch_capsule_delivery_cannot_land_between_check_and_update(client, mon
             outcome["blocked"] = True
         finally:
             attempt.close()
-        return real_parse(raw, offset, zone)
+        return real_parse(raw, offset, zone, **kwargs)
 
     monkeypatch.setattr(main, "_parse_deliver_at", parse_with_delivery_attempt)
     res = client.patch(f"/api/capsules/{capsule['id']}", json={
