@@ -902,8 +902,14 @@ def _reset_event_counts(conn, user_id: int, now: float) -> tuple[int, int]:
     return issued, failed
 
 
-def _record_reset_event(conn, user_id: int, kind: str, now: float) -> None:
-    conn.execute(
+def _record_reset_event(conn, user_id: int, kind: str, now: float) -> int:
+    """Record one reset event; returns the new row's id, so a
+    caller that has to take its own event back (a code whose
+    email never went out) can name exactly that row — matching
+    on the timestamp would do, until two issuances for one
+    account land on the same clock tick and the rollback of one
+    erases the other's record too."""
+    cur = conn.execute(
         "INSERT INTO reset_events (user_id, kind, created_at) VALUES (?, ?, ?)",
         (user_id, kind, now),
     )
@@ -912,6 +918,7 @@ def _record_reset_event(conn, user_id: int, kind: str, now: float) -> None:
         "DELETE FROM reset_events WHERE user_id = ? AND created_at <= ?",
         (user_id, now - 86400),
     )
+    return cur.lastrowid
 
 
 @app.post("/api/auth/password-reset/request")
@@ -928,7 +935,7 @@ def password_reset_request(body: ResetRequestBody, request: Request):
     now = time.time()
     code = None
     reset_id = None
-    reset_user_id = None
+    issued_event_id = None
     gate_notice = False
     conn = db.connect()
     try:
@@ -968,8 +975,7 @@ def password_reset_request(body: ResetRequestBody, request: Request):
                     )
                     code = _issue_code(conn, "password_resets", cur.lastrowid, now)
                     reset_id = cur.lastrowid
-                    reset_user_id = user["id"]
-                    _record_reset_event(conn, user["id"], "issued", now)
+                    issued_event_id = _record_reset_event(conn, user["id"], "issued", now)
                 else:
                     # The gate has tripped: the account's failure
                     # budget is spent — quite possibly by someone
@@ -1013,10 +1019,14 @@ def password_reset_request(body: ResetRequestBody, request: Request):
                 conn.execute("DELETE FROM password_resets WHERE id = ?", (reset_id,))
                 # The code never left the building, so the
                 # issuance does not count on the account's record.
+                # The event row goes by its own id, like the reset
+                # row above: two issuances can share a timestamp,
+                # and deleting by the clock would take the other
+                # issuance's event — possibly the live one's —
+                # with it.
                 conn.execute(
-                    "DELETE FROM reset_events WHERE user_id = ? "
-                    "AND kind = 'issued' AND created_at = ?",
-                    (reset_user_id, now),
+                    "DELETE FROM reset_events WHERE id = ?",
+                    (issued_event_id,),
                 )
                 conn.commit()
             finally:
@@ -1313,8 +1323,12 @@ def _login_challenge_counts(conn, user_id: int, now: float) -> tuple[int, int]:
     return issued, failed
 
 
-def _record_login_challenge_event(conn, user_id: int, kind: str, now: float) -> None:
-    conn.execute(
+def _record_login_challenge_event(conn, user_id: int, kind: str, now: float) -> int:
+    """Record one step-up event; returns the new row's id, for
+    the same reason _record_reset_event does: a rollback must
+    name its own row, never a timestamp another issuance for
+    the same account might share."""
+    cur = conn.execute(
         "INSERT INTO login_challenge_events (user_id, kind, created_at) VALUES (?, ?, ?)",
         (user_id, kind, now),
     )
@@ -1323,6 +1337,7 @@ def _record_login_challenge_event(conn, user_id: int, kind: str, now: float) -> 
         "DELETE FROM login_challenge_events WHERE user_id = ? AND created_at <= ?",
         (user_id, now - 86400),
     )
+    return cur.lastrowid
 
 
 def _start_login_challenge(user_row, email: str, now: float) -> dict:
@@ -1374,7 +1389,7 @@ def _start_login_challenge(user_row, email: str, now: float) -> dict:
             (otp.hash_handle(handle), user_row["id"], now, now, now + otp.pending_ttl_seconds()),
         )
         code = _issue_code(conn, "login_challenges", cur.lastrowid, now)
-        _record_login_challenge_event(conn, user_row["id"], "issued", now)
+        issued_event_id = _record_login_challenge_event(conn, user_row["id"], "issued", now)
         conn.commit()
     finally:
         conn.close()
@@ -1389,10 +1404,12 @@ def _start_login_challenge(user_row, email: str, now: float) -> dict:
             )
             # The code never left the building, so the issuance
             # does not count against the account's allowance.
+            # The event row goes by its own id: two issuances can
+            # share a timestamp, and deleting by the clock would
+            # take the other issuance's event with it.
             conn.execute(
-                "DELETE FROM login_challenge_events WHERE user_id = ? "
-                "AND kind = 'issued' AND created_at = ?",
-                (user_row["id"], now),
+                "DELETE FROM login_challenge_events WHERE id = ?",
+                (issued_event_id,),
             )
             conn.commit()
         finally:
