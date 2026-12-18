@@ -23,6 +23,7 @@
       <h1 class="hero">Your clone,<br>like a mirror</h1>
       <p class="lede">Make your own clone in one minute. It mirrors you live and talks with the people you choose.</p>
       <button id="welcome-create" class="btn primary wide big">Create my clone</button>
+      <button id="welcome-demo" class="btn demo wide big">Try the demo — no sign-up</button>
       <p class="center">Already have an account? <button id="welcome-signin" class="linklike">Sign in</button></p>
       <details class="card">
         <summary>How it works</summary>
@@ -91,6 +92,34 @@
     </div>
   </section>
 
+  <!-- Demo: a fictional sample clone, no sign-up -->
+  <section id="view-demo" class="view hidden">
+    <h1>Meet Maya</h1>
+    <p class="demo-label">Demo — a sample clone, not a real person</p>
+    <div class="talk-stage" id="demo-stage" role="button" aria-label="Maya, the demo clone. Tap to interrupt while she is speaking.">
+      <video id="demo-camera" class="chat-camera hidden" autoplay playsinline muted></video>
+      <div class="talk-avatar" id="demo-avatar"><span class="eye eye-left"></span><span class="eye eye-right"></span><div class="mouth"></div></div>
+      <p id="demo-status" class="chat-status" aria-live="polite">Here with you</p>
+      <p id="demo-caption" class="talk-caption">Hello! I'm Maya, a sample clone. Ask me something.</p>
+      <p id="demo-hint" class="fine chat-hint hidden">Tap to interrupt</p>
+      <span class="watermark">TwinVisit</span>
+    </div>
+    <div class="row chat-tools">
+      <button id="demo-camera-toggle" class="btn small" aria-pressed="false">Show my camera</button>
+      <button id="demo-back" class="btn small ghost">Back</button>
+    </div>
+    <p class="fine">This is a demo with a made-up person — nothing you type here is saved or sent anywhere. In the real app, this would be your own clone, made by you, only for people you choose. Maya speaks with a device voice, and your camera is off unless you turn it on.</p>
+    <div id="demo-starters" class="chat-starters" aria-label="Ways to start"></div>
+    <ul id="demo-messages" class="list chat-list"></ul>
+    <div class="row chat-input-row">
+      <input id="demo-text" type="text" placeholder="Talk to Maya…" maxlength="500" aria-label="Message to Maya, the demo clone">
+      <button id="demo-mic" class="btn hidden" aria-label="Speak instead of typing">🎤</button>
+      <button id="demo-send" class="btn primary big">Send</button>
+    </div>
+    <button id="demo-create" class="btn primary wide big">Create my clone</button>
+    <p class="fine center">Demo — a sample clone, not a real person. Your own clone takes about a minute to make.</p>
+  </section>
+
   <!-- Home -->
   <section id="view-home" class="view hidden">
     <h1 id="home-greeting">Hello</h1>
@@ -152,15 +181,23 @@
   <!-- Talk to my clone -->
   <section id="view-chat" class="view hidden">
     <h1>Talk to my clone</h1>
-    <div class="talk-stage" id="chat-stage">
-      <div class="talk-avatar"><div class="mouth"></div></div>
+    <div class="talk-stage" id="chat-stage" role="button" aria-label="Your clone. Tap to interrupt while it is speaking.">
+      <video id="chat-camera" class="chat-camera hidden" autoplay playsinline muted></video>
+      <div class="talk-avatar" id="chat-avatar"><span class="eye eye-left"></span><span class="eye eye-right"></span><div class="mouth"></div></div>
+      <p id="chat-status" class="chat-status" aria-live="polite">Here with you</p>
       <p id="chat-caption" class="talk-caption">Say hello to your clone.</p>
+      <p id="chat-hint" class="fine chat-hint hidden">Tap to interrupt</p>
       <span class="watermark">TwinVisit</span>
     </div>
-    <p class="fine">Your clone answers from the memories you saved, in a device voice — not your cloned voice yet. Teach it more under My clones.</p>
+    <div class="row chat-tools">
+      <button id="chat-camera-toggle" class="btn small" aria-pressed="false">Show my clone</button>
+      <button id="chat-new" class="btn small">New talk</button>
+    </div>
+    <p class="fine">Your clone answers from the memories you saved, in a device voice — not your cloned voice yet. Teach it more under My clones. Your camera is off unless you tap Show my clone, and it is never recorded.</p>
     <label>Clone
       <select id="chat-clone-select"></select>
     </label>
+    <div id="chat-starters" class="chat-starters" aria-label="Ways to start"></div>
     <ul id="chat-messages" class="list chat-list"></ul>
     <div class="row chat-input-row">
       <input id="chat-text" type="text" placeholder="Talk to your clone…" maxlength="500" aria-label="Message to your clone">
@@ -168,6 +205,11 @@
       <button id="chat-send" class="btn primary big">Send</button>
     </div>
     <p id="chat-error" class="error"></p>
+    <details class="card" id="chat-past-card">
+      <summary>Past talks</summary>
+      <p class="fine">Your talks with your clone, saved in your account only. Tap one to read it again, or delete it.</p>
+      <ul id="chat-past" class="list"></ul>
+    </details>
   </section>
 
   <!-- Mirror -->
@@ -207,7 +249,7 @@
       <select id="talk-clone-select"></select>
     </label>
     <div id="talk-stage" class="talk-stage">
-      <div id="talk-avatar" class="talk-avatar"><div class="mouth"></div></div>
+      <div id="talk-avatar" class="talk-avatar"><span class="eye eye-left"></span><span class="eye eye-right"></span><div class="mouth"></div></div>
       <p id="talk-caption" class="talk-caption">Your clone is ready.</p>
       <span class="watermark">TwinVisit</span>
     </div>
@@ -379,7 +421,7 @@
       <div class="mirror-stage">
         <div class="pane clone-pane" id="room-clone-pane">
           <video id="room-clone-video" autoplay playsinline muted></video>
-          <div id="room-clone-figure" class="talk-avatar hidden"><div class="mouth"></div></div>
+          <div id="room-clone-figure" class="talk-avatar hidden"><span class="eye eye-left"></span><span class="eye eye-right"></span><div class="mouth"></div></div>
           <span class="pane-label">Your Clone</span>
           <span class="ai-badge">AI Twin</span>
           <span class="watermark">TwinVisit</span>
@@ -579,10 +621,10 @@
     <h1>Privacy notice</h1>
     <div class="card">
       <h2>What is stored, and why</h2>
-      <p><strong>On this server, in your account only:</strong> your email and display name; a salted hash of your password (never the password itself); your clone profiles (name, look, pitch and speed settings); the consent phrase issued for each clone and whether it was confirmed; one voice sample per clone — the short browser recording you attest is you reading that clone's consent phrase, capped at 5 MB, stored unused for a future voice step; and the talk lines you type in Talk Mode, each with its language (picked by you, or detected from what you typed — on your device, in the browser).</p>
+      <p><strong>On this server, in your account only:</strong> your email and display name; a salted hash of your password (never the password itself); your clone profiles (name, look, pitch and speed settings); the consent phrase issued for each clone and whether it was confirmed; one voice sample per clone — the short browser recording you attest is you reading that clone's consent phrase, capped at 5 MB, stored unused for a future voice step; the talk lines you type in Talk Mode, each with its language; and your Talk to my clone conversations — the words you type or speak and your clone's answers — kept as past talks you can read back or delete (picked by you, or detected from what you typed — on your device, in the browser).</p>
       <p><strong>Never stored on this server:</strong> mirror session recordings and consent camera recordings. Those are made in your browser and stay on your device unless you download them yourself. The server has no video upload at all.</p>
       <h2>How long it is kept</h2>
-      <p>Until you delete it. Deleting a clone removes that clone, its talk lines and its voice sample file. Deleting your account removes everything — every row and every file. There is no other retention period and no backup copy is kept by the app itself. Inside the database file, deletion is thorough: secure deletion is on (deleted content is zeroed, not left in free pages) and the write-ahead log is checkpointed after a deletion, so deleted data does not linger there as far as the database engine allows.</p>
+      <p>Until you delete it. Deleting a clone removes that clone, its talk lines, its past talks and its voice sample file. Deleting your account removes everything — every row and every file. There is no other retention period and no backup copy is kept by the app itself. Inside the database file, deletion is thorough: secure deletion is on (deleted content is zeroed, not left in free pages) and the write-ahead log is checkpointed after a deletion, so deleted data does not linger there as far as the database engine allows.</p>
       <h2>The watermark</h2>
       <p>Every recording — mirror sessions and the consent camera recording alike — carries the TwinVisit watermark burned into the picture itself — a solid mark in the corner, a mark across the centre over the clone, and the name tiled faintly across the whole frame — painted into every frame while it records, so no single crop can strip every mark. It is always on, with no off switch: nothing in the app — no setting, no account option — can turn it off, hide it, or produce a recording without it, and a browser that cannot record the marked view is refused rather than allowed to record unmarked. Honestly stated: this stops removal through the app and casual cropping; it cannot stop a determined person editing video in outside software, and this notice does not claim that.</p>
       <h2>Who can see it</h2>
@@ -596,7 +638,7 @@
       <p><strong>Memories.</strong> The stories, answers, phrases, milestones and notes you save to a clone are private to your account. The single exception is a switch you control per clone — "share memory with my circle", off unless you turn it on — and even then your accepted connections can only read that clone's Q&amp;A and story entries. Nothing else is shared, and turning the switch off ends the access.</p>
       <p><strong>Time capsules.</strong> A capsule is a message you schedule for a circle member (or your whole circle). It is stored on this server and appears in that person's in-app inbox only when its delivery time arrives — never before. In this version delivery is inside the app only: nothing is emailed or pushed. You can edit or delete a capsule any time before it is delivered.</p>
       <h2>Family vault and safe-words</h2>
-      <p><strong>Never used for training.</strong> Your voice samples and memories are never used to train any model or system. The vault page lets you record a timestamped attestation of that lock, and export everything that is yours — clones, memories, capsules and talk lines — as one JSON file, available only to you. Stated honestly: your data is protected by your account and the app's access checks; the app does not add a separate encryption layer, and this notice does not claim one.</p>
+      <p><strong>Never used for training.</strong> Your voice samples and memories are never used to train any model or system. The vault page lets you record a timestamped attestation of that lock, and export everything that is yours — clones, memories, capsules, talk lines and past talks — as one JSON file, available only to you. Stated honestly: your data is protected by your account and the app's access checks; the app does not add a separate encryption layer, and this notice does not claim one.</p>
       <p><strong>Safe-words.</strong> A clone can carry one family safe-word, a shared family secret you pass to your family outside the app. It is stored only as a strong salted hash — the same treatment as your password; the word itself is never stored. A circle member must type the word before talking with that clone, and a correct word earns a pass that expires in about 15 minutes. Changing or removing a safe-word requires your account password. A safe-word is a family check, not proof of identity — anyone who knows the word passes it, so share it the way you would a house key.</p>
       <h2>Live Talk rooms, check-ins and summaries</h2>
       <p><strong>Rooms.</strong> A Live Talk room is only ever between a clone's owner and one person in their circle, and before the first room between a guest and a clone, both sides record a one-time lobby confirmation — the owner confirming the clone is theirs, the guest confirming they understand they are talking with an AI twin — each with its timestamp. The room's panel always carries an "AI Twin" badge. What the server stores for a room is its text channel: the lines, moods, reactions and captions the two of you send, in order, so both sides see the same conversation — plus who opened and ended it. Camera pictures are never part of it: your mirror view and your guest's own camera preview are shown on each person's own device and never uploaded, and the room is not a streamed video call. Each device speaks the clone's lines with its own device speech. If a clone has a family safe-word, the guest must hold a live conversation pass (see above) to join. Ending a room keeps a short summary for the owner — duration, number of lines, number of reactions, who ended it — and the room's text stays with the owner's and guest's accounts until the clone or an account is deleted.</p>

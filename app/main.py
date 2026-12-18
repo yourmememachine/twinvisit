@@ -2135,6 +2135,17 @@ def delete_account(
                 "(SELECT id FROM clones WHERE user_id = ?)",
                 (uid, uid),
             )
+            conn.execute(
+                "DELETE FROM chat_messages WHERE session_id IN "
+                "(SELECT id FROM chat_sessions WHERE user_id = ? OR clone_id IN "
+                "(SELECT id FROM clones WHERE user_id = ?))",
+                (uid, uid),
+            )
+            conn.execute(
+                "DELETE FROM chat_sessions WHERE user_id = ? OR clone_id IN "
+                "(SELECT id FROM clones WHERE user_id = ?)",
+                (uid, uid),
+            )
             # The consent ledger is append-only in normal operation —
             # no endpoint edits or removes an entry — but an account
             # deletion is an erasure: the deleter's ledger rows go
@@ -2349,6 +2360,12 @@ def delete_clone(
         conn.execute("DELETE FROM safeword_failures WHERE clone_id = ?", (clone_id,))
         conn.execute("DELETE FROM consent_events WHERE clone_id = ?", (clone_id,))
         conn.execute("DELETE FROM talks WHERE clone_id = ?", (clone_id,))
+        conn.execute(
+            "DELETE FROM chat_messages WHERE session_id IN "
+            "(SELECT id FROM chat_sessions WHERE clone_id = ?)",
+            (clone_id,),
+        )
+        conn.execute("DELETE FROM chat_sessions WHERE clone_id = ?", (clone_id,))
         # A voice note saved on ANOTHER of the owner's clones can
         # point at this clone's sample (voice_sample_clone_id is
         # validated as one of the owner's own clones when the note
@@ -3238,6 +3255,272 @@ def ask_clone(clone_id: int, body: AskBody, request: Request, user: dict = Depen
     }
 
 
+
+# ----- talk to my clone (solo chat with past talks) -----
+#
+# The owner talks one-to-one with their own clone. Answers come
+# from the same saved Q&A memories as ask_clone; greetings and
+# thanks get a warm acknowledgement, and a miss gets an honest,
+# warm fallback — never an invented memory. Each talk is kept as
+# a session with its transcript, in the owner's account only, so
+# they can read it back or delete it. Nobody else can read these:
+# every route checks the session belongs to the signed-in owner.
+
+_CHAT_GREETINGS = frozenset(
+    {"hello", "hi", "hey", "hiya", "namaste", "good morning",
+     "good afternoon", "good evening"}
+)
+_CHAT_THANKS = frozenset({"thank you", "thanks", "thankyou"})
+_CHAT_BYES = frozenset({"bye", "goodbye", "good bye", "see you", "see you later"})
+
+
+def _chat_smalltalk(question: str, clone_name: str) -> str | None:
+    """Warm replies for greetings/thanks/goodbyes. These claim no
+    memory — they only acknowledge the person talking."""
+    cleaned = re.sub(r"[^a-z ]+", "", question.lower()).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    name = clone_name.strip() or "your clone"
+    if cleaned in _CHAT_GREETINGS or cleaned.startswith(("hello ", "hi ", "hey ")):
+        return (
+            f"Hello, it's {name}. It's good to hear from you. "
+            "Ask me anything you have saved for me, and I'll answer from my memories."
+        )
+    if cleaned in _CHAT_THANKS or cleaned.startswith("thank"):
+        return "You're very welcome. I'm glad we talked. Ask me anything else, any time."
+    if cleaned in _CHAT_BYES:
+        return "Goodbye for now. I'll be here whenever you want to talk again."
+    return None
+
+
+def _chat_warm_fallback(question: str, clone_name: str) -> str:
+    """Honest miss, said warmly: acknowledge the question, admit
+    nothing is saved, never invent an answer."""
+    name = clone_name.strip() or "your clone"
+    variants = (
+        "That's a good question. I haven't saved an answer for that yet, "
+        "so I won't make one up. Add it to my memories and ask me again — "
+        "then I'll remember.",
+        "I hear you. I wish I had that one saved, but I don't yet, and I'd "
+        "rather say so than guess. Teach me under My clones and I'll keep it.",
+        f"It's {name} here — I don't have an answer saved for that one yet. "
+        "Save it in my memories and next time I'll have it ready for you.",
+    )
+    return variants[sum(question.encode("utf-8")) % len(variants)]
+
+
+class ChatBody(BaseModel):
+    question: str = Field(min_length=1, max_length=500)
+    session_id: int | None = None
+
+    @field_validator("question")
+    @classmethod
+    def _clean(cls, v):
+        return _require_non_blank(_clean_text(v, strip=True, multiline=True))
+
+
+_MAX_CHAT_SESSIONS_PER_CLONE = 100
+_MAX_CHAT_MESSAGES_PER_SESSION = 500
+
+
+@app.post("/api/clones/{clone_id}/chat")
+def chat_with_clone(
+    clone_id: int, body: ChatBody, request: Request,
+    user: dict = Depends(auth.current_user),
+):
+    """One turn of Talk to my clone. Owner only — a circle member
+    uses ask/Live Talk, never this. The turn and its answer are
+    appended to the talk's transcript in the same transaction."""
+    _rate("ask_user", str(user["id"]), 60, 3600)
+    _rate("ask_ip", _client_key(request), 60, 3600)
+    clone = _own_clone(clone_id, user)
+    conn = db.connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        # Re-check ownership inside the write transaction, so a
+        # clone deleted mid-request cannot gain a transcript.
+        fresh = _own_clone_on(conn, clone_id, user)
+        if body.session_id is not None:
+            session = conn.execute(
+                "SELECT * FROM chat_sessions WHERE id = ? AND user_id = ? AND clone_id = ?",
+                (body.session_id, user["id"], clone_id),
+            ).fetchone()
+            if session is None:
+                raise HTTPException(status_code=404, detail="Talk not found")
+            session_id = session["id"]
+            count = conn.execute(
+                "SELECT COUNT(*) FROM chat_messages WHERE session_id = ?", (session_id,)
+            ).fetchone()[0]
+            if count + 2 > _MAX_CHAT_MESSAGES_PER_SESSION:
+                raise HTTPException(
+                    status_code=422,
+                    detail="This talk is full. Start a new talk to keep going.",
+                )
+        else:
+            count = conn.execute(
+                "SELECT COUNT(*) FROM chat_sessions WHERE clone_id = ?", (clone_id,)
+            ).fetchone()[0]
+            if count >= _MAX_CHAT_SESSIONS_PER_CLONE:
+                raise HTTPException(
+                    status_code=422,
+                    detail="You have many past talks saved. Delete one to start a new talk.",
+                )
+            cur = conn.execute(
+                "INSERT INTO chat_sessions (user_id, clone_id) VALUES (?, ?)",
+                (user["id"], clone_id),
+            )
+            session_id = cur.lastrowid
+        entries = conn.execute(
+            "SELECT * FROM memories WHERE clone_id = ? AND kind = 'qa' ORDER BY id ASC",
+            (clone_id,),
+        ).fetchall()
+        match = _match_qa(entries, body.question)
+        if match is not None:
+            answer = match["answer"]
+            language = match["language"] or languages.DEFAULT_LANGUAGE
+            matched, memory_id = True, match["id"]
+        else:
+            smalltalk = _chat_smalltalk(body.question, fresh["name"])
+            answer = smalltalk or _chat_warm_fallback(body.question, fresh["name"])
+            language = languages.DEFAULT_LANGUAGE
+            matched, memory_id = False, None
+        conn.execute(
+            "INSERT INTO chat_messages (session_id, role, text) VALUES (?, 'you', ?)",
+            (session_id, body.question),
+        )
+        conn.execute(
+            "INSERT INTO chat_messages (session_id, role, text) VALUES (?, 'clone', ?)",
+            (session_id, answer),
+        )
+        conn.execute(
+            "UPDATE chat_sessions SET updated_at = datetime('now') WHERE id = ?",
+            (session_id,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return {
+        "answer": answer,
+        "language": language,
+        "matched": matched,
+        "memory_id": memory_id,
+        "session_id": session_id,
+    }
+
+
+@app.get("/api/clones/{clone_id}/chat-starters")
+def chat_starters(clone_id: int, user: dict = Depends(auth.current_user)):
+    """Tappable ways to start: drawn from what the owner saved
+    (Q&A questions, story and milestone titles), with friendly
+    generic starters when nothing is saved yet."""
+    _own_clone(clone_id, user)
+    conn = db.connect()
+    try:
+        rows = conn.execute(
+            "SELECT kind, title, question FROM memories WHERE clone_id = ? "
+            "AND kind IN ('qa', 'story', 'milestone') ORDER BY id ASC",
+            (clone_id,),
+        ).fetchall()
+    finally:
+        conn.close()
+    starters: list[str] = []
+    for row in rows:
+        if row["kind"] == "qa" and row["question"].strip():
+            text = row["question"].strip()
+        elif row["title"].strip():
+            text = "Tell me about " + row["title"].strip()
+        else:
+            continue
+        if len(text) > 120:
+            text = text[:117].rstrip() + "…"
+        if text not in starters:
+            starters.append(text)
+        if len(starters) >= 4:
+            break
+    if not starters:
+        starters = [
+            "Hello, how are you?",
+            "Tell me about your day",
+            "What do you always say about family?",
+            "What makes you happy?",
+        ]
+    return {"starters": starters}
+
+
+@app.get("/api/clones/{clone_id}/chat-sessions")
+def list_chat_sessions(clone_id: int, user: dict = Depends(auth.current_user)):
+    _own_clone(clone_id, user)
+    conn = db.connect()
+    try:
+        rows = conn.execute(
+            "SELECT s.id, s.clone_id, s.created_at, s.updated_at, "
+            "(SELECT COUNT(*) FROM chat_messages m WHERE m.session_id = s.id) "
+            "AS message_count, "
+            "(SELECT m.text FROM chat_messages m WHERE m.session_id = s.id "
+            "AND m.role = 'you' ORDER BY m.id ASC LIMIT 1) AS preview "
+            "FROM chat_sessions s WHERE s.clone_id = ? AND s.user_id = ? "
+            "ORDER BY s.updated_at DESC, s.id DESC LIMIT ?",
+            (clone_id, user["id"], _MAX_CHAT_SESSIONS_PER_CLONE),
+        ).fetchall()
+    finally:
+        conn.close()
+    return {"sessions": [dict(r) for r in rows]}
+
+
+def _own_chat_session(session_id: int, user: dict):
+    conn = db.connect()
+    try:
+        row = conn.execute(
+            "SELECT * FROM chat_sessions WHERE id = ? AND user_id = ?",
+            (session_id, user["id"]),
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Talk not found")
+    return row
+
+
+@app.get("/api/chat-sessions/{session_id}")
+def get_chat_session(session_id: int, user: dict = Depends(auth.current_user)):
+    session = _own_chat_session(session_id, user)
+    conn = db.connect()
+    try:
+        messages = conn.execute(
+            "SELECT id, role, text, created_at FROM chat_messages "
+            "WHERE session_id = ? ORDER BY id ASC LIMIT ?",
+            (session_id, _MAX_CHAT_MESSAGES_PER_SESSION),
+        ).fetchall()
+    finally:
+        conn.close()
+    return {"session": dict(session), "messages": [dict(m) for m in messages]}
+
+
+@app.delete("/api/chat-sessions/{session_id}")
+def delete_chat_session(session_id: int, user: dict = Depends(auth.current_user)):
+    _own_chat_session(session_id, user)
+    conn = db.connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        # Ownership re-checked in the delete itself: a session
+        # that is not the caller's is simply not there to delete.
+        cur = conn.execute(
+            "DELETE FROM chat_messages WHERE session_id IN "
+            "(SELECT id FROM chat_sessions WHERE id = ? AND user_id = ?)",
+            (session_id, user["id"]),
+        )
+        gone = conn.execute(
+            "DELETE FROM chat_sessions WHERE id = ? AND user_id = ?",
+            (session_id, user["id"]),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    if gone.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Talk not found")
+    db.checkpoint()
+    return {"ok": True}
+
+
 # ---------- time capsules ----------
 #
 # A message the owner writes now, for a person in their circle, to
@@ -3788,6 +4071,14 @@ def vault_export(body: PasswordConfirmBody, user: dict = Depends(auth.current_us
         talks = conn.execute("SELECT * FROM talks WHERE user_id = ?", (user["id"],)).fetchall()
         checkins = conn.execute("SELECT * FROM checkins WHERE owner_id = ?", (user["id"],)).fetchall()
         summaries = conn.execute("SELECT * FROM room_summaries WHERE owner_id = ?", (user["id"],)).fetchall()
+        chat_sessions = conn.execute(
+            "SELECT * FROM chat_sessions WHERE user_id = ? ORDER BY id ASC", (user["id"],)
+        ).fetchall()
+        chat_messages = conn.execute(
+            "SELECT m.* FROM chat_messages m JOIN chat_sessions s ON s.id = m.session_id "
+            "WHERE s.user_id = ? ORDER BY m.session_id ASC, m.id ASC",
+            (user["id"],),
+        ).fetchall()
         still_connected = _still_connected_ids(conn, user["id"])
         conn.commit()  # the snapshot has served; release it
     finally:
@@ -3850,6 +4141,13 @@ def vault_export(body: PasswordConfirmBody, user: dict = Depends(auth.current_us
         "talks": [dict(t) for t in talks],
         "checkins": exported_checkins,
         "room_summaries": exported_summaries,
+        "past_talks": [
+            {
+                **dict(session),
+                "messages": [dict(m) for m in chat_messages if m["session_id"] == session["id"]],
+            }
+            for session in chat_sessions
+        ],
     }
     return Response(
         json.dumps(payload, indent=2, ensure_ascii=False),

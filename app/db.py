@@ -281,6 +281,23 @@ CREATE INDEX IF NOT EXISTS idx_reset_events_user ON reset_events(user_id, kind, 
 CREATE INDEX IF NOT EXISTS idx_login_failure_events_email ON login_failure_events(email, created_at);
 CREATE INDEX IF NOT EXISTS idx_password_confirm_attempts_user ON password_confirm_attempts(user_id, attempted_at);
 CREATE INDEX IF NOT EXISTS idx_safeword_failures_pair ON safeword_failures(clone_id, user_id, failed_at);
+CREATE TABLE IF NOT EXISTS chat_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    clone_id INTEGER NOT NULL REFERENCES clones(id),
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id INTEGER NOT NULL REFERENCES chat_sessions(id),
+    role TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_chat_sessions_user_clone ON chat_sessions(user_id, clone_id, updated_at);
+CREATE INDEX IF NOT EXISTS idx_chat_sessions_clone ON chat_sessions(clone_id);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id, id);
 """
 
 # Columns added after the first release; applied to older databases.

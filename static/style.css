@@ -97,3 +97,44 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid #e8c766; ou
 details.card summary { color: #f0d488; }
 .hero { color: #faf6ec; }
 #account-email { max-width: 38vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Talk to my clone: the stage stays alive — breathing and blinking
+   at rest, nodding while you type or speak, mouth moving with the
+   voice while it answers. Motion is gentle and stops for people
+   who ask their device for reduced motion. */
+.talk-avatar { animation: breathe 3.6s ease-in-out infinite; }
+.talk-avatar .eye { position: absolute; top: 40px; width: 11px; height: 14px; border-radius: 50%; background: #231a02; animation: blink 4.8s ease-in-out infinite; }
+.talk-avatar .eye-left { left: 32px; }
+.talk-avatar .eye-right { right: 32px; }
+@keyframes breathe { 0%, 100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-3px) scale(1.018); } }
+@keyframes blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(.12); } }
+#chat-stage.listening .talk-avatar { animation: nod 1.15s ease-in-out infinite; }
+#chat-stage.listening { border-color: #d4af37; box-shadow: 0 0 0 2px rgba(212,175,55,.35); }
+#chat-stage.thinking .talk-avatar { animation: breathe 1.6s ease-in-out infinite; }
+#chat-stage.speaking .talk-avatar { animation: bob .5s ease-in-out infinite alternate; }
+#chat-stage.speaking .mouth { animation: talk .22s ease-in-out infinite alternate; }
+#chat-stage .mouth { transition: height .08s ease; }
+.chat-status { margin: 2px 0 0; font-size: 13px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #e8c766; }
+.chat-hint { margin: 4px 0 0; }
+.chat-camera { position: absolute; right: 10px; top: 10px; width: 84px; aspect-ratio: 3/4; object-fit: cover; border-radius: 12px; border: 2px solid #d4af37; transform: scaleX(-1); background: #000; }
+.chat-tools { margin: 8px 0 0; }
+.chat-starters { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.chat-starters .chip { background: #0e4046; color: #faf6ec; border: 1px solid #d4af37; border-radius: 999px; padding: 10px 14px; font-size: 15px; cursor: pointer; text-align: left; }
+.chat-starters .chip:hover { filter: brightness(1.15); }
+#chat-past li { justify-content: space-between; }
+@media (prefers-reduced-motion: reduce) {
+  .talk-avatar, .talk-avatar .eye, #chat-stage.listening .talk-avatar,
+  #chat-stage.thinking .talk-avatar, #chat-stage.speaking .talk-avatar,
+  #chat-stage.speaking .mouth { animation: none !important; }
+}
+.btn.demo { background: transparent; border: 2px solid #d4af37; color: #f0d488; font-weight: 800; margin-top: 10px; }
+.demo-label { display: inline-block; background: #d4af37; color: #231a02; font-weight: 800; padding: 6px 12px; border-radius: 999px; font-size: 14px; margin: 4px 0 2px; }
+#demo-stage.listening .talk-avatar { animation: nod 1.15s ease-in-out infinite; }
+#demo-stage.listening { border-color: #d4af37; box-shadow: 0 0 0 2px rgba(212,175,55,.35); }
+#demo-stage.thinking .talk-avatar { animation: breathe 1.6s ease-in-out infinite; }
+#demo-stage.speaking .talk-avatar { animation: bob .5s ease-in-out infinite alternate; }
+#demo-stage.speaking .mouth { animation: talk .22s ease-in-out infinite alternate; }
+@media (prefers-reduced-motion: reduce) {
+  #demo-stage.listening .talk-avatar, #demo-stage.thinking .talk-avatar,
+  #demo-stage.speaking .talk-avatar, #demo-stage.speaking .mouth { animation: none !important; }
+}

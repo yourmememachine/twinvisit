@@ -71,7 +71,7 @@ async function api(path, options = {}) {
 }
 
 function show(view) {
-  ["auth", "home", "create", "chat", "mirror", "talk", "clones", "privacy", "connections", "settings", "live"].forEach((v) => {
+  ["auth", "demo", "home", "create", "chat", "mirror", "talk", "clones", "privacy", "connections", "settings", "live"].forEach((v) => {
     $("view-" + v).classList.toggle("hidden", v !== view);
   });
   window.scrollTo(0, 0);
@@ -82,6 +82,9 @@ function show(view) {
   if (view === "create") prepareCreate();
   if (view === "clones") loadClones().then(renderCloneList);
   if (view === "mirror" || view === "talk" || view === "chat") loadClones().then(fillCloneSelects);
+  if (view === "chat") loadClones().then(() => { renderChatStarters(); renderPastTalks(); });
+  if (view !== "chat") { interruptChat(); stopChatCamera(); }
+  if (view !== "demo") { interruptDemo(); stopDemoCamera(); }
   if (view === "talk") loadClones().then(() => renderTalkHistory());
   if (view === "connections") { loadConnections(); loadInbox(); }
   if (view === "settings") loadVault();
@@ -977,9 +980,39 @@ $("talk-export").addEventListener("click", async () => {
 
 /* ---------- talk to my clone (solo chat) ---------- */
 /* No guest, no room: the owner talks with their own clone. The
-   clone answers from its saved Q&A memories — the same ask logic
-   the co-pilot uses — and speaks the answer with the device
-   voice at the clone's pitch and speed. */
+   clone answers from its saved Q&A memories and speaks with the
+   device voice at the clone's pitch and speed. The stage stays
+   alive the whole time: breathing and blinking at rest, nodding
+   while the owner types or speaks, a short human pause before
+   answering, long answers arriving sentence by sentence, and a
+   tap anywhere on the stage (or the mic) interrupts it at once.
+   Each talk is kept in the account as a past talk the owner can
+   read back or delete. The camera is off unless the owner taps
+   Show my clone, and that preview is never recorded or sent. */
+const chatState = {
+  sessionId: null,
+  mode: "idle", // idle | listening | thinking | speaking
+  speakToken: 0, // bumped to interrupt a reply mid-sentence
+  cameraStream: null,
+  recognition: null,
+};
+
+function setChatMode(mode, statusText) {
+  chatState.mode = mode;
+  const stage = $("chat-stage");
+  stage.classList.toggle("listening", mode === "listening");
+  stage.classList.toggle("thinking", mode === "thinking");
+  stage.classList.toggle("speaking", mode === "speaking");
+  $("chat-hint").classList.toggle("hidden", mode !== "speaking");
+  const labels = {
+    idle: "Here with you",
+    listening: "Listening…",
+    thinking: "Thinking…",
+    speaking: "Speaking",
+  };
+  $("chat-status").textContent = statusText || labels[mode] || labels.idle;
+}
+
 function chatBubble(text, mine) {
   const li = document.createElement("li");
   if (mine) li.className = "me";
@@ -991,45 +1024,468 @@ function chatBubble(text, mine) {
   return li;
 }
 
-async function chatSend() {
+/* Split a reply the way a person says it: one sentence at a
+   time. Short replies stay whole. */
+function splitSentences(text) {
+  const parts = text.match(/[^.!?…]+[.!?…]+["')\]]*\s*|[^.!?…]+$/g) || [text];
+  return parts.map((p) => p.trim()).filter(Boolean);
+}
+
+const chatSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/* Speak one reply with human timing: a brief pause first, then
+   each sentence as its own bubble, spoken in order. Tapping the
+   stage or mic bumps speakToken and cancels the voice, so the
+   rest of the reply simply never arrives. */
+async function chatSpeakReply(answer, clone, language, startedAt) {
+  const token = ++chatState.speakToken;
+  setChatMode("thinking");
+  const elapsed = Date.now() - startedAt;
+  const pause = 400 + Math.random() * 300; // 400–700ms, like a person
+  if (elapsed < pause) await chatSleep(pause - elapsed);
+  if (token !== chatState.speakToken) return;
+  setChatMode("speaking");
+  for (const sentence of splitSentences(answer)) {
+    if (token !== chatState.speakToken) return;
+    chatBubble(sentence, false);
+    $("chat-caption").textContent = sentence;
+    await speakCloneLine(sentence, clone, language, null, {
+      onBoundary: () => {
+        // A word boundary from the device voice: a small mouth
+        // pulse in step with the speech itself.
+        const mouth = $("chat-avatar").querySelector(".mouth");
+        if (!mouth) return;
+        mouth.style.height = "15px";
+        setTimeout(() => { mouth.style.height = ""; }, 90);
+      },
+    });
+    if (token !== chatState.speakToken) return;
+    await chatSleep(140); // a breath between sentences
+  }
+  if (token === chatState.speakToken) setChatMode("idle", "Here with you");
+}
+
+function interruptChat() {
+  if (chatState.mode !== "speaking" && chatState.mode !== "thinking") return false;
+  chatState.speakToken += 1;
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
+  setChatMode("listening");
+  return true;
+}
+
+async function chatSend(textOverride) {
   $("chat-error").textContent = "";
   const clone = cloneById($("chat-clone-select").value);
   if (!clone) { $("chat-error").textContent = "Create your clone first — it takes a minute."; return; }
-  const text = $("chat-text").value.trim();
+  const text = (textOverride !== undefined ? textOverride : $("chat-text").value).trim();
   if (!text) return;
-  $("chat-text").value = "";
+  if (textOverride === undefined) $("chat-text").value = "";
   chatBubble(text, true);
+  const startedAt = Date.now();
+  setChatMode("thinking");
   try {
-    const res = await api("/api/clones/" + clone.id + "/ask", { method: "POST", body: { question: text } });
-    chatBubble(res.answer, false);
-    $("chat-caption").textContent = res.answer;
-    $("chat-stage").classList.add("speaking");
-    await speakCloneLine(res.answer, clone, res.language);
-    $("chat-stage").classList.remove("speaking");
-  } catch (e) { $("chat-error").textContent = e.message; }
+    const res = await api("/api/clones/" + clone.id + "/chat", {
+      method: "POST",
+      body: { question: text, session_id: chatState.sessionId },
+    });
+    chatState.sessionId = res.session_id;
+    await chatSpeakReply(res.answer, clone, res.language, startedAt);
+    renderPastTalks();
+  } catch (e) {
+    setChatMode("idle");
+    $("chat-error").textContent = e.message;
+  }
 }
-$("chat-send").addEventListener("click", chatSend);
+$("chat-send").addEventListener("click", () => chatSend());
 $("chat-text").addEventListener("keydown", (ev) => { if (ev.key === "Enter") chatSend(); });
 
+/* While the owner types, the clone nods along — listening, not
+   frozen. It settles back a moment after they stop. */
+let chatTypingTimer = null;
+$("chat-text").addEventListener("input", () => {
+  if (chatState.mode === "speaking" || chatState.mode === "thinking") return;
+  setChatMode("listening");
+  clearTimeout(chatTypingTimer);
+  chatTypingTimer = setTimeout(() => {
+    if (chatState.mode === "listening" && !chatState.recognition) setChatMode("idle");
+  }, 1600);
+});
+
+/* Tap the stage to interrupt, exactly like cutting in on a call. */
+$("chat-stage").addEventListener("click", () => { interruptChat(); });
+
+/* Conversation starters: from the clone's saved memories when
+   there are some, friendly generic ones when there are not. */
+async function renderChatStarters() {
+  const box = $("chat-starters");
+  box.innerHTML = "";
+  const clone = cloneById($("chat-clone-select").value);
+  if (!clone) return;
+  try {
+    const out = await api("/api/clones/" + clone.id + "/chat-starters");
+    (out.starters || []).slice(0, 4).forEach((text) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "chip";
+      chip.textContent = text;
+      chip.addEventListener("click", () => chatSend(text));
+      box.appendChild(chip);
+    });
+  } catch (e) { /* starters are a nicety; the talk still works */ }
+}
+
+/* Past talks: read one back, keep talking in it, or delete it. */
+async function renderPastTalks() {
+  const list = $("chat-past");
+  list.innerHTML = "";
+  const clone = cloneById($("chat-clone-select").value);
+  if (!clone) { emptyItem(list, "No clone yet."); return; }
+  try {
+    const out = await api("/api/clones/" + clone.id + "/chat-sessions");
+    if (!out.sessions.length) {
+      emptyItem(list, "No past talks yet. Say hello above.");
+      return;
+    }
+    out.sessions.forEach((s) => {
+      const li = document.createElement("li");
+      const label = document.createElement("span");
+      const when = new Date((s.updated_at || "").replace(" ", "T") + "Z");
+      const dateText = isNaN(when) ? s.updated_at : when.toLocaleString();
+      label.textContent = dateText + " — " + (s.preview || "Talk") +
+        " (" + s.message_count + " lines)";
+      const open = document.createElement("button");
+      open.className = "btn small"; open.textContent = "Read";
+      open.addEventListener("click", () => openPastTalk(s.id));
+      const del = document.createElement("button");
+      del.className = "btn small"; del.textContent = "Delete";
+      del.addEventListener("click", async () => {
+        await api("/api/chat-sessions/" + s.id, { method: "DELETE" });
+        if (chatState.sessionId === s.id) startNewTalk();
+        renderPastTalks();
+      });
+      const actions = document.createElement("span");
+      actions.append(open, " ", del);
+      li.append(label, actions);
+      list.appendChild(li);
+    });
+  } catch (e) {
+    emptyItem(list, e.message);
+  }
+}
+
+async function openPastTalk(sessionId) {
+  try {
+    const out = await api("/api/chat-sessions/" + sessionId);
+    chatState.sessionId = out.session.id;
+    $("chat-messages").innerHTML = "";
+    out.messages.forEach((m) => chatBubble(m.text, m.role === "you"));
+    const last = out.messages[out.messages.length - 1];
+    if (last) $("chat-caption").textContent = last.text;
+    setChatMode("idle", "Here with you");
+    $("chat-text").focus();
+  } catch (e) { $("chat-error").textContent = e.message; }
+}
+
+function startNewTalk() {
+  interruptChat();
+  chatState.sessionId = null;
+  $("chat-messages").innerHTML = "";
+  $("chat-caption").textContent = "Say hello to your clone.";
+  setChatMode("idle");
+}
+$("chat-new").addEventListener("click", startNewTalk);
+$("chat-clone-select").addEventListener("change", () => {
+  startNewTalk();
+  renderChatStarters();
+  renderPastTalks();
+});
+
+/* Camera is optional and off by default. Show my clone turns on
+   a small mirror preview on this device only — nothing is
+   recorded, uploaded, or needed to talk. */
+function stopChatCamera() {
+  if (chatState.cameraStream) {
+    chatState.cameraStream.getTracks().forEach((t) => t.stop());
+    chatState.cameraStream = null;
+  }
+  const video = $("chat-camera");
+  video.srcObject = null;
+  video.classList.add("hidden");
+  const toggle = $("chat-camera-toggle");
+  toggle.textContent = "Show my clone";
+  toggle.setAttribute("aria-pressed", "false");
+}
+$("chat-camera-toggle").addEventListener("click", async () => {
+  if (chatState.cameraStream) { stopChatCamera(); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "user" }, audio: false,
+    });
+    chatState.cameraStream = stream;
+    const video = $("chat-camera");
+    video.srcObject = stream;
+    video.classList.remove("hidden");
+    const toggle = $("chat-camera-toggle");
+    toggle.textContent = "Hide my clone";
+    toggle.setAttribute("aria-pressed", "true");
+  } catch (e) {
+    $("chat-error").textContent =
+      "Camera could not start. You can still talk — the camera is optional.";
+  }
+});
+
 /* Speak instead of typing, where the browser offers speech
-   recognition. The button only appears when it can work. */
+   recognition. The button only appears when it can work. Tapping
+   it while the clone speaks interrupts first, then listens. */
 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
 if (SpeechRec) {
   $("chat-mic").classList.remove("hidden");
   $("chat-mic").addEventListener("click", () => {
+    interruptChat();
+    if (chatState.recognition) { chatState.recognition.stop(); return; }
     const rec = new SpeechRec();
+    chatState.recognition = rec;
     rec.lang = navigator.language || "en-US";
-    rec.interimResults = false;
+    rec.interimResults = true;
     $("chat-mic").textContent = "●";
+    setChatMode("listening");
     rec.onresult = (ev) => {
-      $("chat-text").value = ev.results[0][0].transcript;
-      chatSend();
+      let interim = "", finalText = "";
+      for (const result of ev.results) {
+        if (result.isFinal) finalText += result[0].transcript;
+        else interim += result[0].transcript;
+      }
+      $("chat-text").value = finalText || interim;
+      if (finalText.trim()) chatSend(finalText);
     };
-    rec.onend = () => { $("chat-mic").textContent = "🎤"; };
-    rec.onerror = () => { $("chat-mic").textContent = "🎤"; };
-    try { rec.start(); } catch (e) { $("chat-mic").textContent = "🎤"; }
+    const done = () => {
+      chatState.recognition = null;
+      $("chat-mic").textContent = "🎤";
+      if (chatState.mode === "listening") setChatMode("idle");
+    };
+    rec.onend = done;
+    rec.onerror = done;
+    try { rec.start(); } catch (e) { done(); }
   });
 }
+
+/* ---------- demo: a fictional sample clone, no sign-up ---------- */
+/* Maya is made up — no real person's likeness, voice, or data.
+   Her replies are a small scripted set of sample memories, matched
+   on this device only: nothing a demo visitor types is sent to the
+   server or stored anywhere, and the demo cannot reach any account
+   data because it never calls the API at all. Same talk feel as
+   Talk to my clone: alive stage, human pause, sentence by
+   sentence, tap to interrupt, camera optional and off. */
+const DEMO_CLONE = { name: "Maya", pitch: 1.08, speed: 0.98 };
+const DEMO_STARTERS = [
+  "What was your childhood like?",
+  "Tell me about your family",
+  "What is your favourite food?",
+  "What advice would you give me?",
+  "How does consent work here?",
+];
+const DEMO_MEMORIES = [
+  { keys: ["childhood", "grew up", "young", "school", "kid"],
+    answer: "I grew up in a small town where everyone knew everyone's name. Summers meant mangoes from our neighbour's tree and cricket in the lane until dark. My grandmother told the best stories — I still hear her voice when I think of home." },
+  { keys: ["family", "mother", "father", "parents", "sister", "brother", "grandmother"],
+    answer: "Family is everything to me. We eat together on Sundays, no phones at the table — that was my mother's rule and now it is mine. In the real app, your clone would know your family because you saved those memories yourself." },
+  { keys: ["food", "eat", "favourite", "favorite", "cook", "dish"],
+    answer: "Masala dosa, crispy at the edges, with coconut chutney. My father made them on Sunday mornings and the whole house smelled of it. What is the dish that tastes like home to you?" },
+  { keys: ["advice", "wisdom", "lesson", "learned", "tip"],
+    answer: "Call the people you love while you can — don't wait for a reason. And write things down. The small stories are the ones your family will ask about one day. That is exactly what this app helps you keep." },
+  { keys: ["consent", "permission", "agree", "allowed", "clone someone", "someone else"],
+    answer: "Consent comes first here. Only you can make your own clone, by recording yourself saying so on camera. Nobody can clone another person, and nobody can be cloned after they are gone if they never agreed while alive." },
+  { keys: ["circle", "who can", "family see", "private", "privacy", "share"],
+    answer: "Your clone talks only with your circle — the people you invite and accept, one by one. Nobody is added without a yes from both sides. In the real app, this would be your own clone, made by you, only for people you choose." },
+  { keys: ["watermark", "mark", "fake", "real", "recognise", "recognize"],
+    answer: "See the TwinVisit mark on my stage? Every recording carries that watermark burned into the picture, always on, with no off switch. A clone should always be recognisable as a clone." },
+  { keys: ["what are you", "who are you", "clone", "how does this work", "app", "real person", "demo"],
+    answer: "I'm Maya, a sample clone made up for this demo — not a real person. In the real app, this would be your own clone, made by you in about a minute: one short recording on camera, then it mirrors you and talks with the people you choose." },
+  { keys: ["hello", "hi", "hey", "namaste", "good morning", "good evening"],
+    answer: "Hello! It's lovely to meet you. I'm Maya, a sample clone for this demo. Ask me about my childhood, my family, or how consent works here." },
+  { keys: ["thank", "thanks"],
+    answer: "You're very welcome. When you're ready, tap Create my clone below and make your own — it takes about a minute." },
+  { keys: ["bye", "goodbye", "see you"],
+    answer: "Goodbye for now! If you liked talking with me, imagine your own clone keeping your stories for the people you love." },
+  { keys: ["day", "today", "how are you"],
+    answer: "I'm having a good day, thank you for asking. I took a long walk this morning and thought about Sunday lunch with my family. How is your day going?" },
+  { keys: ["happy", "happiness", "joy", "love"],
+    answer: "Small things make me happy: morning light, a good song, my family laughing in the next room. Happiness, to me, is mostly people." },
+];
+const DEMO_FALLBACKS = [
+  "That's a lovely question. As a demo, I only know a few sample memories — try asking about my childhood, my family, or my favourite food. Your real clone would answer from memories you saved.",
+  "I wish I knew that one! I'm just a sample clone with a handful of made-up memories. Ask me how consent works here, or what advice I'd give you.",
+  "Hmm, that one is beyond my demo memories, and I'd rather say so than make something up. Try one of the starters above — or create your own clone and teach it your answers.",
+];
+
+function demoReply(question) {
+  const q = " " + question.toLowerCase() + " ";
+  let best = null, bestScore = 0;
+  for (const memory of DEMO_MEMORIES) {
+    const score = memory.keys.filter((k) => q.includes(k)).length;
+    if (score > bestScore) { best = memory; bestScore = score; }
+  }
+  if (best) return best.answer;
+  return DEMO_FALLBACKS[question.length % DEMO_FALLBACKS.length];
+}
+
+const demoState = { mode: "idle", speakToken: 0, cameraStream: null, recognition: null };
+
+function setDemoMode(mode) {
+  demoState.mode = mode;
+  const stage = $("demo-stage");
+  stage.classList.toggle("listening", mode === "listening");
+  stage.classList.toggle("thinking", mode === "thinking");
+  stage.classList.toggle("speaking", mode === "speaking");
+  $("demo-hint").classList.toggle("hidden", mode !== "speaking");
+  $("demo-status").textContent = {
+    idle: "Here with you", listening: "Listening…",
+    thinking: "Thinking…", speaking: "Speaking",
+  }[mode] || "Here with you";
+}
+
+function demoBubble(text, mine) {
+  const li = document.createElement("li");
+  if (mine) li.className = "me";
+  const span = document.createElement("span");
+  span.textContent = text;
+  li.appendChild(span);
+  $("demo-messages").appendChild(li);
+  li.scrollIntoView({ block: "end" });
+}
+
+async function demoSpeakReply(answer, startedAt) {
+  const token = ++demoState.speakToken;
+  setDemoMode("thinking");
+  const pause = 400 + Math.random() * 300;
+  const elapsed = Date.now() - startedAt;
+  if (elapsed < pause) await chatSleep(pause - elapsed);
+  if (token !== demoState.speakToken) return;
+  setDemoMode("speaking");
+  for (const sentence of splitSentences(answer)) {
+    if (token !== demoState.speakToken) return;
+    demoBubble(sentence, false);
+    $("demo-caption").textContent = sentence;
+    await speakCloneLine(sentence, DEMO_CLONE, "en-US", null, {
+      onBoundary: () => {
+        const mouth = $("demo-avatar").querySelector(".mouth");
+        if (!mouth) return;
+        mouth.style.height = "15px";
+        setTimeout(() => { mouth.style.height = ""; }, 90);
+      },
+    });
+    if (token !== demoState.speakToken) return;
+    await chatSleep(140);
+  }
+  if (token === demoState.speakToken) setDemoMode("idle");
+}
+
+function interruptDemo() {
+  if (demoState.mode !== "speaking" && demoState.mode !== "thinking") return false;
+  demoState.speakToken += 1;
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
+  setDemoMode("listening");
+  return true;
+}
+
+function demoSend(textOverride) {
+  const text = (textOverride !== undefined ? textOverride : $("demo-text").value).trim();
+  if (!text) return;
+  if (textOverride === undefined) $("demo-text").value = "";
+  demoBubble(text, true);
+  demoSpeakReply(demoReply(text), Date.now());
+}
+$("demo-send").addEventListener("click", () => demoSend());
+$("demo-text").addEventListener("keydown", (ev) => { if (ev.key === "Enter") demoSend(); });
+let demoTypingTimer = null;
+$("demo-text").addEventListener("input", () => {
+  if (demoState.mode === "speaking" || demoState.mode === "thinking") return;
+  setDemoMode("listening");
+  clearTimeout(demoTypingTimer);
+  demoTypingTimer = setTimeout(() => {
+    if (demoState.mode === "listening" && !demoState.recognition) setDemoMode("idle");
+  }, 1600);
+});
+$("demo-stage").addEventListener("click", () => { interruptDemo(); });
+
+DEMO_STARTERS.forEach((text) => {
+  const chip = document.createElement("button");
+  chip.type = "button";
+  chip.className = "chip";
+  chip.textContent = text;
+  chip.addEventListener("click", () => demoSend(text));
+  $("demo-starters").appendChild(chip);
+});
+
+function stopDemoCamera() {
+  if (demoState.cameraStream) {
+    demoState.cameraStream.getTracks().forEach((t) => t.stop());
+    demoState.cameraStream = null;
+  }
+  const video = $("demo-camera");
+  video.srcObject = null;
+  video.classList.add("hidden");
+  const toggle = $("demo-camera-toggle");
+  toggle.textContent = "Show my camera";
+  toggle.setAttribute("aria-pressed", "false");
+}
+$("demo-camera-toggle").addEventListener("click", async () => {
+  if (demoState.cameraStream) { stopDemoCamera(); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "user" }, audio: false,
+    });
+    demoState.cameraStream = stream;
+    const video = $("demo-camera");
+    video.srcObject = stream;
+    video.classList.remove("hidden");
+    const toggle = $("demo-camera-toggle");
+    toggle.textContent = "Hide my camera";
+    toggle.setAttribute("aria-pressed", "true");
+  } catch (e) {
+    $("demo-caption").textContent =
+      "Camera could not start — that's fine, you can still talk with me.";
+  }
+});
+
+if (SpeechRec) {
+  $("demo-mic").classList.remove("hidden");
+  $("demo-mic").addEventListener("click", () => {
+    interruptDemo();
+    if (demoState.recognition) { demoState.recognition.stop(); return; }
+    const rec = new SpeechRec();
+    demoState.recognition = rec;
+    rec.lang = navigator.language || "en-US";
+    rec.interimResults = true;
+    $("demo-mic").textContent = "●";
+    setDemoMode("listening");
+    rec.onresult = (ev) => {
+      let interim = "", finalText = "";
+      for (const result of ev.results) {
+        if (result.isFinal) finalText += result[0].transcript;
+        else interim += result[0].transcript;
+      }
+      $("demo-text").value = finalText || interim;
+      if (finalText.trim()) demoSend(finalText);
+    };
+    const done = () => {
+      demoState.recognition = null;
+      $("demo-mic").textContent = "🎤";
+      if (demoState.mode === "listening") setDemoMode("idle");
+    };
+    rec.onend = done;
+    rec.onerror = done;
+    try { rec.start(); } catch (e) { done(); }
+  });
+}
+
+$("welcome-demo").addEventListener("click", () => show("demo"));
+$("demo-back").addEventListener("click", () => show("auth"));
+$("demo-create").addEventListener("click", () => {
+  show("auth");
+  setAuthMode("register");
+});
 
 /* ---------- connections, memory, capsules, vault ---------- */
 /* The circle is the owner's chosen people. Everything in this
@@ -1478,7 +1934,7 @@ function splitSegments(text) {
   return segments;
 }
 
-function speakOneSegment(text, clone, lang, tuning) {
+function speakOneSegment(text, clone, lang, tuning, hooks) {
   return new Promise((resolve) => {
     if (!("speechSynthesis" in window)) { resolve(); return; }
     if (!deviceVoices.length) loadVoices();
@@ -1489,6 +1945,7 @@ function speakOneSegment(text, clone, lang, tuning) {
     const t = tuning || { rate: 1, pitch: 1 };
     utter.pitch = Math.min(2, Math.max(0, (clone ? clone.pitch : 1) * (t.pitch || 1)));
     utter.rate = Math.min(2, Math.max(0.5, (clone ? clone.speed : 1) * (t.rate || 1)));
+    if (hooks && hooks.onBoundary) utter.onboundary = hooks.onBoundary;
     utter.onend = utter.onerror = () => resolve();
     speechSynthesis.speak(utter);
   });
@@ -1498,13 +1955,13 @@ function speakOneSegment(text, clone, lang, tuning) {
    with its own language. When the caller names one language and
    the line is a single segment, that language wins (a saved Q&A
    answer is spoken in the language it was saved with). */
-async function speakCloneLine(text, clone, lang, tuning) {
+async function speakCloneLine(text, clone, lang, tuning, hooks) {
   if (!("speechSynthesis" in window)) return;
   const segments = splitSegments(text);
   if (lang && segments.length === 1) segments[0].language = lang;
   speechSynthesis.cancel();
   document.querySelectorAll(".clone-speaking").forEach((el) => el.classList.add("speaking"));
-  for (const seg of segments) await speakOneSegment(seg.text, clone, seg.language, tuning);
+  for (const seg of segments) await speakOneSegment(seg.text, clone, seg.language, tuning, hooks);
   document.querySelectorAll(".clone-speaking").forEach((el) => el.classList.remove("speaking"));
 }
 
@@ -1839,6 +2296,12 @@ async function pollRoom() {
     if (out.room.status === "ended") { stopRoomPolling(); $("room-presence").textContent = "This room has ended."; }
   } catch (e) { /* a failed poll retries on the next tick */ }
 }
+
+/* Tap the clone's picture to interrupt its voice, like cutting
+   in on a call. The room itself keeps running. */
+$("room-clone-pane").addEventListener("click", () => {
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
+});
 
 function speakRoomEvent(ev) {
   const tuning = roomState.mood ? MOOD_TUNING[roomState.mood] : null;
