@@ -235,9 +235,9 @@ def test_download_is_built_only_from_recorded_canvas_chunks():
 
 def _consent_region():
     """The consent-recording code: canvas painter + record handler,
-    from the consent canvas declaration up to the step-2 continue."""
+    from the consent canvas declaration to the mirror section."""
     start = JS.index("const consentCanvas")
-    end = JS.index('$("create-next-2")', start)
+    end = JS.index("/* ---------- mirror ---------- */", start)
     return JS[start:end]
 
 
@@ -272,11 +272,11 @@ def test_consent_recorder_never_records_the_raw_stream():
 def test_consent_recording_refused_when_canvas_cannot_be_recorded():
     region = _consent_region()
     # Same plain-words refusal as the mirror path, shown in the
-    # consent step's own error line, returning before any recorder
+    # create screen's own error line, returning before any recorder
     # is created.
     refusal_at = region.index("if (!stream) {")
     refusal = region[refusal_at:region.index("makeRecorder", refusal_at)]
-    assert "create-error-2" in refusal
+    assert "create-error" in refusal
     assert "never records without the watermark burned in" in refusal
     assert "marked consent view" in refusal
     assert "return;" in refusal

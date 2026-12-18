@@ -19,28 +19,43 @@
 <main>
   <!-- Auth -->
   <section id="view-auth" class="view">
-    <h1>Your clone, like a mirror</h1>
-    <p class="lede">Create your own body and voice clone. It mirrors you live, and it can say anything you type — spoken with a device voice adjusted to your saved pitch and speed settings, not your own cloned voice yet.</p>
-    <div class="card">
+    <div id="auth-welcome">
+      <h1 class="hero">Your clone,<br>like a mirror</h1>
+      <p class="lede">Make your own clone in one minute. It mirrors you live and talks with the people you choose.</p>
+      <button id="welcome-create" class="btn primary wide big">Create my clone</button>
+      <p class="center">Already have an account? <button id="welcome-signin" class="linklike">Sign in</button></p>
+      <details class="card">
+        <summary>How it works</summary>
+        <p>1. Create your account. We email you a 6-digit code to finish.</p>
+        <p>2. Say one short phrase on camera. That single recording is your consent and your voice sample.</p>
+        <p>3. Your clone is ready — mirror yourself, type lines for it to say, or bring it live to your circle.</p>
+        <p class="fine">Only you can make your clone, and only people you accept can ever talk with it. Every recording carries the TwinVisit watermark, always on, with no off switch. Your clone speaks with a device voice for now — not your own cloned voice yet.</p>
+      </details>
+      <button class="btn small ghost" data-go="privacy">Privacy notice</button>
+    </div>
+    <div class="card hidden" id="auth-card">
       <div id="auth-main">
         <div class="tabs">
           <button id="tab-login" class="tab active">Sign in</button>
           <button id="tab-register" class="tab">Create account</button>
         </div>
         <label>Email <input id="auth-email" type="email" autocomplete="email"></label>
-        <label id="auth-name-row" class="hidden">Display name <input id="auth-name" type="text" autocomplete="name"></label>
-        <label id="auth-age-row" class="hidden checkbox"><input id="auth-age" type="checkbox"> I confirm I am 18 or older</label>
+        <label id="auth-name-row" class="hidden">Your name <input id="auth-name" type="text" autocomplete="name"></label>
+        <label id="auth-age-row" class="hidden checkbox"><input id="auth-age" type="checkbox"> I am 18 or older</label>
         <label>Password <input id="auth-password" type="password" autocomplete="current-password"></label>
-        <button id="auth-submit" class="btn primary wide">Sign in</button>
+        <button id="auth-submit" class="btn primary wide big">Sign in</button>
         <p id="auth-error" class="error"></p>
-        <button id="forgot-btn" class="btn small ghost">Forgot password?</button>
-        <p class="fine">Creating an account takes one extra step: we email you a 6-digit code and you type it in here to finish. Your recordings stay on your device. The only file stored on this server is the short voice sample you record in the browser while reading your clone's consent phrase, in your account only. Accounts are for adults (18+).</p>
+        <div class="row">
+          <button id="forgot-btn" class="btn small ghost">Forgot password?</button>
+          <button id="auth-back" class="btn small ghost">Back</button>
+        </div>
+        <p class="fine">We email a 6-digit code to finish creating your account. Adults only (18+).</p>
       </div>
       <div id="auth-otp" class="hidden">
         <h2>Check your email</h2>
-        <p>We sent a 6-digit code to <span id="otp-email"></span>. Type it here to finish creating your account. The code expires in 10 minutes.</p>
+        <p>We sent a 6-digit code to <span id="otp-email"></span>. It expires in 10 minutes.</p>
         <label>Code <input id="otp-code" type="text" inputmode="numeric" maxlength="6" placeholder="6-digit code"></label>
-        <button id="otp-verify" class="btn primary wide">Verify and create my account</button>
+        <button id="otp-verify" class="btn primary wide big">Verify and create my account</button>
         <p id="otp-error" class="error"></p>
         <p id="otp-note" class="fine"></p>
         <div class="row">
@@ -49,10 +64,10 @@
         </div>
       </div>
       <div id="auth-stepup" class="hidden">
-        <h2>One more step to sign in</h2>
-        <p>Your password was right. Because there have been several failed sign-in attempts on this account, we emailed a 6-digit code to <span id="stepup-email"></span> to confirm it is really you. Type it here to finish signing in. The code expires in 10 minutes.</p>
+        <h2>One more step</h2>
+        <p>Your password was right. We emailed a 6-digit code to <span id="stepup-email"></span> to confirm it is really you. It expires in 10 minutes.</p>
         <label>Code <input id="stepup-code" type="text" inputmode="numeric" maxlength="6" placeholder="6-digit code"></label>
-        <button id="stepup-verify" class="btn primary wide">Verify and sign in</button>
+        <button id="stepup-verify" class="btn primary wide big">Verify and sign in</button>
         <p id="stepup-error" class="error"></p>
         <button id="stepup-back" class="btn small ghost">Start over</button>
       </div>
@@ -73,125 +88,91 @@
         <p id="reset-error" class="error"></p>
         <button id="reset-back" class="btn small ghost">Back to sign in</button>
       </div>
-      <button class="btn small" data-go="privacy">Privacy notice</button>
     </div>
   </section>
 
   <!-- Home -->
   <section id="view-home" class="view hidden">
-    <h1>TwinVisit</h1>
-    <p class="lede">One app, two ways to use your clone:</p>
-    <div class="grid">
-      <div class="card">
-        <h2>Mirror Mode</h2>
-        <p>Camera on. Your clone is beside you on screen, copying your movement live, like a mirror. Session recordings are rendered from the clone view itself — watermark included — and stay on your device.</p>
-        <button class="btn primary" data-go="mirror">Open Mirror</button>
-      </div>
-      <div class="card">
-        <h2>Talk Mode</h2>
-        <p>Type anything and your clone says it out loud — with a device voice adjusted to your saved pitch and speed settings. It is not your own cloned voice yet.</p>
-        <button class="btn primary" data-go="talk">Open Talk</button>
-      </div>
-      <div class="card">
-        <h2>Create My Clone</h2>
-        <p>Record your consent phrase on camera, then record the same phrase as your voice sample, right in the browser. About two minutes.</p>
-        <button class="btn" data-go="create">Create a clone</button>
-      </div>
-      <div class="card">
-        <h2>My Clones</h2>
-        <p>See your clones, delete one and its files, or delete your whole account and everything in it.</p>
-        <button class="btn" data-go="clones">My Clones</button>
-      </div>
-      <div class="card">
-        <h2>Live Talk</h2>
-        <p>Your clone, live in a room with one person from your circle — it speaks the lines you whisper to it, or answers from your saved Q&amp;A when you switch co-pilot on, and you can take over in person at any moment. The room carries text between your two browsers; each device speaks the clone's lines out loud with its own device speech, and camera pictures stay on each device.</p>
-        <button class="btn primary" data-go="live">Open Live Talk</button>
-      </div>
-      <div class="card">
-        <h2>My Circle</h2>
-        <p>The people you choose. Only someone you accept into your circle can ever talk with your clone, read memory you choose to share, or receive your time capsules. Nobody is added without your yes.</p>
-        <button class="btn" data-go="connections">Connections</button>
-      </div>
-      <div class="card">
-        <h2>Family Vault</h2>
-        <p>Your privacy lock, your safe-words, and a full export of everything that is yours. Your samples and memories are never used to train anything.</p>
-        <button class="btn" data-go="settings">Vault &amp; settings</button>
-      </div>
+    <h1 id="home-greeting">Hello</h1>
+    <div id="home-clone-card" class="card"></div>
+    <button class="btn primary action wide-action" data-go="chat">Talk to my clone<span>Chat with your clone — it answers you back</span></button>
+    <div class="action-grid">
+      <button class="btn primary action" data-go="mirror">Mirror<span>Your clone copies you live</span></button>
+      <button class="btn primary action" data-go="talk">Say a line<span>Type it, your clone says it</span></button>
+      <button class="btn primary action" data-go="live">Live Talk<span>Bring your clone to your circle</span></button>
+      <button class="btn primary action" data-go="connections">My Circle<span>The people you chose</span></button>
     </div>
-    <p class="fine">Honest scope: in this version your clone speaks with a device voice adjusted to your saved pitch and speed settings — not your cloned voice. Voice cloning from your saved sample is the next step, not part of this version.</p>
-    <div class="card">
-      <h2>Trust &amp; Privacy</h2>
+    <div class="row">
+      <button class="btn" data-go="create">＋ New clone</button>
+      <button class="btn ghost" data-go="clones">My clones &amp; settings</button>
+      <button class="btn ghost" data-go="settings">Family Vault</button>
+    </div>
+    <details class="card">
+      <summary>Trust &amp; privacy</summary>
       <p><strong>Consent is a recorded attestation.</strong> A clone activates when you record yourself in the browser reading that clone's consent phrase and confirm the recording is you. The server checks the submitted phrase and that the recording is real audio — it cannot listen to it, and does not verify the voice is yours. Server-side voice verification must be in place before any future voice-cloning step may use a stored sample.</p>
       <p><strong>Your recordings stay yours.</strong> Mirror sessions and consent camera recordings are made in your browser and stay on your device — the server has no video upload at all.</p>
       <p><strong>Voice samples are private.</strong> The one short sample per clone is stored only in your account, capped at 5 MB, and no other account can open it.</p>
       <p><strong>Delete means delete.</strong> Deleting a clone wipes its sample and talk lines; deleting your account wipes everything — every row and every file.</p>
       <p><strong>Your data is not for sale.</strong> Nothing you record or type here is sold or shared. Accounts are for adults (18+) only.</p>
       <p><strong>Built to be recognised as a clone.</strong> Every recording — session recordings and the consent camera recording alike — carries the TwinVisit watermark burned into the picture itself — a solid mark in the corner, a mark across the centre, and the name tiled faintly over the whole frame — painted into every frame as it records. It is always on: there is no setting to turn it off or remove it inside the app, and if a browser cannot record the marked view, recording is refused rather than made unmarked. Passwords are stored only as strong salted hashes, and sign-in sessions expire.</p>
-    </div>
-    <button class="btn small" data-go="privacy">Privacy notice</button>
+      <p class="fine">Honest scope: your clone speaks with a device voice adjusted to your pitch and speed settings — not your cloned voice yet.</p>
+      <button class="btn small" data-go="privacy">Privacy notice</button>
+    </details>
   </section>
 
   <!-- Create -->
   <section id="view-create" class="view hidden">
-    <h1>Create My Clone</h1>
-    <p id="create-step-label" class="step-label">Step 1 of 4: Name and look</p>
+    <h1>Create my clone</h1>
+    <p class="lede">One screen. About a minute.</p>
 
-    <div id="create-step-1" class="card step">
-      <label>Clone name <input id="clone-name" type="text" placeholder="My Clone"></label>
-      <label>Look
-        <select id="clone-look">
-          <option>Violet Beam</option><option>Golden Stage</option>
-          <option>Ocean Glow</option><option>Rose Spotlight</option>
-        </select>
-      </label>
-      <button id="create-next-1" class="btn primary wide">Next: consent phrase</button>
-      <p id="create-error-1" class="error"></p>
+    <div class="card">
+      <h2>1 · Your clone's name</h2>
+      <input id="clone-name" type="text" placeholder="My Clone" aria-label="Clone name">
     </div>
 
-    <div id="create-step-2" class="card step hidden">
-      <h2>Consent phrase</h2>
-      <p>This clone must be you. Read this exact phrase out loud on camera:</p>
-      <p id="consent-phrase" class="phrase"></p>
-      <video id="consent-video" autoplay playsinline muted></video>
-      <div class="row">
-        <button id="consent-cam-btn" class="btn">Start camera</button>
-        <button id="consent-rec-btn" class="btn" disabled>Record</button>
-      </div>
-      <label>Type the phrase exactly as shown, to check it against your recording
-        <input id="consent-typed" type="text" placeholder="Type the phrase here">
-      </label>
-      <button id="create-next-2" class="btn primary wide">Next: voice sample</button>
-      <p id="create-error-2" class="error"></p>
-      <p class="fine">The camera recording itself stays on your device. In the next step you will read this same phrase into the microphone — that recording is your voice sample, and submitting it with the exact phrase is your recorded attestation that activates your clone. The server cannot listen to the recording and does not verify the voice in it.</p>
-    </div>
-
-    <div id="create-step-3" class="card step hidden">
-      <h2>Voice sample and settings</h2>
-      <p>Record your voice sample here in the browser — there is no file upload. Read this clone's consent phrase out loud:</p>
-      <p id="sample-phrase" class="phrase"></p>
-      <div class="row">
-        <button id="sample-rec-btn" class="btn">Record sample</button>
-        <span id="sample-status" class="fine">Not recorded yet.</span>
-      </div>
+    <div class="card">
+      <h2>2 · Say this on camera</h2>
+      <p id="consent-phrase" class="phrase">Getting your phrase…</p>
+      <video id="consent-video" autoplay playsinline muted class="hidden"></video>
+      <button id="consent-rec-btn" class="btn primary wide big">● Record</button>
+      <p id="sample-status" class="fine">One recording does it all — it is your consent and your voice sample.</p>
       <audio id="sample-preview" controls class="hidden"></audio>
-      <label>Pitch <input id="clone-pitch" type="range" min="0.5" max="2" step="0.1" value="1"></label>
-      <label>Speed <input id="clone-speed" type="range" min="0.5" max="2" step="0.1" value="1"></label>
-      <button id="create-next-3" class="btn primary wide">Next: review</button>
-      <p id="create-error-3" class="error"></p>
-      <p class="fine">Samples are capped at 5 MB, checked as real audio on the server, and stored only in your account. Saving the sample is your recorded attestation that it is you reading the consent phrase — the server checks the phrase text and the audio bytes, but cannot listen to it or verify your voice — and it activates the clone.</p>
+      <div id="consent-download"></div>
     </div>
 
-    <div id="create-step-4" class="card step hidden">
-      <h2>Review and save</h2>
-      <dl id="review-list"></dl>
-      <button id="create-finish" class="btn primary wide">Save my clone</button>
-      <p id="create-error-4" class="error"></p>
+    <div class="card">
+      <h2>3 · Done</h2>
+      <label class="checkbox"><input id="consent-confirm" type="checkbox"> This recording is me, and this clone is mine.</label>
+      <button id="create-finish" class="btn primary wide big" disabled>Create my clone</button>
+      <p id="create-error" class="error"></p>
+      <p class="fine">The camera video stays on your device, watermark always on. Only the short voice recording is saved, in your account only. The server checks the phrase and that the recording is real audio — it cannot listen to it or verify your voice.</p>
     </div>
+  </section>
+
+  <!-- Talk to my clone -->
+  <section id="view-chat" class="view hidden">
+    <h1>Talk to my clone</h1>
+    <div class="talk-stage" id="chat-stage">
+      <div class="talk-avatar"><div class="mouth"></div></div>
+      <p id="chat-caption" class="talk-caption">Say hello to your clone.</p>
+      <span class="watermark">TwinVisit</span>
+    </div>
+    <p class="fine">Your clone answers from the memories you saved, in a device voice — not your cloned voice yet. Teach it more under My clones.</p>
+    <label>Clone
+      <select id="chat-clone-select"></select>
+    </label>
+    <ul id="chat-messages" class="list chat-list"></ul>
+    <div class="row chat-input-row">
+      <input id="chat-text" type="text" placeholder="Talk to your clone…" maxlength="500" aria-label="Message to your clone">
+      <button id="chat-mic" class="btn hidden" aria-label="Speak instead of typing">🎤</button>
+      <button id="chat-send" class="btn primary big">Send</button>
+    </div>
+    <p id="chat-error" class="error"></p>
   </section>
 
   <!-- Mirror -->
   <section id="view-mirror" class="view hidden">
-    <h1>Mirror Mode</h1>
+    <h1>Mirror</h1>
     <label>Clone
       <select id="mirror-clone-select"></select>
     </label>
@@ -207,13 +188,13 @@
         <span class="watermark">TwinVisit</span>
       </div>
     </div>
-    <p id="mirror-status" class="fine">Camera is off. Start it to mirror. If pose tracking loads, a skeleton follows you on the clone side; otherwise the clone side is a styled mirror of your feed. Recordings are drawn from the clone view — clone feed, pose dots and the TwinVisit watermark, burned into every frame with no off switch, are in the file you download.</p>
+    <p id="mirror-status" class="fine">Camera is off. Tap Start — your clone copies you live. Recordings carry the watermark in every frame, always on, no off switch.</p>
     <div class="row">
-      <button id="mirror-start" class="btn primary">Start camera</button>
+      <button id="mirror-start" class="btn primary big">Start camera</button>
       <button id="mirror-record" class="btn" disabled>Record session</button>
     </div>
     <div id="mirror-playback" class="hidden">
-      <h2>Session recording (on this device only)</h2>
+      <h2>Your recording (this device only)</h2>
       <video id="mirror-recording" controls playsinline></video>
       <a id="mirror-download" class="btn" download="twinvisit-session.webm">Download recording</a>
     </div>
@@ -221,7 +202,7 @@
 
   <!-- Talk -->
   <section id="view-talk" class="view hidden">
-    <h1>Talk Mode</h1>
+    <h1>Talk</h1>
     <label>Clone
       <select id="talk-clone-select"></select>
     </label>
@@ -230,18 +211,18 @@
       <p id="talk-caption" class="talk-caption">Your clone is ready.</p>
       <span class="watermark">TwinVisit</span>
     </div>
-    <p class="fine">Your clone speaks the language you pick below — or, on Auto, the language it detects in what you type — using this device's voice for that language, at this clone's pitch and speed settings — not your own cloned voice yet. Which voices are available depends on your device; if no voice matches the language, the device's default voice is used with the language still set. Speaking in your own cloned voice, in any language, arrives with the voice-cloning step.</p>
+    <p class="fine">Your clone speaks with this device's voice for that language — not your own cloned voice yet. Which voices exist depends on your device. Your own cloned voice arrives with the voice-cloning step.</p>
     <label>Language
       <select id="talk-language"></select>
     </label>
     <label>Say this
       <input id="talk-text" type="text" placeholder="Type anything, your clone will say it" maxlength="500">
     </label>
-    <button id="talk-say" class="btn primary wide">Say it</button>
+    <button id="talk-say" class="btn primary wide big">Say it</button>
     <p id="talk-error" class="error"></p>
-    <div class="card">
-      <h2>Say it in another language</h2>
-      <p class="fine">Type a line in your language, pick the language your clone should say it in, and translate. Translation happens on this device only, when this browser offers its built-in on-device translator — nothing is sent to any translation service. When the browser has no on-device translator, your line is spoken exactly as typed, and the note below says so.</p>
+    <details class="card">
+      <summary>Say it in another language</summary>
+      <p class="fine">Translation happens on this device only — nothing is sent anywhere. If this browser cannot translate, your line is spoken exactly as typed, and the note below says so.</p>
       <label>Your line
         <input id="tr-text" type="text" placeholder="Type in your language" maxlength="500">
       </label>
@@ -251,10 +232,10 @@
       <button id="tr-say" class="btn wide">Translate &amp; say it</button>
       <p id="tr-note" class="fine"></p>
       <p id="tr-error" class="error"></p>
-    </div>
-    <div class="card">
-      <h2>Connection mode</h2>
-      <p class="fine">How much picture this device uses. Full shows the clone stage as usual; Light keeps a still animated picture and drops the motion; Voice only hides the picture and speaks. Your last choice is remembered on this device only — it is a picture preference, never your sign-in.</p>
+    </details>
+    <details class="card">
+      <summary>Picture &amp; connection</summary>
+      <p class="fine">Full shows the clone, Light keeps a still picture, Voice only hides it. Remembered on this device only.</p>
       <label>Mode
         <select id="conn-mode-talk">
           <option value="full">Full — clone stage</option>
@@ -263,17 +244,17 @@
         </select>
       </label>
       <p id="conn-mode-talk-note" class="fine"></p>
-    </div>
-    <div class="card">
-      <h2>Ask my clone</h2>
-      <p>Ask a question and your clone answers from the Q&amp;A memories you saved for it — in the language saved with that answer. If nothing saved matches, it says so honestly.</p>
+    </details>
+    <details class="card">
+      <summary>Ask my clone</summary>
+      <p class="fine">Your clone answers from the memories you saved. If nothing matches, it says so honestly.</p>
       <label>Question
         <input id="ask-text" type="text" placeholder="What do you always say about family?" maxlength="500">
       </label>
       <button id="ask-btn" class="btn wide">Ask</button>
       <p id="ask-answer" class="talk-caption"></p>
       <p id="ask-error" class="error"></p>
-    </div>
+    </details>
     <h2>History</h2>
     <ul id="talk-history" class="list"></ul>
     <button id="talk-export" class="btn">Export lines as text</button>
@@ -281,17 +262,27 @@
 
   <!-- My Clones -->
   <section id="view-clones" class="view hidden">
-    <h1>My Clones</h1>
+    <h1>My clones</h1>
     <ul id="clone-list" class="list"></ul>
-    <button class="btn primary" data-go="create">Create a clone</button>
+    <button class="btn primary" data-go="create">＋ New clone</button>
 
     <div id="clone-detail" class="card hidden">
       <h2 id="detail-title">Clone</h2>
-      <label class="checkbox"><input id="detail-share" type="checkbox"> Share this clone's saved Q&amp;A and stories with my circle (off by default — only people you accepted can read them, and only while this is on)</label>
+      <h2>Voice &amp; look</h2>
+      <label>Look
+        <select id="detail-look">
+          <option>Violet Beam</option><option>Golden Stage</option>
+          <option>Ocean Glow</option><option>Rose Spotlight</option>
+        </select>
+      </label>
+      <label>Pitch <input id="detail-pitch" type="range" min="0.5" max="2" step="0.1" value="1"></label>
+      <label>Speed <input id="detail-speed" type="range" min="0.5" max="2" step="0.1" value="1"></label>
+      <p id="detail-settings-note" class="fine"></p>
+      <label class="checkbox"><input id="detail-share" type="checkbox"> Share this clone's saved Q&amp;A and stories with my circle (off unless you turn it on)</label>
       <p id="detail-error" class="error"></p>
 
       <h2>Memory</h2>
-      <p class="fine">What you save here is how your clone learns to talk like you: your stories, your answers, the phrases you actually use. Private to you unless you turn sharing on above — and sharing only ever covers Q&amp;A and stories.</p>
+      <p class="fine">Stories and answers your clone can use. Private unless you turn sharing on above.</p>
       <label>Kind
         <select id="mem-kind">
           <option value="story">Story</option>
@@ -315,7 +306,7 @@
       <ul id="mem-list" class="list"></ul>
 
       <h2>Time Capsule</h2>
-      <p class="fine">A message from this clone, for someone in your circle, that appears in their in-app "For you" inbox when its time arrives. In this version capsules are delivered inside the app only — nothing is emailed or pushed to their phone.</p>
+      <p class="fine">A message for someone in your circle, delivered in the app when its time arrives. Nothing is emailed.</p>
       <label>For
         <select id="cap-recipient"></select>
       </label>
@@ -335,7 +326,7 @@
       <ul id="cap-list" class="list"></ul>
 
       <h2>Family safe-word</h2>
-      <p class="fine">One safe-word for this clone, shared with your family outside the app. A person in your circle must type it before they can talk with this clone. It is a shared family secret check — the word itself is never stored, only a strong hash of it, the same treatment as your password. Changing or removing it needs your account password. A new safe-word must be at least 8 characters.</p>
+      <p class="fine">A family secret word (8+ characters). Your circle must type it before talking with this clone. Only a hash is stored, never the word.</p>
       <p id="safeword-state" class="fine"></p>
       <label>Safe-word <input id="safeword-word" type="text" maxlength="80"></label>
       <label>Your account password <input id="safeword-password" type="password" autocomplete="current-password"></label>
@@ -348,7 +339,7 @@
 
     <div class="card">
       <h2>Your data</h2>
-      <p>Deleting your account removes your account, all your clones, all talk lines, your session, and every stored voice sample file. This cannot be undone.</p>
+      <p>Deleting your account removes everything. This cannot be undone.</p>
       <div class="row">
         <button class="btn small" data-go="privacy">Privacy notice</button>
         <button id="delete-account-btn" class="btn small">Delete my account</button>
@@ -360,10 +351,10 @@
   <!-- Live Talk -->
   <section id="view-live" class="view hidden">
     <h1>Live Talk</h1>
-    <p class="lede">A room for you and one person from your circle, with your clone on screen. Stated plainly: this room carries text — lines, moods, reactions, captions — between your two browsers by polling. Each device speaks the clone's lines out loud with its own device speech, adjusted to the clone's pitch and speed settings — not a cloned voice yet, and not a streamed video call. Camera pictures (your mirror view, your guest's own preview) are shown on each person's own device only and are never uploaded.</p>
+    <p class="lede">Your clone, live with one person from your circle. It speaks with a device voice — not your cloned voice yet — and camera pictures stay on each device, never uploaded. This is not a streamed video call.</p>
 
     <div id="live-setup" class="card">
-      <h2>Start a room (clone owners)</h2>
+      <h2>Start a room</h2>
       <label>Clone
         <select id="live-clone-select"></select>
       </label>
@@ -371,12 +362,12 @@
         <select id="live-guest-select"></select>
       </label>
       <div class="card">
-        <h2>First-time lobby check</h2>
-        <p class="fine">Before the first room between a guest and a clone, both sides confirm once, on the record: you confirm this is your clone, and your guest confirms they understand they are talking with an AI twin. The clone's panel also carries a permanent "AI Twin" badge while the room runs.</p>
+        <h2>First time together?</h2>
+        <p class="fine">You both confirm once: this is your clone, and your guest knows they are talking with an AI twin. The clone always carries its "AI Twin" badge.</p>
         <p id="lobby-status" class="fine">Pick a clone and a guest to see the lobby status.</p>
         <button id="lobby-confirm" class="btn">Record my confirmation</button>
       </div>
-      <button id="room-create" class="btn primary wide">Open the room</button>
+      <button id="room-create" class="btn primary wide big">Open the room</button>
       <p id="live-error" class="error"></p>
       <h2>Rooms</h2>
       <ul id="room-list" class="list"></ul>
@@ -414,7 +405,7 @@
 
       <div id="room-owner-tools">
         <h2>Whisper Mode</h2>
-        <p class="fine">Type a line and your clone says it at once, in your guest's hearing — you stay off camera. Lines can mix languages: each part is spoken with its own language, and device voices vary by language.</p>
+        <p class="fine">Type a line — your clone says it at once. You stay off camera.</p>
         <label>Line for the clone
           <input id="whisper-text" type="text" maxlength="500" placeholder="Type what the clone should say">
         </label>
@@ -442,7 +433,7 @@
           <button id="guest-send" class="btn primary">Send</button>
           <button id="guest-talk-btn" class="btn">Hold to talk</button>
         </div>
-        <p class="fine">Hold "Hold to talk" while you speak to the person — the clone listens (nodding) on their side. Your words themselves travel as the typed message above; this room does not stream your voice.</p>
+        <p class="fine">Your words travel as the typed message above; this room does not stream your voice.</p>
         <h2>How are you feeling?</h2>
         <p class="fine">Tap a mood and the clone softens or brightens how it speaks, and answers out loud.</p>
         <div class="row" id="mood-row">
@@ -460,7 +451,7 @@
 
       <div>
         <h2>Show &amp; tell</h2>
-        <p class="fine">Show something on your side of the room: your rear camera or a photo from this device, displayed here on your own screen, with a caption the other side reads. The clone answers honestly — it can tell you are showing something, but it cannot make out what is in the picture. There is no machine vision in this room.</p>
+        <p class="fine">Show your camera or a photo on your own screen, with a caption. The clone cannot see the picture — there is no machine vision in this room.</p>
         <div class="pane">
           <video id="showtell-video" autoplay playsinline muted class="hidden"></video>
           <img id="showtell-img" class="hidden" alt="What you are showing">
@@ -483,9 +474,9 @@
       <button id="room-leave" class="btn ghost">Back to rooms</button>
     </div>
 
-    <div class="card">
-      <h2>Proactive check-ins</h2>
-      <p class="fine">A standing plan: on a weekday, at a local time, one of your clones checks in on a person in your circle with a message you wrote. Nothing is pushed or emailed — your due list below is the delivery. Tap a due check-in to open the capsule composer with the message filled in, and send it as a capsule or open a room.</p>
+    <details class="card">
+      <summary>Check-ins</summary>
+      <p class="fine">A weekly plan to check in on someone in your circle. Nothing is pushed or emailed — your due list here is the delivery.</p>
       <label>Clone
         <select id="ci-clone"></select>
       </label>
@@ -511,23 +502,23 @@
       <ul id="ci-due" class="list"></ul>
       <h2>All my check-ins</h2>
       <ul id="ci-list" class="list"></ul>
-    </div>
+    </details>
 
-    <div class="card">
-      <h2>Call summaries</h2>
-      <p class="fine">After a room ends, its summary lands here for the owner: how long it ran, how many lines were spoken, how many reactions, and who ended it. Summaries stay in the app — nothing is emailed.</p>
+    <details class="card">
+      <summary>Call summaries</summary>
+      <p class="fine">How long each room ran, lines, reactions, who ended it. Nothing is emailed.</p>
       <ul id="summary-list" class="list"></ul>
-    </div>
+    </details>
   </section>
 
   <!-- Connections -->
   <section id="view-connections" class="view hidden">
     <h1>My Circle</h1>
-    <p class="lede">Your clone only ever talks with people you chose. Send a request to one person by their exact account email — there is no search or browsing of other accounts — and they decide. Either side can remove a connection at any time, and removal stops all access at once.</p>
+    <p class="lede">Only people you chose can talk with your clone. Invite by their exact email — nobody is added without a yes.</p>
     <div class="card">
       <h2>Add a person</h2>
       <label>Their account email <input id="conn-email" type="email" autocomplete="off"></label>
-      <button id="conn-send" class="btn primary wide">Send connection request</button>
+      <button id="conn-send" class="btn primary wide big">Send request</button>
       <p id="conn-error" class="error"></p>
     </div>
     <div class="card">
@@ -540,23 +531,23 @@
       <h2>Sent by you</h2>
       <ul id="conn-outgoing" class="list"></ul>
     </div>
-    <div class="card">
-      <h2>Shared with you</h2>
-      <p class="fine">Clones in your circle whose owners chose to share their saved Q&amp;A and stories with you. If a clone has a family safe-word, type it to unlock asking — a correct word earns a pass for about 15 minutes.</p>
+    <details class="card">
+      <summary>Shared with you</summary>
+      <p class="fine">Clones your circle chose to share. A family safe-word unlocks asking for about 15 minutes.</p>
       <label>Circle member
         <select id="shared-owner"></select>
       </label>
       <button id="shared-load" class="btn">See their shared clones</button>
       <ul id="shared-list" class="list"></ul>
       <p id="shared-error" class="error"></p>
-    </div>
-    <div class="card">
-      <h2>For you — time capsules</h2>
-      <p class="fine">Capsules addressed to you appear here when their time arrives — never before. Opening this page marks them delivered to you.</p>
+    </details>
+    <details class="card">
+      <summary>For you — time capsules</summary>
+      <p class="fine">Capsules for you appear here when their time arrives — never before.</p>
       <button id="inbox-load" class="btn">Check my inbox</button>
       <ul id="inbox-list" class="list"></ul>
       <p id="inbox-error" class="error"></p>
-    </div>
+    </details>
   </section>
 
   <!-- Vault & settings -->
@@ -564,22 +555,22 @@
     <h1>Family Vault</h1>
     <div class="card">
       <h2>Privacy lock</h2>
-      <p>Your voice samples and memories are stored only in your account, and they are <strong>never used to train any model or system</strong> — not ours, not anyone's. Record your agreement to keep that lock on:</p>
+      <p>Your samples and memories are <strong>never used to train anything</strong>. Record your agreement to keep that lock on:</p>
       <p id="vault-state" class="fine"></p>
       <button id="vault-attest" class="btn primary">Record my attestation</button>
       <p id="vault-error" class="error"></p>
-      <p class="fine">Stated honestly: your data sits behind your account, protected by your password and the app's access checks. This app does not add its own extra encryption layer on top of that, and this page does not claim it does.</p>
+      <p class="fine">Honestly: your data is protected by your account and password. The app adds no extra encryption layer, and does not claim to.</p>
     </div>
     <div class="card">
       <h2>Export my vault</h2>
-      <p>Download everything that is yours — your clones, memories, time capsules and talk lines — as one JSON file. Only you can export your vault.</p>
+      <p>Download everything that is yours as one file.</p>
       <button id="vault-export" class="btn">Download my vault (JSON)</button>
       <p id="export-error" class="error"></p>
     </div>
     <div class="card">
       <h2>Safe-words</h2>
-      <p>Each clone can carry one family safe-word, set from that clone's page under My Clones. It is stored only as a strong hash, and a person in your circle must type it before talking with that clone.</p>
-      <button class="btn small" data-go="clones">Go to My Clones</button>
+      <p>Set a family safe-word from your clone's page under My clones.</p>
+      <button class="btn small" data-go="clones">Go to My clones</button>
     </div>
   </section>
 
@@ -621,13 +612,10 @@
 
 <nav id="bottom-nav" class="bottom-nav hidden">
   <button data-go="home">Home</button>
-  <button data-go="create">Create</button>
   <button data-go="mirror">Mirror</button>
   <button data-go="talk">Talk</button>
-  <button data-go="clones">My Clones</button>
   <button data-go="live">Live</button>
   <button data-go="connections">Circle</button>
-  <button data-go="settings">Vault</button>
 </nav>
 
 <script src="/vendor/mediapipe-pose/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk"></script>
