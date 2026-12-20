@@ -127,9 +127,22 @@ function show(view) {
     $("view-" + v).classList.toggle("hidden", v !== view);
   });
   window.scrollTo(0, 0);
+  /* Talk screens lock the page into a chat layout (stage top,
+     messages scroll, composer pinned bottom); every other view
+     scrolls as a normal page. */
+  document.body.classList.toggle("chat-view", view === "demo" || view === "chat");
+  document.body.classList.toggle(
+    "nav-visible", !$("bottom-nav").classList.contains("hidden"));
   document.querySelectorAll("#bottom-nav [data-go]").forEach((b) => {
     b.classList.toggle("active", b.dataset.go === view);
   });
+  if (view === "auth") {
+    /* Always land on the welcome screen, never a stale panel
+       (e.g. the sign-up code step left over after sign-out). */
+    $("auth-card").classList.add("hidden");
+    $("auth-welcome").classList.remove("hidden");
+    showAuthPanel("main");
+  }
   if (view === "home") loadClones().then(renderHome).catch(() => {});
   if (view === "create") prepareCreate();
   if (view === "clones") loadClones().then(renderCloneList);
@@ -247,6 +260,11 @@ $("auth-back").addEventListener("click", () => {
 
 $("auth-submit").addEventListener("click", async () => {
   $("auth-error").textContent = "";
+  if (state.authMode === "register" && !$("auth-age").checked) {
+    $("auth-error").textContent = "Please tick \u201CI am 18 or older\u201D to create your account.";
+    $("auth-age").focus();
+    return;
+  }
   try {
     const body = {
       email: $("auth-email").value,
@@ -1208,6 +1226,19 @@ function setChatMode(mode, statusText) {
   $("chat-status").textContent = statusText || labels[mode] || labels.idle;
 }
 
+/* Keep the newest message visible inside its own scroll region,
+   just above the pinned composer. Scrolling the page here is
+   what used to drag the stage away and strand the composer
+   mid-screen. */
+function scrollChatToEnd(listId) {
+  const list = $(listId);
+  const region = list.closest(".chat-scroll");
+  const last = list.lastElementChild;
+  if (!region || !last) return;
+  region.scrollTop +=
+    last.getBoundingClientRect().bottom - region.getBoundingClientRect().bottom + 10;
+}
+
 function chatBubble(text, mine) {
   const li = document.createElement("li");
   if (mine) li.className = "me";
@@ -1215,7 +1246,7 @@ function chatBubble(text, mine) {
   span.textContent = text;
   li.appendChild(span);
   $("chat-messages").appendChild(li);
-  li.scrollIntoView({ block: "end" });
+  scrollChatToEnd("chat-messages");
   return li;
 }
 
@@ -1548,7 +1579,7 @@ function demoBubble(text, mine) {
   span.textContent = text;
   li.appendChild(span);
   $("demo-messages").appendChild(li);
-  li.scrollIntoView({ block: "end" });
+  scrollChatToEnd("demo-messages");
 }
 
 async function demoSpeakReply(answer, startedAt) {
@@ -2810,6 +2841,21 @@ boot();
 document.addEventListener("focusin", (ev) => {
   if (ev.target.matches("input, textarea, select")) document.body.classList.add("kb-open");
 });
+/* Track the visual viewport so the chat layout shrinks with the
+   phone keyboard instead of hiding behind it (iOS Safari does
+   not resize dvh units for the keyboard). */
+function syncAppHeight() {
+  const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  document.documentElement.style.setProperty("--app-height", h + "px");
+  if (document.body.classList.contains("chat-view")) window.scrollTo(0, 0);
+}
+if (window.visualViewport) {
+  window.visualViewport.addEventListener("resize", syncAppHeight);
+}
+window.addEventListener("resize", syncAppHeight);
+window.addEventListener("orientationchange", syncAppHeight);
+syncAppHeight();
+
 document.addEventListener("focusout", (ev) => {
   if (ev.target.matches("input, textarea, select")) {
     setTimeout(() => {

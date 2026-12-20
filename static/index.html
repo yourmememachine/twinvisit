@@ -133,6 +133,7 @@
       <p id="demo-status" class="chat-status" aria-live="polite">Here with you</p>
       <span class="watermark">TwinVisit</span>
     </div>
+    <div class="chat-scroll" id="demo-scroll">
     <div class="row chat-tools">
       <button id="demo-camera-toggle" class="btn small" aria-pressed="false">Show my camera</button>
       <button id="demo-back" class="btn small ghost">Back</button>
@@ -140,13 +141,14 @@
     <p class="fine">This is a demo with a made-up person — nothing you type here is saved or sent anywhere. In the real app, this would be your own clone, made by you, only for people you choose. Maya speaks with a device voice, and your camera is off unless you turn it on.</p>
     <div id="demo-starters" class="chat-starters" aria-label="Ways to start"></div>
     <ul id="demo-messages" class="list chat-list"></ul>
+    <button id="demo-create" class="btn primary wide big">Create my clone</button>
+    <p class="fine center">Demo — a sample clone, not a real person. Your own clone takes about a minute to make.</p>
+    </div>
     <div class="row chat-input-row">
       <input id="demo-text" type="text" placeholder="Talk to Maya…" maxlength="500" aria-label="Message to Maya, the demo clone">
       <button id="demo-mic" class="btn hidden" aria-label="Speak instead of typing">🎤</button>
       <button id="demo-send" class="btn primary">Send</button>
     </div>
-    <button id="demo-create" class="btn primary wide big">Create my clone</button>
-    <p class="fine center">Demo — a sample clone, not a real person. Your own clone takes about a minute to make.</p>
   </section>
 
   <!-- Home -->
@@ -249,6 +251,7 @@
       <p id="chat-status" class="chat-status" aria-live="polite">Here with you</p>
       <span class="watermark">TwinVisit</span>
     </div>
+    <div class="chat-scroll" id="chat-scroll">
     <div class="row chat-tools">
       <button id="chat-camera-toggle" class="btn small" aria-pressed="false">Show my clone</button>
       <button id="chat-new" class="btn small">New talk</button>
@@ -259,17 +262,18 @@
     </label>
     <div id="chat-starters" class="chat-starters" aria-label="Ways to start"></div>
     <ul id="chat-messages" class="list chat-list"></ul>
-    <div class="row chat-input-row">
-      <input id="chat-text" type="text" placeholder="Talk to your clone…" maxlength="500" aria-label="Message to your clone">
-      <button id="chat-mic" class="btn hidden" aria-label="Speak instead of typing">🎤</button>
-      <button id="chat-send" class="btn primary">Send</button>
-    </div>
     <p id="chat-error" class="error" role="alert"></p>
     <details class="card" id="chat-past-card">
       <summary>Past talks</summary>
       <p class="fine">Your talks with your clone, saved in your account only. Tap one to read it again, or delete it.</p>
       <ul id="chat-past" class="list"></ul>
     </details>
+    </div>
+    <div class="row chat-input-row">
+      <input id="chat-text" type="text" placeholder="Talk to your clone…" maxlength="500" aria-label="Message to your clone">
+      <button id="chat-mic" class="btn hidden" aria-label="Speak instead of typing">🎤</button>
+      <button id="chat-send" class="btn primary">Send</button>
+    </div>
   </section>
 
   <!-- Mirror -->

@@ -84,3 +84,34 @@ def test_design_tokens_present():
                   "DM Sans", "DM Serif Display", "prefers-reduced-motion",
                   "safe-area-inset-bottom"):
         assert token in CSS, token
+
+
+def test_checkbox_tick_is_visible_and_age_gate_guarded():
+    # The global input reset strips the native checkbox box, so the
+    # stylesheet must draw the box and a visible tick when checked;
+    # without it the 18+ control toggles invisibly and looks dead.
+    assert "label.checkbox input:checked" in CSS
+    assert "label.checkbox input:checked::after" in CSS
+    # Registering without the tick says so plainly, client-side.
+    assert '$("auth-age").checked' in JS
+    assert "18 or older" in JS
+
+
+def test_talk_screens_are_pinned_chat_layout():
+    # Stage top, messages in their own scroll region, composer
+    # pinned by the flex column — never sticky over a scrolling
+    # page, which stranded the composer mid-screen.
+    for present in ('id="demo-scroll"', 'id="chat-scroll"'):
+        assert present in HTML, present
+    assert "body.chat-view" in CSS
+    assert ".chat-scroll" in CSS
+    assert "position: sticky" not in CSS.split(".chat-input-row")[1].split("}")[0]
+    assert "scrollChatToEnd" in JS
+    assert "visualViewport" in JS
+
+
+def test_auth_view_always_lands_on_welcome():
+    # Sign-out used to strand the user on the stale sign-up code
+    # panel; entering the auth view resets to the welcome screen.
+    assert 'if (view === "auth")' in JS
+    assert '$("auth-welcome").classList.remove("hidden")' in JS

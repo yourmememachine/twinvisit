@@ -222,9 +222,23 @@ label.checkbox {
   padding: 12px 0; margin: 4px 0; cursor: pointer; min-height: 48px;
 }
 label.checkbox input {
-  width: 24px; height: 24px; min-height: 24px; margin: 1px 0 0;
-  flex-shrink: 0; padding: 0; border-radius: 7px;
+  /* The global input reset removes the native box (appearance:
+     none), so the box and its tick are drawn here. Without this
+     the control toggles invisibly and looks broken when tapped. */
+  width: 26px; height: 26px; min-height: 26px; margin: 0;
+  flex-shrink: 0; padding: 0; border-radius: 8px;
+  appearance: none; -webkit-appearance: none;
+  background: transparent; border: 2px solid var(--sage);
+  cursor: pointer; position: relative;
+  transition: background 140ms ease, border-color 140ms ease;
 }
+label.checkbox input:checked { background: var(--gold); border-color: var(--gold); }
+label.checkbox input:checked::after {
+  content: "\2713"; position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  color: #102F30; font-size: 17px; font-weight: 700; line-height: 1;
+}
+label.checkbox input:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 audio { width: 100%; margin: 12px 0; }
 .tabs {
   display: flex; gap: 4px; margin-bottom: 16px;
@@ -288,7 +302,7 @@ audio { width: 100%; margin: 12px 0; }
   min-height: 340px;
   display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
 }
-#chat-stage, #demo-stage { height: 46dvh; min-height: 340px; max-height: 460px; }
+#chat-stage, #demo-stage { height: clamp(200px, 36dvh, 380px); min-height: 200px; }
 .stage-name {
   position: absolute; left: 16px; top: 14px; z-index: 3;
   font-size: 13px; font-weight: 600; color: var(--ivory);
@@ -362,7 +376,7 @@ audio { width: 100%; margin: 12px 0; }
 .talk-avatar .face-base { opacity: 1; }
 .talk-avatar .face-blink { animation: blink 4.8s ease-in-out infinite; }
 .talk-avatar.greeting .face-smile { opacity: 1; }
-#chat-stage .talk-avatar, #demo-stage .talk-avatar { --avatar-size: min(212px, 58vw); }
+#chat-stage .talk-avatar, #demo-stage .talk-avatar { --avatar-size: min(138px, 40vw); }
 @keyframes breathe {
   0%, 100% { transform: translateY(0) scale(1); }
   50% { transform: translateY(-2px) scale(1.012); }
@@ -418,8 +432,47 @@ audio { width: 100%; margin: 12px 0; }
 }
 
 /* ---------- chat ---------- */
+/* Talk screens are a real chat layout, never a scrolling page:
+   stage pinned at top, messages in their own scroll region,
+   composer pinned at the bottom. The page itself does not scroll
+   here, so the composer can never float mid-screen with new
+   messages rendering below it. --app-height tracks the visual
+   viewport (set in app.js) so the iOS keyboard shrinks the
+   layout instead of covering the composer. */
+body.chat-view {
+  height: var(--app-height, 100dvh);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+body.chat-view .topbar { flex: none; }
+body.chat-view main {
+  flex: 1; min-height: 0; width: 100%;
+  padding-top: 10px;
+  padding-bottom: calc(10px + var(--safe-bottom));
+}
+body.chat-view.nav-visible main {
+  padding-bottom: calc(var(--nav-height) + var(--safe-bottom) + 10px);
+}
+body.chat-view.kb-open main { padding-bottom: calc(8px + var(--safe-bottom)); }
+#view-demo:not(.hidden), #view-chat:not(.hidden) {
+  display: flex; flex-direction: column; height: 100%; min-height: 0;
+}
+#view-demo h1, #view-chat h1 { font-size: 24px; margin: 2px 0 6px; flex: none; }
+#view-demo .demo-label { flex: none; align-self: flex-start; }
+#chat-stage, #demo-stage { flex: none; margin: 8px 0; padding: 16px 16px 44px; }
+#chat-stage .talk-caption, #demo-stage .talk-caption { font-size: 15px; margin-top: 8px; }
+.chat-scroll {
+  flex: 1; min-height: 0; overflow-y: auto;
+  -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+  padding-bottom: 6px;
+}
 .chat-tools { margin: 4px 0 0; }
-.chat-starters { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+.chat-starters {
+  display: flex; flex-wrap: nowrap; gap: 8px; margin: 12px 0;
+  overflow-x: auto; -webkit-overflow-scrolling: touch;
+  padding-bottom: 4px; scrollbar-width: none;
+}
+.chat-starters::-webkit-scrollbar { display: none; }
+.chat-starters .chip { flex: none; white-space: nowrap; }
 .chat-starters .chip, .chip {
   min-height: 38px; padding: 8px 14px; border-radius: 20px;
   background: var(--nested); color: var(--ivory);
@@ -445,19 +498,25 @@ audio { width: 100%; margin: 12px 0; }
   background: var(--gold); color: #102F30; border-color: var(--gold);
 }
 .chat-input-row {
-  position: sticky; bottom: calc(var(--nav-height) + var(--safe-bottom) + 10px);
+  flex: none; margin: 8px 0 0;
   z-index: 10; align-items: stretch; gap: 8px;
   background: rgba(16, 47, 48, .92); padding: 8px;
   border: 1px solid var(--border-soft); border-radius: 22px;
   box-shadow: var(--shadow-float);
   backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
 }
-body.kb-open .chat-input-row { bottom: 10px; }
 .chat-input-row input {
   flex: 1; margin-top: 0; min-height: 52px; border: none; background: var(--card);
 }
 .chat-input-row .btn { min-height: 52px; border-radius: 16px; }
 #chat-past li { justify-content: space-between; }
+
+@media (max-height: 700px) {
+  #chat-stage, #demo-stage { height: clamp(150px, 30dvh, 240px); min-height: 150px; padding-bottom: 42px; }
+  #chat-stage .talk-avatar, #demo-stage .talk-avatar { --avatar-size: min(84px, 28vw); }
+  #chat-stage .talk-caption, #demo-stage .talk-caption { font-size: 14px; }
+  #view-demo h1, #view-chat h1 { font-size: 20px; }
+}
 
 /* ---------- home ---------- */
 .home-greeting { margin-bottom: 4px; }
