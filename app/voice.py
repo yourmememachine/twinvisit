@@ -111,6 +111,7 @@ def _provider_fingerprint(sample_path: str | None = None,
                  hashlib.sha256((ref_text or "").encode()).hexdigest()]
     else:
         parts = [which]
+    parts.append("aac-44k-v1")  # iPhone-safe delivery format
     return "\n".join(parts)
 
 
@@ -129,7 +130,7 @@ def cache_key(clone_id: int, text: str,
 
 
 def _cached_file(clone_id: int, key: str) -> Path | None:
-    for suffix in (".mp3", ".wav"):
+    for suffix in (".m4a", ".mp3", ".wav"):
         path = cache_dir() / f"clone{clone_id}-{key}{suffix}"
         if path.exists() and path.stat().st_size > 0:
             return path
@@ -384,6 +385,38 @@ def _prune_failed_jobs() -> None:
         _JOBS.pop(stale, None)
 
 
+def _transcode_aac(wav_path: Path) -> Path:
+    """WAV (22.05kHz from the clone worker) -> AAC m4a 44.1kHz.
+
+    iPhone Safari is unreliable with 22.05kHz WAV blobs; AAC in
+    an mp4 container is its native format. ffmpeg is free/local.
+    On any failure the WAV is kept (still playable elsewhere)."""
+    m4a = wav_path.with_suffix(".m4a")
+    tmp = wav_path.with_suffix(".m4a.tmp.m4a")
+    try:
+        proc = subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-i", str(wav_path),
+             "-ar", "44100", "-ac", "1", "-c:a", "aac",
+             "-b:a", "64k", "-movflags", "+faststart", str(tmp)],
+            timeout=60, stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE, text=True)
+        if proc.returncode != 0 or not tmp.exists() or tmp.stat().st_size == 0:
+            raise RuntimeError("ffmpeg failed")
+        os.replace(tmp, m4a)
+        wav_path.unlink(missing_ok=True)
+        return m4a
+    except Exception as exc:
+        logger.warning("aac transcode failed: %s", type(exc).__name__)
+        tmp.unlink(missing_ok=True)
+        return wav_path
+
+
+def _write_wav_as_aac(clone_id: int, key: str, audio: bytes) -> None:
+    wav = cache_dir() / f"clone{clone_id}-{key}.wav"
+    wav.write_bytes(audio)
+    _transcode_aac(wav)
+
+
 def _run_job(clone_id: int, key: str, text: str,
              sample_path: str | None, ref_text: str,
              lang: str = "en-US") -> None:
@@ -404,20 +437,22 @@ def _run_job_inner(clone_id: int, key: str, text: str,
             (cache_dir() / f"clone{clone_id}-{key}.mp3").write_bytes(audio)
         elif which == "cartesia":
             audio = _synth_cartesia(text)
-            (cache_dir() / f"clone{clone_id}-{key}.wav").write_bytes(audio)
+            _write_wav_as_aac(clone_id, key, audio)
         elif which == "gemini-tts":
             audio = _synth_gemini_tts(text)
-            (cache_dir() / f"clone{clone_id}-{key}.wav").write_bytes(audio)
+            _write_wav_as_aac(clone_id, key, audio)
         elif which == "groq-tts":
             audio = _synth_groq_tts(text)
-            (cache_dir() / f"clone{clone_id}-{key}.wav").write_bytes(audio)
+            _write_wav_as_aac(clone_id, key, audio)
         elif which == "clone-fast" and sample_path:
             out = cache_dir() / f"clone{clone_id}-{key}.wav"
             _synth_clone_fast(sample_path, text, lang, out)
+            _transcode_aac(out)
         elif which == "f5-local" and sample_path:
             out = cache_dir() / f"clone{clone_id}-{key}.wav"
             with _F5_SEMAPHORE:
                 _synth_f5(sample_path, ref_text, text, out)
+            _transcode_aac(out)
         else:
             raise RuntimeError("no voice provider")
         with _LOCK:

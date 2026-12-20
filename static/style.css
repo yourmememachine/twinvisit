@@ -899,3 +899,12 @@ body.clone-fullscreen #chat-caption{bottom:calc(252px + var(--kb,0px) + var(--sa
 body.clone-fullscreen #chat-status{bottom:calc(224px + var(--kb,0px) + var(--safe-bottom,0px))}
 body.clone-fullscreen #chat-stage .watermark{bottom:calc(224px + var(--kb,0px) + var(--safe-bottom,0px))}
 body.kb-open #bottom-nav{display:none !important}
+
+.chat-diag { position:absolute; left:16px; bottom:36px; z-index:3; margin:0;
+  font-size:11px; font-weight:600; color:var(--ivory);
+  background:rgba(16,47,48,.65); padding:3px 9px; border-radius:10px;
+  max-width:calc(100% - 32px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.chat-diag:empty { display:none; }
+body.clone-fullscreen #chat-diag { bottom:calc(252px + var(--safe-bottom, 0px)); }
+body.clone-fullscreen #chat-test-sound { position:fixed; left:16px; right:16px; z-index:10; width:auto;
+  bottom:calc(132px + var(--safe-bottom, 0px)); margin-top:0; }

@@ -1194,6 +1194,12 @@ function silentClip() {
   silentClipUrl = URL.createObjectURL(new Blob([bytes], { type: "audio/mpeg" }));
   return silentClipUrl;
 }
+/* On-screen audio diagnostics: owner screenshot shows the exact
+   play() result instead of silent failure. */
+function setDiag(msg) {
+  const el = $("chat-diag");
+  if (el) el.textContent = msg;
+}
 function primeSpeech() {
   if (!voiceOn) return;
   /* WebAudio unlock: resume + one silent buffer inside the tap. */
@@ -1228,7 +1234,9 @@ function primeSpeech() {
       }
       unlockedAudio.src = silentClip();
       const p = unlockedAudio.play();
-      if (p && p.catch) p.catch(() => {});
+      if (p && p.then) p.then(
+        () => setDiag("audio unlock: ok"),
+        (e) => setDiag("audio unlock error: " + (e && e.name || e)));
     }
   } catch (e) { /* element unlock is best-effort */ }
   if (!("speechSynthesis" in window)) return;
@@ -1660,13 +1668,22 @@ function playCloneAudio(url) {
       resolve();
     };
     chatState.cloneAudioResolve = done;
-    audio.onended = done;
-    audio.onerror = done;
+    audio.onended = () => { setDiag("audio: finished"); done(); };
+    audio.onplaying = () => setDiag("audio: playing");
+    audio.onerror = () => {
+      setDiag("audio error: code " + (audio.error ? audio.error.code : "?"));
+      done();
+    };
     audio.muted = false;
     audio.volume = 1;
     startAmplitudeMouth(audio);
     const played = audio.play();
-    if (played && played.catch) played.catch(() => {
+    if (played && played.then) played.then(
+      () => setDiag("audio: play() accepted"),
+      () => {});
+    if (played && played.catch) played.catch((err) => {
+      setDiag("play error: " + (err && err.name || err) +
+        " — tap Test sound / hear button");
       /* iOS refused outside a tap: keep the audio and offer a
          one-tap hear button instead of silent failure. */
       if (chatState.cloneAudio === audio) {
@@ -3954,6 +3971,34 @@ $("chat-hear").addEventListener("click", () => {
   }
   const clone = cloneById($("chat-clone-select").value);
   if (lastReply.chat) speakCloneLine(lastReply.chat, clone, null);
+});
+/* Test sound inside the tap: AAC tone through the same element,
+   then the clone says a line. Splits phone-speaker/silent-switch
+   problems from clone-voice problems in one tap. */
+$("chat-test-sound").addEventListener("click", async () => {
+  primeSpeech();
+  setDiag("test: playing tone…");
+  try {
+    const audio = unlockedAudio || new Audio();
+    unlockedAudio = audio;
+    audio.muted = false; audio.volume = 1; audio.playsInline = true;
+    audio.src = "/test-tone.m4a";
+    await audio.play();
+    setDiag("test tone: playing — hear it? check silent switch/volume");
+  } catch (e) {
+    setDiag("test tone error: " + (e && e.name || e));
+    return;
+  }
+  const clone = cloneById($("chat-clone-select").value);
+  if (clone && clone.has_voice_sample) {
+    setDiag("test: clone voice loading…");
+    try {
+      const url = await fetchClonedSentence(
+        "Hello, this is your clone. Can you hear me?", clone, "en-US");
+      if (url) { await playCloneAudio(url); }
+      else setDiag("test: clone voice not ready");
+    } catch (e) { setDiag("test clone error: " + (e && e.name || e)); }
+  }
 });
 function startCallTimer(which) {
   stopCallTimer();

@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TwinVisit">
-<link rel="stylesheet" href="/style.css?v=20">
+<link rel="stylesheet" href="/style.css?v=21">
 <link rel="preload" as="image" href="/avatar/maya.webp">
 <link rel="preload" as="image" href="/avatar/clone.webp">
 </head>
@@ -255,6 +255,7 @@
       <p id="chat-caption" class="talk-caption">Hi. It's nice to see you.</p>
       <p id="chat-hint" class="chat-hint hidden">Tap to interrupt</p>
       <p id="chat-status" class="chat-status" aria-live="polite">Here with you</p>
+      <p id="chat-diag" class="chat-diag" aria-live="polite"></p>
       <span class="watermark">TwinVisit</span>
     </div>
     <div class="chat-scroll" id="chat-scroll">
@@ -282,6 +283,7 @@
       <button id="chat-end" class="call-btn end"><span class="call-ico">📞</span><span>End call</span></button>
     </div>
     <button id="chat-hear" class="btn primary wide hidden">🔊 Tap to hear your clone's voice</button>
+    <button id="chat-test-sound" class="btn wide">🔊 Test sound</button>
     <div class="row chat-input-row">
       <input id="chat-text" type="text" placeholder="Talk to your clone…" maxlength="500" aria-label="Message to your clone">
       <button id="chat-mic" class="btn hidden" aria-label="Speak instead of typing">🎤</button>
@@ -770,6 +772,6 @@
 </nav>
 
 <script src="/vendor/mediapipe-pose/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk"></script>
-<script src="/app.js?v=20"></script>
+<script src="/app.js?v=21"></script>
 </body>
 </html>

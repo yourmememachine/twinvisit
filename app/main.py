@@ -3052,7 +3052,8 @@ def voice_audio(clone_id: int, key: str,
         raise HTTPException(status_code=404, detail="Voice audio not ready")
     return FileResponse(
         path,
-        media_type="audio/mpeg" if path.suffix == ".mp3" else "audio/wav",
+        media_type={".m4a": "audio/mp4", ".mp3": "audio/mpeg"}.get(
+            path.suffix, "audio/wav"),
         headers={"X-Content-Type-Options": "nosniff",
                  "Content-Disposition": "inline"})
 
