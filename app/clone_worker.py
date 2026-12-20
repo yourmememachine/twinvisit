@@ -179,6 +179,10 @@ def warmup() -> None:
     """Load converter + every base voice + source embeddings up
     front, so the first real sentence is already fast."""
     converter()
+    # Maya's female demo voices too: first demo sentence must not
+    # pay the model-load cost (it did — seconds of silence).
+    for lang in DEMO_VOICES:
+        piper_voice(lang, demo=True)
     for lang in PIPER_VOICES:
         base, voice = piper_voice(lang)
         tmp = f"data/voice-cache/warmup-{base}.wav"

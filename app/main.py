@@ -378,6 +378,8 @@ async def _lifespan(_app):
         )
     db.init_db()
     voice.warm_clone_worker()
+    voice.warm_demo_voice()
+    brain.warm_local_brain()
     # Retry any folder removals owed by deletions that could not
     # finish them (see _attempt_file_cleanups).
     _attempt_file_cleanups()
@@ -480,7 +482,12 @@ def _security_headers_for(path: str) -> tuple:
     shell reaches installed apps promptly."""
     if path.startswith("/api/"):
         return (("Cache-Control", "no-store"),) + _SECURITY_HEADERS
-    if path in ("/sw.js", "/manifest.webmanifest"):
+    if path in ("/sw.js", "/", "/index.html"):
+        # Never stored: a stale cached shell once kept an old
+        # voice/UI on the owner's iPhone for hours after the fix
+        # shipped. Versioned assets below revalidate.
+        return (("Cache-Control", "no-store"),) + _SECURITY_HEADERS
+    if path in ("/manifest.webmanifest", "/app.js", "/style.css"):
         return (("Cache-Control", "no-cache"),) + _SECURITY_HEADERS
     return _SECURITY_HEADERS
 
@@ -3192,6 +3199,17 @@ def voice_audio(clone_id: int, key: str,
                  "Accept-Ranges": "bytes"})
 
 
+SHELL_VERSION = 34
+
+
+@app.get("/api/version")
+def shell_version():
+    """Shell version the server is serving; the page compares it
+    with its own and auto-reloads once when they differ, so no
+    phone stays stuck on a stale cached shell."""
+    return {"shell": SHELL_VERSION}
+
+
 @app.post("/api/demo/voice")
 def demo_voice(body: VoiceReplyBody, request: Request):
     """Maya demo speaks with a server-generated base voice (no
@@ -3406,6 +3424,13 @@ def demo_chat(body: DemoChatBody, request: Request):
         answer = (f"Hello{', ' + name if name else ''}! Lovely to "
                   "see you. Ask me anything — news, prices, advice, "
                   "in any language.")
+    elif q in ("tell me a joke", "joke", "make me laugh"):
+        answer = ("Why did the phone go to the doctor? It had too "
+                  "many bugs! Your turn — ask me anything.")
+    elif q in ("who are you", "what are you", "your name"):
+        answer = ("I'm Maya, the TwinVisit demo sample clone — a "
+                  "made-up person so you can try talking to a twin "
+                  "before creating your own.")
     elif q in ("thanks", "thank you", "bye", "goodbye"):
         answer = "Any time! I am here whenever you want to talk."
     if not answer:
@@ -3424,8 +3449,22 @@ def demo_chat(body: DemoChatBody, request: Request):
     if not answer and brain.configured():
         answer = brain.answer("Maya", lines, body.question,
                               summary=mem["summary"], demo=True,
-                              local_timeout=10)
+                              local_timeout=8)
         source = "brain" if answer else source
+    if answer:
+        # Start Maya's first sentence now, in the background: by
+        # the time the page asks for voice it is ready or nearly,
+        # instead of generation starting after the text arrives.
+        import re as _re
+        import threading as _th
+        first = _re.split(r"(?<=[.!?])\s+", answer.strip())[0][:300]
+        if len(first) > 70:  # clause streaming, matches frontend
+            m = _re.match(r"^(.{25,}?[,;:])\s+(.+)$", first)
+            if m:
+                first = m.group(1)
+        _th.Thread(target=lambda: voice.request_demo_voice(
+            first, lang=languages.detect(body.question)),
+            daemon=True).start()
     seconds = billing.estimate_talk_seconds(answer or body.question)
     remaining = allow["remaining"]
     if allow["guest"]:

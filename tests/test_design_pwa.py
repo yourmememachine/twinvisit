@@ -66,7 +66,7 @@ def test_service_worker_caches_shell_only_never_api():
     shell = SW[SW.index("SHELL_FILES"):SW.index("];", SW.index("SHELL_FILES"))]
     assert "/api/" not in shell
     assert "/index.html" in shell and "/style.css" in shell and "/app.js" in shell
-    assert 'navigator.serviceWorker.register("/sw.js")' in JS
+    assert 'navigator.serviceWorker.register("/sw.js"' in JS
 
 
 def test_fonts_self_hosted_no_external_requests():

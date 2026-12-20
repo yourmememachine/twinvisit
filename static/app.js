@@ -2013,7 +2013,7 @@ function primeSpeech() {
   /* iOS: play-and-record session keeps media volume and ignores
      the silent switch for call audio. */
   try {
-    if (navigator.audioSession) navigator.audioSession.type = "play-and-record";
+    if (navigator.audioSession) navigator.audioSession.type = "playback";
   } catch (e) { /* older iOS */ }
   /* WebAudio unlock: resume + one silent buffer inside the tap. */
   try {
@@ -2025,6 +2025,35 @@ function primeSpeech() {
       src.buffer = audioCtx.createBuffer(1, 1, 22050);
       src.connect(audioCtx.destination);
       src.start(0);
+      // Persistent sink, built synchronously in the tap: later
+      // async replies route through it at media volume, ignoring
+      // the silent switch (direct destination does not).
+      // Silent keepalive: a constant near-zero source stops iOS
+      // suspending the context between sentences.
+      if (!audioCtx._keepalive) {
+        const keep = audioCtx.createConstantSource();
+        const gain = audioCtx.createGain();
+        gain.gain.value = 0.0001;
+        keep.connect(gain); gain.connect(audioCtx.destination);
+        keep.start();
+        audioCtx._keepalive = keep;
+        audioCtx.addEventListener("statechange", () => {
+          if (audioCtx.state === "suspended" ||
+              audioCtx.state === "interrupted")
+            audioCtx.resume().catch(() => {});
+        });
+      }
+      if (!streamSink && audioCtx.createMediaStreamDestination) {
+        const dest = audioCtx.createMediaStreamDestination();
+        const el = new Audio();
+        el.playsInline = true;
+        el.muted = false;
+        el.volume = 1;
+        el.srcObject = dest.stream;
+        streamSink = { dest, el };
+        const p = el.play();
+        if (p && p.catch) p.catch(() => {});
+      }
     }
   } catch (e) { /* no WebAudio: speech path below still tries */ }
   /* Reusable <audio> unlock for cloned-voice playback: iOS only
@@ -2519,6 +2548,19 @@ async function playCloneAudio(bytes) {
       if (!routed) analyser.connect(audioCtx.destination);
       chatState.cloneSource = source;
       chatState.cloneAudioResolve = resolve;
+      // Stall detection: if ended never fires (iOS route wedge),
+      // resolve so the sentence loop falls through instead of
+      // hanging silent forever.
+      setTimeout(() => {
+        if (chatState.cloneSource === source) {
+          setDiag("audio stall: watchdog released");
+          try { source.stop(); } catch (e) {}
+          chatState.cloneSource = null;
+          chatState.cloneAudioResolve = null;
+          stopAmplitudeMouth();
+          resolve();
+        }
+      }, (buffer.duration + 3) * 1000);
       source.onended = () => {
         setDiag("audio: finished (webaudio)");
         if (chatState.cloneSource === source) {
@@ -2594,6 +2636,8 @@ async function playCloneAudio(bytes) {
    playing element drives the mouth pulse + head sway by real
    amplitude, so the face moves with the voice, not a timer. */
 let amplitudeRaf = null;
+let mouthLevelSmooth = 0;
+let mouthOpenState = false;
 function startAmplitudeMouth(analyser) {
   stopAmplitudeMouth();
   if (!analyser) return;
@@ -2608,10 +2652,16 @@ function startAmplitudeMouth(analyser) {
         const v = (data[i] - 128) / 128;
         sum += v * v;
       }
-      const level = Math.min(1, Math.sqrt(sum / data.length) * 3.2);
+      const raw = Math.min(1, Math.sqrt(sum / data.length) * 3.2);
+      // Hysteresis + smoothing: mouth opens fast, closes slow,
+      // never flickers on formant dips between syllables.
+      mouthLevelSmooth += (raw - mouthLevelSmooth) *
+        (raw > mouthLevelSmooth ? 0.55 : 0.22);
+      const level = mouthLevelSmooth;
       document.documentElement.style.setProperty(
         "--mouth-level", level.toFixed(3));
-      const open = level > 0.12;
+      const open = mouthOpenState ? level > 0.07 : level > 0.14;
+      mouthOpenState = open;
       if (video) video.classList.toggle("mouth-open", open);
       if (avatar) avatar.classList.toggle("mouth-pulse", open);
       amplitudeRaf = requestAnimationFrame(tick);
@@ -2717,6 +2767,21 @@ function chatBubble(text, mine) {
 function splitSentences(text) {
   const parts = text.match(/[^.!?…]+[.!?…]+["')\]]*\s*|[^.!?…]+$/g) || [text];
   return parts.map((p) => p.trim()).filter(Boolean);
+}
+/* Clause streaming: a long first sentence is flushed at its first
+   comma/semicolon so TTS starts on a short chunk instead of
+   generating the whole sentence before any sound. Server prefetch
+   uses the identical rule, so the cache key matches. */
+function splitClauses(text) {
+  const out = [];
+  for (const sentence of splitSentences(text)) {
+    if (sentence.length > 70) {
+      const m = sentence.match(/^(.{25,}?[,;:])\s+(.+)$/);
+      if (m) { out.push(m[1], m[2]); continue; }
+    }
+    out.push(sentence);
+  }
+  return out;
 }
 
 const chatSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -3169,7 +3234,7 @@ async function chatSpeakReply(answer, clone, language, startedAt) {
   /* Request the cloned voice at once, before the human pause:
      a stray stage tap during the pause must never stop the
      voice request from firing. */
-  const sentences = splitSentences(answer);
+  const sentences = splitClauses(answer);
   let prefetched = clone.has_voice_sample && sentences.length
     ? fetchClonedSentence(sentences[0], clone, language).catch(() => null)
     : null;
@@ -3714,19 +3779,21 @@ async function fetchDemoSentence(sentence, lang) {
   return null;
 }
 
+let demoFillerBytes = null;
+function prefetchDemoFiller(lang) {
+  if (demoFillerBytes) return;
+  fetchDemoSentence("Hmm.", lang || "en-US")
+    .then((b) => { if (b) demoFillerBytes = b; }).catch(() => {});
+}
 async function demoSpeakReply(answer, startedAt, lang) {
   lastReply.demo = answer;
   setEmotion("demo", ["sad", "concerned"].includes(userEmotion.demo) ? userEmotion.demo : (emotionFor(answer) !== "neutral" ? emotionFor(answer) : userEmotion.demo));
   const token = ++demoState.speakToken;
   setDemoMode("thinking");
-  const pause = 400 + Math.random() * 300;
-  const elapsed = Date.now() - startedAt;
-  if (elapsed < pause) await chatSleep(pause - elapsed);
   if (token !== demoState.speakToken) return;
-  const sentences = splitSentences(answer);
+  const sentences = splitClauses(answer);
   let prefetched = sentences.length && voiceOn
     ? fetchDemoSentence(sentences[0], lang).catch(() => null) : null;
-  await chatSleep(240); // expression reacts before the voice starts
   if (token !== demoState.speakToken) return;
   setDemoMode("speaking");
   for (let i = 0; i < sentences.length; i++) {
@@ -3742,13 +3809,13 @@ async function demoSpeakReply(answer, startedAt, lang) {
     let bytes = null;
     const fillerTimer = setTimeout(async () => {
       if (token !== demoState.speakToken || bytes) return;
-      setDemoMode("thinking");
-      const filler = await fetchDemoSentence("Hmm.", lang);
+      const filler = demoFillerBytes ||
+        await fetchDemoSentence("Hmm.", lang);
       if (filler && token === demoState.speakToken && !bytes) {
         setDemoMode("speaking");
         await playCloneAudio(filler);
       }
-    }, 1300);
+    }, 600);
     try { bytes = current ? await current : null; } catch (e) { bytes = null; }
     clearTimeout(fillerTimer);
     if (token !== demoState.speakToken) return;
@@ -3764,13 +3831,17 @@ async function demoSpeakReply(answer, startedAt, lang) {
       }, 90);
       try { await playCloneAudio(bytes); } finally { clearInterval(mouth); clearMouthPulse("demo-avatar"); }
     } else if (voiceOn) {
-      setDemoMode("speaking");
-      $("demo-status").textContent = "Speaking in backup voice…";
-      await speakCloneLine(sentence, DEMO_CLONE, "en-US", emotionTuning("demo"), {
-        onBlocked: () => showHearButton("demo"),
-        onStarted: () => hideHearButton("demo"),
-        onBoundary: (w) => pulseMouth("demo-avatar", w),
-      });
+      // Never device speech for Maya: it is a male voice on the
+      // owner's iPhone. Retry the female server voice once, then
+      // tap-to-hear — honest silence beats the wrong voice.
+      const retry = await fetchDemoSentence(sentence, lang)
+        .catch(() => null);
+      if (retry && token === demoState.speakToken) {
+        setDemoMode("speaking");
+        await playCloneAudio(retry);
+      } else if (token === demoState.speakToken) {
+        showHearButton("demo");
+      }
     }
     if (token !== demoState.speakToken) return;
     await chatSleep(140);
@@ -3804,6 +3875,23 @@ function demoSend(textOverride) {
   const lang = /[\u0900-\uFFFF]/.test(text) ? detectLanguage(text) : picked;
   learnFromDemoText(text, lang);
   setDemoMode("thinking");
+  // Instant acknowledgement in Maya's own voice (<300ms: the
+  // clip is prefetched and cached) while the brain answers —
+  // silence after send is what made her feel slow.
+  if (voiceOn && demoFillerBytes) {
+    const fillerToken = demoState.speakToken;
+    setTimeout(() => {
+      if (demoState.mode === "thinking" &&
+          demoState.speakToken === fillerToken) {
+        setDemoMode("speaking");
+        playCloneAudio(demoFillerBytes).then(() => {
+          if (demoState.mode === "speaking" &&
+              demoState.speakToken === fillerToken)
+            setDemoMode("thinking");
+        });
+      }
+    }, 250);
+  }
   (async () => {
     let answer = null, answerLang = lang;
     try {
@@ -3915,6 +4003,7 @@ if (SpeechRec) {
 
 $("welcome-demo").addEventListener("click", async () => {
   primeSpeech(); // inside the tap: unlocks audio on iPhone Safari
+  prefetchDemoFiller("en-US");
   show("demo");
   const mem = await loadDemoMemory();
   $("demo-memory-indicator").textContent = "Memory on";
@@ -5472,11 +5561,48 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
+const SHELL_VERSION = 34;
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/sw.js").catch(() => { /* shell still works online */ });
+  window.addEventListener("load", async () => {
+    try {
+      const reg = await navigator.serviceWorker.register("/sw.js",
+        { updateViaCache: "none" });
+      reg.update().catch(() => {});
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) reg.update().catch(() => {});
+      });
+      // New shell took control: reload once so no phone stays on
+      // a stale cached UI/voice after an update ships.
+      let reloaded = false;
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (reloaded || sessionStorage.getItem("tv-shell-reloaded"))
+          return;
+        reloaded = true;
+        sessionStorage.setItem("tv-shell-reloaded", "1");
+        location.reload();
+      });
+    } catch (e) { /* shell still works online */ }
   });
 }
+/* Version guard: if the server shell moved on, clear caches and
+   reload once — the stale-shell trap that kept an old Maya on
+   the owner's iPhone. */
+(async () => {
+  try {
+    const res = await fetch("/api/version", { cache: "no-store" });
+    if (!res.ok) return;
+    const out = await res.json();
+    if (out.shell && out.shell !== SHELL_VERSION &&
+        !sessionStorage.getItem("tv-version-reloaded")) {
+      sessionStorage.setItem("tv-version-reloaded", "1");
+      if ("caches" in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      location.reload();
+    }
+  } catch (e) { /* offline: cached shell still opens */ }
+})();
 
 /* Install hint: shown only when the browser says the app can be
    installed, or on iOS where the steps are manual. Dismissing it

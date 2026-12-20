@@ -361,31 +361,81 @@ def _ask_groq(system: str, question: str) -> str | None:
     return text or None
 
 
-def _ask_local(system: str, question: str, timeout_cap: float = 0) -> str | None:
-    """Uncapped local fallback: small open model on this machine.
-    Slower and simpler than the free APIs, but it never hits a
-    daily cap, so the conversation never stops."""
+_LOCAL_WORKER = None
+_LOCAL_LOCK = threading.Lock()
+
+
+def _local_worker():
+    """Resident local-brain process, model loaded once. Restarted
+    transparently if it dies; killed and restarted on timeout so
+    one slow answer never wedges the queue."""
+    global _LOCAL_WORKER
+    if _LOCAL_WORKER is not None and _LOCAL_WORKER.poll() is None:
+        return _LOCAL_WORKER
     import subprocess
+    from pathlib import Path
     python = os.environ.get(
         "TWINVISIT_LOCAL_BRAIN_PYTHON",
-        str(__import__("pathlib").Path.home()
-            / "workspace/local-brain/venv/bin/python"))
+        str(Path.home() / "workspace/local-brain/venv/bin/python"))
     script = os.environ.get(
-        "TWINVISIT_LOCAL_BRAIN_SCRIPT",
-        str(__import__("pathlib").Path.home()
-            / "workspace/local-brain/run.py"))
+        "TWINVISIT_LOCAL_BRAIN_WORKER",
+        str(Path(__file__).with_name("local_brain_worker.py")))
+    proc = subprocess.Popen(
+        [python, script], stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        text=True)
+    ready = proc.stdout.readline()
+    if '"ready"' not in ready:
+        proc.kill()
+        raise RuntimeError("local brain worker failed to start")
+    _LOCAL_WORKER = proc
+    return proc
+
+
+def warm_local_brain() -> None:
+    """Load the local model at server boot, off the request path."""
+    if os.environ.get("TWINVISIT_LOCAL_BRAIN") != "1":
+        return
+    def _warm():
+        try:
+            with _LOCAL_LOCK:
+                _local_worker()
+        except Exception as exc:
+            logger.warning("local brain warmup failed: %s",
+                           type(exc).__name__)
+    threading.Thread(target=_warm, daemon=True).start()
+
+
+def _ask_local(system: str, question: str, timeout_cap: float = 0,
+               max_tokens: int = 64) -> str | None:
+    """Uncapped local fallback via the resident worker. Short
+    replies only: spoken answers, generated fast on CPU."""
     try:
         timeout = float(os.environ.get(
-            "TWINVISIT_LOCAL_BRAIN_TIMEOUT", "60"))
+            "TWINVISIT_LOCAL_BRAIN_TIMEOUT", "20"))
     except ValueError:
-        timeout = 60.0
+        timeout = 20.0
     if timeout <= 0:
-        timeout = 60.0
+        timeout = 20.0
     if timeout_cap:
         timeout = min(timeout, timeout_cap)
-    proc = subprocess.run([python, script, question], input=system,
-                          capture_output=True, text=True, timeout=timeout)
-    text = proc.stdout.strip()
+    with _LOCAL_LOCK:
+        proc = _local_worker()
+        proc.stdin.write(json.dumps({
+            "system": system, "question": question,
+            "max_tokens": max_tokens}) + "\n")
+        proc.stdin.flush()
+        # Bounded wait: a hung generation must not block every
+        # later question behind the lock forever.
+        import select
+        ready, _, _ = select.select([proc.stdout], [], [], timeout)
+        if not ready:
+            proc.kill()
+            globals()["_LOCAL_WORKER"] = None
+            raise TimeoutError("local brain timed out")
+        reply = proc.stdout.readline()
+    result = json.loads(reply) if reply else {}
+    text = (result.get("text") or "").strip()
     return text or None
 
 
@@ -407,8 +457,24 @@ def answer(clone_name: str, memories: list[str], question: str,
     if topic:
         return topic
     headlines = fetch_headlines() if is_news_question(question) else []
-    system = _persona_prompt(clone_name, memories[:40], headlines,
-                             history, summary, demo=demo)
+    if demo and which == "local":
+        # Small model, small prompt: the full persona prompt costs
+        # seconds of CPU prefill per question. Demo answers stay
+        # honest (sample clone, memory-only personal facts) in a
+        # fraction of the tokens.
+        mem = "; ".join(_sanitize_field(m, 200) for m in memories[:6])
+        heads = "; ".join(_sanitize_field(h, 160) for h in headlines[:3])
+        system = (
+            "You are Maya, the TwinVisit demo sample clone, not a "
+            "real person. Answer warmly in 2-3 short sentences, in "
+            "the language of the question. Personal facts only from: "
+            + (mem or "nothing saved yet")
+            + ". Never invent personal facts. "
+            + (("Today's headlines: " + heads) if heads else
+               "For today's events say you could not check."))
+    else:
+        system = _persona_prompt(clone_name, memories[:40], headlines,
+                                 history, summary, demo=demo)
     order = [which] + [p for p in ("gemini", "groq") if p != which]
     if os.environ.get("TWINVISIT_LOCAL_BRAIN") == "1" and "local" not in order:
         order.append("local")

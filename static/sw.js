@@ -3,12 +3,12 @@
    the installed app opens instantly and offline-of-network still
    shows its face. It never caches /api/ or any account data —
    those requests always go to the network, untouched. */
-const SHELL_CACHE = "twinvisit-shell-v33";
+const SHELL_CACHE = "twinvisit-shell-v34";
 const SHELL_FILES = [
   "/",
   "/index.html",
-  "/style.css?v=28",
-  "/app.js?v=28",
+  "/style.css?v=34",
+  "/app.js?v=34",
   "/test-tone.m4a",
   "/logo.webp",
   "/avatar/maya.webp",
@@ -70,7 +70,23 @@ self.addEventListener("fetch", (event) => {
     );
     return;
   }
-  // Shell assets: cache first, refresh in the background.
+  // Shell code (app.js/style.css/index): network first so an
+  // update ships the moment it deploys — cache-first here once
+  // kept a stale UI/voice on a phone for hours. Cache is only
+  // the offline fallback. Images/fonts stay cache-first.
+  const isShellCode = /\/(app\.js|style\.css|index\.html)$/.test(url.pathname);
+  if (isShellCode) {
+    event.respondWith(
+      fetch(event.request).then((res) => {
+        if (res && res.ok) {
+          const copy = res.clone();
+          caches.open(SHELL_CACHE).then((cache) => cache.put(event.request, copy));
+        }
+        return res;
+      }).catch(() => caches.match(event.request))
+    );
+    return;
+  }
   event.respondWith(
     caches.match(event.request).then((cached) => {
       const refresh = fetch(event.request).then((res) => {

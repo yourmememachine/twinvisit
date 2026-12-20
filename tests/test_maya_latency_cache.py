@@ -1,0 +1,59 @@
+"""Maya latency + stale-shell pins (owner: answers not instant,
+old male voice/dancing UI stuck on iPhone from cache)."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+ROOT = Path(__file__).resolve().parent.parent
+JS = (ROOT / "static" / "app.js").read_text()
+SW = (ROOT / "static" / "sw.js").read_text()
+CSS = (ROOT / "static" / "style.css").read_text()
+MAIN = (ROOT / "app" / "main.py").read_text()
+BRAIN = (ROOT / "app" / "brain.py").read_text()
+VOICE = (ROOT / "app" / "voice.py").read_text()
+WORKER = (ROOT / "app" / "clone_worker.py").read_text()
+
+
+def test_shell_v34_everywhere():
+    assert "twinvisit-shell-v34" in SW
+    assert "/app.js?v=34" in SW and "/style.css?v=34" in SW
+    assert "SHELL_VERSION = 34" in JS
+    assert "SHELL_VERSION = 34" in MAIN
+
+
+def test_no_stale_shell_trap():
+    # SW updates bypass HTTP cache, take control, page reloads once.
+    assert 'updateViaCache: "none"' in JS
+    assert "controllerchange" in JS
+    assert "/api/version" in JS and "/api/version" in MAIN
+    assert "skipWaiting" in SW and "clients.claim" in SW
+    # Shell code is network-first in the SW, never cache-first.
+    assert "isShellCode" in SW
+    # Origin tells caches to revalidate shell entry points.
+    assert '"/sw.js", "/manifest.webmanifest", "/", "/index.html"' in MAIN
+
+
+def test_instant_filler_prefetched_and_played_on_send():
+    assert "prefetchDemoFiller" in JS
+    assert "demoFillerBytes" in JS
+    # No artificial thinking pause before speaking an answer that
+    # already waited on the brain.
+    demo = JS[JS.index("async function demoSpeakReply"):JS.index("function interruptDemo")]
+    assert "const pause" not in demo
+
+
+def test_resident_local_brain_and_demo_voice_warm():
+    assert "_local_worker" in BRAIN and "warm_local_brain" in BRAIN
+    assert (ROOT / "app" / "local_brain_worker.py").is_file()
+    assert "warm_demo_voice" in VOICE
+    # Demo female voices load at worker warmup, not first sentence.
+    assert "for lang in DEMO_VOICES" in WORKER
+    assert '"en": "piper/en/en_US/amy/medium/en_US-amy-medium.onnx"' in WORKER
+    # First-sentence voice starts server-side with the answer.
+    assert "request_demo_voice" in MAIN.split("/api/demo/chat")[1][:4000]
+
+
+def test_motion_still_not_dancing():
+    assert "stillSway 7s" in CSS
+    assert "rotate(-.12deg)" in CSS

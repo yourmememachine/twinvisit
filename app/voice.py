@@ -111,7 +111,7 @@ def _provider_fingerprint(sample_path: str | None = None,
                  hashlib.sha256((ref_text or "").encode()).hexdigest()]
     else:
         parts = [which]
-    parts.append("aac-44k-v3-loudnorm")  # iPhone-safe delivery format
+    parts.append("aac-44k-v4-fastloud")  # iPhone-safe delivery format
     return "\n".join(parts)
 
 
@@ -396,7 +396,7 @@ def _transcode_aac(wav_path: Path) -> Path:
     try:
         proc = subprocess.run(
             ["ffmpeg", "-y", "-v", "error", "-i", str(wav_path),
-             "-af", "loudnorm=I=-18:TP=-1.5:LRA=11",
+             "-af", "volume=1.6,alimiter=limit=0.89",  # fast loudness; loudnorm cost ~1s/sentence
              "-ar", "44100", "-ac", "1", "-c:a", "aac",
              "-b:a", "64k", "-movflags", "+faststart", str(tmp)],
             timeout=60, stdout=subprocess.DEVNULL,
@@ -534,3 +534,19 @@ def request_demo_voice(text: str, lang: str = "en-US", emotion: str = "") -> dic
     no conversion. Cached like clone audio; public demo lines."""
     return request_voice(0, text, None, "demo-female-amy-v2", lang=lang, emotion=emotion,
                          wait_seconds=25 if provider() == "clone-fast" else 0)
+
+
+def warm_demo_voice() -> None:
+    """Pre-generate Maya's filler + greeting at boot so the first
+    tap answers instantly from cache (female amy voice)."""
+    if provider() != "clone-fast":
+        return
+    def _warm():
+        for text in ("Hmm.", "Hello! I'm Maya, a sample clone. "
+                     "Ask me something."):
+            try:
+                request_demo_voice(text, lang="en-US")
+            except Exception as exc:
+                logger.warning("demo voice warmup failed: %s",
+                               type(exc).__name__)
+    threading.Thread(target=_warm, daemon=True).start()
