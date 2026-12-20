@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS clones (
     speed REAL NOT NULL DEFAULT 1.0,
     voice_sample_path TEXT,
     voice_sample_name TEXT,
+    language TEXT NOT NULL DEFAULT 'en-US',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS talks (
@@ -322,6 +323,9 @@ _MIGRATIONS = {
         # The owner's guided 30-second recording (face + voice,
         # watermark burned in), stored per clone, owner-only.
         "clone_video_path": "TEXT",
+        # Language chosen for guided enrollment / the clone's
+        # home language (BCP-47, app/languages.py allowlist).
+        "language": "TEXT NOT NULL DEFAULT 'en-US'",
     },
     # Optional IANA timezone name alongside the fixed offset, so
     # delivery and due times can follow daylight saving in the

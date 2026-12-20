@@ -739,11 +739,21 @@ class ResetVerifyBody(BaseModel):
 class CloneBody(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     look: str = Field(default="Violet Beam", max_length=60)
+    # Guided-enrollment / home language (BCP-47 allowlist).
+    language: str = Field(default=languages.DEFAULT_LANGUAGE, max_length=20)
 
     @field_validator("name", "look")
     @classmethod
     def _clean(cls, v):
         return _require_non_blank(_clean_text(v, strip=True))
+
+    @field_validator("language")
+    @classmethod
+    def _clean_language(cls, v):
+        v = _clean_text(v, strip=True)
+        if not languages.is_allowed(v):
+            raise ValueError("Unsupported language")
+        return v
 
 
 class ClonePatch(BaseModel):
@@ -755,6 +765,17 @@ class ClonePatch(BaseModel):
     # with accepted connections. Off by default; memories are never
     # visible to anyone else while it is off.
     share_memory: bool | None = Field(default=None)
+    language: str | None = Field(default=None, max_length=20)
+
+    @field_validator("language")
+    @classmethod
+    def _clean_language(cls, v):
+        if v is None:
+            return v
+        v = _clean_text(v, strip=True)
+        if not languages.is_allowed(v):
+            raise ValueError("Unsupported language")
+        return v
 
     @field_validator("name", "look")
     @classmethod
@@ -2546,13 +2567,14 @@ def create_clone(body: CloneBody, request: Request, user: dict = Depends(auth.cu
         # count-then-insert pair raced under parallel requests and
         # let the per-account clone cap be exceeded.
         cur = conn.execute(
-            "INSERT INTO clones (user_id, name, look, consent_phrase) "
-            "SELECT ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM clones WHERE user_id = ?) < ?",
+            "INSERT INTO clones (user_id, name, look, consent_phrase, language) "
+            "SELECT ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM clones WHERE user_id = ?) < ?",
             (
                 user["id"],
                 body.name.strip(),
                 body.look.strip() or "Violet Beam",
                 phrase,
+                body.language,
                 user["id"],
                 limit,
             ),
@@ -2718,7 +2740,7 @@ def delete_clone(
     return {"ok": True}
 
 
-def _store_voice_sample(clone: dict, user: dict, client_key: str, data: bytes, suffix: str):
+def _store_voice_sample(clone: dict, user: dict, client_key: str, data: bytes, suffix: str, language: str = languages.DEFAULT_LANGUAGE):
     """The locked half of a voice-sample upload: quota check,
     atomic file write and the database update, under one lock so
     parallel uploads cannot each pass the quota check against
@@ -2778,10 +2800,10 @@ def _store_voice_sample(clone: dict, user: dict, client_key: str, data: bytes, s
             # later must not rewrite when consent was first given.
             conn.execute(
                 "UPDATE clones SET voice_sample_path = ?, voice_sample_name = ?, "
-                "status = 'active', "
+                "status = 'active', language = ?, "
                 "consent_confirmed_at = COALESCE(consent_confirmed_at, datetime('now')) "
                 "WHERE id = ?",
-                (str(target), target.name, clone_id),
+                (str(target), target.name, language, clone_id),
             )
             # The activation joins the consent ledger (append-only;
             # the phrase is recorded as its keyed hash only).
@@ -2833,6 +2855,7 @@ async def upload_voice_sample(
     file: UploadFile = File(...),
     phrase: str = Form(...),
     recorded_in_browser: bool = Form(False),
+    language: str = Form(languages.DEFAULT_LANGUAGE),
     user: dict = Depends(auth.current_user),
 ):
     """Save the consent-phrase voice sample for a clone.
@@ -2850,6 +2873,10 @@ async def upload_voice_sample(
     _rate("upload_user", str(user["id"]), 20, 3600)
     _rate("upload_ip", _client_key(request), 30, 3600)
     clone = _own_clone(clone_id, user)
+    # The read-aloud may be in any picker language; the sample is
+    # judged on voiced speech only, never on which language it is.
+    if not languages.is_allowed(language):
+        raise HTTPException(status_code=422, detail="Unsupported language")
     if not recorded_in_browser:
         raise HTTPException(
             status_code=422,
@@ -2897,7 +2924,7 @@ async def upload_voice_sample(
     # snapshot: a parallel first upload that landed meanwhile
     # already sent the notice.
     row, first_activation = await run_in_threadpool(
-        _store_voice_sample, clone, user, _client_key(request), bytes(data), suffix
+        _store_voice_sample, clone, user, _client_key(request), bytes(data), suffix, language
     )
     if first_activation:
         # The moment a clone first goes live is worth an email:
@@ -3124,9 +3151,15 @@ def voice_reply(clone_id: int, body: VoiceReplyBody, request: Request,
     polls; unavailable is said honestly."""
     _rate("voice_user", str(user["id"]), 300, 3600)
     clone = _own_clone(clone_id, user)
+    # Base-voice language: the reply's language when supported,
+    # else the clone's chosen home language. The owner's timbre
+    # embedding is language-agnostic, so a Hindi/Telugu/etc.
+    # enrollment sample recolours any supported base voice.
+    lang = body.language if languages.is_allowed(body.language) \
+        else (clone.get("language") or languages.DEFAULT_LANGUAGE)
     return voice.request_voice(
         clone_id, body.text, clone.get("voice_sample_path"),
-        clone["consent_phrase"], lang=body.language,
+        clone["consent_phrase"], lang=lang,
         wait_seconds=25 if voice.provider() == "clone-fast" else 0)
 
 

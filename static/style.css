@@ -925,3 +925,24 @@ body.clone-fullscreen .chat-clone-canvas{position:fixed;inset:0;width:100vw;heig
 #guide-progress-fill{height:100%;width:0;background:var(--gold);border-radius:3px;transition:width 300ms ease}
 .guide-hint{color:#F0C9A8;font-size:14px;min-height:20px;margin-top:8px}
 #record-retake{margin-top:10px}
+
+/* Language picker + copy-the-face cue (guided enrollment) */
+.record-language-row{display:flex;gap:14px;align-items:center;justify-content:space-between;margin:12px 0}
+.record-language-row label{flex:1}
+.record-language-row select{font-size:18px;padding:12px}
+.guide-cue-box{display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--gold);font-size:12px;font-weight:700;text-align:center;min-width:84px}
+.guide-cue-preview{width:76px;height:76px}
+.guide-cue{width:104px;height:104px;margin:0 auto 4px}
+.guide-cue-svg{width:100%;height:100%;display:block}
+.cue-face{fill:#F4EFE5;stroke:#D9B875;stroke-width:3}
+.cue-line{fill:none;stroke:#102F30;stroke-width:4;stroke-linecap:round}
+.cue-dot{fill:#102F30}
+.cue-eye-wide{fill:#fff;stroke:#102F30;stroke-width:3}
+.cue-mouth-open{fill:#7A3B2E;stroke:#102F30;stroke-width:3}
+.cue-teeth{fill:#fff;stroke:#102F30;stroke-width:3;stroke-linejoin:round}
+.cue-talk{transform-origin:60px 84px;animation:cueTalk .45s ease-in-out infinite alternate}
+@keyframes cueTalk{from{transform:scaleY(.55)}to{transform:scaleY(1.15)}}
+.cue-blink{animation:cueBlink 1.1s ease-in-out infinite}
+@keyframes cueBlink{0%,100%{opacity:.25}45%,60%{opacity:1}}
+.guide-banner[dir="rtl"] .guide-instruction,.guide-banner[dir="rtl"] .guide-hint{direction:rtl}
+#record-language-row[dir="rtl"]{flex-direction:row-reverse}

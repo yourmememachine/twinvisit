@@ -35,7 +35,9 @@ const state = {
    connection-mode picture preference (Full / Light / Voice only)
    is kept in local storage under its own key, CONN_MODE_KEY, so
    the setting survives a reload. It holds nothing but that one
-   word — no token, no account data, nothing personal. */
+   word — no token, no account data, nothing personal. The
+   guided-enrollment language choice is kept the same way, under
+   GUIDE_LANG_KEY: one language code, nothing personal. */
 const TOKEN_KEY = "twinvisit_token";
 
 function saveToken(token) {
@@ -664,6 +666,471 @@ function updateStageNames() {
   if (talk) $("talk-stage-name").textContent = talk.name;
 }
 
+/* ---------- guided enrollment: any language, copy the face ----------
+   The recording flow must work for someone who does not read
+   English: pick a language (native names, so the picker itself
+   needs no English), every prompt/hint/read-aloud line follows,
+   and each step shows a large drawn face to copy — the picture
+   alone is enough. Auto-detection (face-region change + mic
+   level) never depended on language. Choice persists on this
+   device and on the clone (clones.language). */
+const GUIDE_LANGUAGES = [
+  ["en-US", "English"], ["hi-IN", "हिन्दी"], ["te-IN", "తెలుగు"],
+  ["es-ES", "Español"], ["fr-FR", "Français"], ["ar-SA", "العربية"],
+  ["ur-PK", "اردو"], ["pa-IN", "ਪੰਜਾਬੀ"], ["ta-IN", "தமிழ்"],
+  ["bn-IN", "বাংলা"], ["pt-PT", "Português"], ["de-DE", "Deutsch"],
+];
+const GUIDE_RTL = new Set(["ar-SA", "ur-PK"]);
+const GUIDE_LANG_KEY = "twinvisit_guide_language";
+const GUIDE_I18N = {
+"en-US": { picker:"Your language", copy:"Copy this face", step:"Step",
+  neutral:"Look calmly at the camera. Breathe.",
+  read:["Read aloud: “Hello, it is really good to see you. I have been waiting to talk with you.”",
+        "Read aloud: “I am listening to you. Tell me everything, take your time, I am here.”",
+        "Read aloud: “I am proud of you, today and always. Whatever happens, we face it together.”",
+        "Read aloud: “That is a good one. You always know how to make me smile.”",
+        "Read aloud: “It is okay. Breathe. I am right here with you, and I am not going anywhere.”"],
+  smile:"Smile gently", happy:"Big happy smile — show your teeth",
+  surprised:"Look surprised", sad:"Look sad and gentle",
+  thinking:"Look thoughtful, like thinking", stern:"Look serious and stern",
+  blink:"Blink slowly, twice", done:"Done — perfect.",
+  show:"Show me…", hold:"Hold it… ✓",
+  light:"More light on your face, please", bright:"Too bright — soft light is best",
+  closer:"Move closer — fill the oval with your face",
+  straight:"Face the camera straight, centre your face in the oval",
+  hear:"I can hear you ✓ keep reading",
+  cant:"I can't hear you — read aloud, normal voice, closer to the phone",
+  noVoice:"I could not hear your voice. Read this aloud, normal voice:",
+  louder:"Louder, close to the phone — your exact voice needs clean speech",
+  follow:"Follow the instruction on your video. It moves by itself — or tap Stop.",
+  quick:"Quick mode — calm face + reading only (about 35 seconds)",
+  intro:"One guided recording (about a minute) does it all — your consent, your voice, and your real face and expressions. Copy each face, read in your language; it stops by itself.",
+  checking:"Checking your recording…",
+  silence:"That recording is mostly silence, so your clone cannot learn your exact voice from it. Starting again automatically — read aloud in your normal voice, close to the phone.",
+  good:"Good recording — your voice came through clearly. Play it back, or record again — then tick each box below.",
+  recorded:"Recorded. Play it back, or record again — then tick each box below.",
+  tooDark:"It looks too dark — face a window or a lamp so your clone can learn your face. You can still record.",
+  tooBright:"It looks very bright — soft light on your face works best. You can still record." },
+"hi-IN": { picker:"आपकी भाषा", copy:"ऐसा चेहरा बनाइए", step:"चरण",
+  neutral:"शांति से कैमरे की ओर देखिए। साँस लीजिए।",
+  read:["ज़ोर से पढ़िए: “नमस्ते, आपको देखकर सच में बहुत अच्छा लगा। मैं आपसे बात करने का इंतज़ार कर रहा था।”",
+        "ज़ोर से पढ़िए: “मैं आपकी बात सुन रहा हूँ। सब कुछ बताइए, आराम से, मैं यहीं हूँ।”",
+        "ज़ोर से पढ़िए: “मुझे आप पर गर्व है, आज भी और हमेशा भी। जो भी हो, हम साथ मिलकर सामना करेंगे।”",
+        "ज़ोर से पढ़िए: “यह तो बहुत मज़ेदार है। आप हमेशा मुझे हँसा देते हैं।”",
+        "ज़ोर से पढ़िए: “कोई बात नहीं। साँस लीजिए। मैं ठीक आपके पास हूँ, और कहीं नहीं जा रहा।”"],
+  smile:"हल्की मुस्कान दीजिए", happy:"बड़ी खुशी वाली मुस्कान — दाँत दिखाइए",
+  surprised:"हैरान दिखिए", sad:"उदास और कोमल दिखिए",
+  thinking:"सोचते हुए जैसा चेहरा बनाइए", stern:"गंभीर और सख़्त दिखिए",
+  blink:"धीरे-धीरे दो बार पलक झपकाइए", done:"हो गया — बहुत बढ़िया।",
+  show:"दिखाइए…", hold:"ऐसे ही रखिए… ✓",
+  light:"चेहरे पर थोड़ी और रोशनी चाहिए", bright:"बहुत तेज़ रोशनी है — हल्की रोशनी सबसे अच्छी है",
+  closer:"पास आइए — अंडाकार में अपना चेहरा भरिए",
+  straight:"कैमरे की ओर सीधा देखिए, चेहरा अंडाकार के बीच में रखिए",
+  hear:"आपकी आवाज़ आ रही है ✓ पढ़ते रहिए",
+  cant:"आवाज़ नहीं आ रही — सामान्य आवाज़ में ज़ोर से पढ़िए, फ़ोन के पास",
+  noVoice:"आपकी आवाज़ सुनाई नहीं दी। इसे सामान्य आवाज़ में ज़ोर से पढ़िए:",
+  louder:"और ज़ोर से, फ़ोन के पास — आपकी असली आवाज़ के लिए साफ़ बोलना ज़रूरी है",
+  follow:"वीडियो पर दिया निर्देश देखिए। यह अपने आप आगे बढ़ेगा — या Stop दबाइए।",
+  quick:"जल्दी वाला तरीका — शांत चेहरा + पढ़ना ही (लगभग 35 सेकंड)",
+  intro:"एक निर्देशित रिकॉर्डिंग (लगभग एक मिनट) सब कर देती है — आपकी सहमति, आपकी आवाज़, और आपका असली चेहरा व भाव। हर चेहरा देखकर वैसा बनाइए, अपनी भाषा में पढ़िए; यह अपने आप रुक जाएगा।",
+  checking:"आपकी रिकॉर्डिंग जाँच रहे हैं…",
+  silence:"इस रिकॉर्डिंग में ज़्यादातर ख़ामोशी है, इसलिए आपका क्लोन आपकी असली आवाज़ नहीं सीख सकता। अपने आप फिर शुरू हो रहा है — सामान्य आवाज़ में ज़ोर से पढ़िए, फ़ोन के पास।",
+  good:"अच्छी रिकॉर्डिंग — आपकी आवाज़ साफ़ आई। सुनिए, या फिर रिकॉर्ड कीजिए — फिर नीचे हर बॉक्स पर निशान लगाइए।",
+  recorded:"रिकॉर्ड हो गया। सुनिए, या फिर रिकॉर्ड कीजिए — फिर नीचे हर बॉक्स पर निशान लगाइए।",
+  tooDark:"बहुत अँधेरा लग रहा है — खिड़की या लैंप की ओर चेहरा कीजिए ताकि क्लोन आपका चेहरा सीख सके। आप फिर भी रिकॉर्ड कर सकते हैं।",
+  tooBright:"बहुत तेज़ रोशनी लग रही है — चेहरे पर हल्की रोशनी सबसे अच्छी है। आप फिर भी रिकॉर्ड कर सकते हैं।" },
+"te-IN": { picker:"మీ భాష", copy:"ఈ ముఖంలా చేయండి", step:"దశ",
+  neutral:"ప్రశాంతంగా కెమెరా వైపు చూడండి. ఊపిరి తీసుకోండి.",
+  read:["గట్టిగా చదవండి: “నమస్కారం, మిమ్మల్ని చూడటం నిజంగా చాలా సంతోషంగా ఉంది. మీతో మాట్లాడాలని ఎదురుచూస్తున్నాను.”",
+        "గట్టిగా చదవండి: “నేను మీ మాట వింటున్నాను. అన్నీ చెప్పండి, తొందర లేదు, నేను ఇక్కడే ఉన్నాను.”",
+        "గట్టిగా చదవండి: “మీ గురించి నాకు గర్వంగా ఉంది, ఈరోజూ ఎప్పుడూ. ఏదైనా జరిగినా, మనం కలిసి ఎదుర్కొంటాం.”",
+        "గట్టిగా చదవండి: “అది చాలా బాగుంది. మీరు ఎప్పుడూ నన్ను నవ్విస్తారు.”",
+        "గట్టిగా చదవండి: “పరవాలేదు. ఊపిరి తీసుకోండి. నేను మీ పక్కనే ఉన్నాను, ఎక్కడికీ వెళ్లను.”"],
+  smile:"మెల్లగా నవ్వండి", happy:"పెద్ద సంతోషపు నవ్వు — పళ్లు చూపించండి",
+  surprised:"ఆశ్చర్యంగా చూడండి", sad:"విచారంగా, మృదువుగా చూడండి",
+  thinking:"ఆలోచిస్తున్నట్టు చూడండి", stern:"గంభీరంగా, కఠినంగా చూడండి",
+  blink:"మెల్లగా రెండుసార్లు కళ్లు మూసి తెరవండి", done:"అయిపోయింది — చాలా బాగుంది.",
+  show:"చూపించండి…", hold:"అలాగే ఉంచండి… ✓",
+  light:"మీ ముఖంపై మరికొంచెం వెలుగు కావాలి", bright:"చాలా ఎక్కువ వెలుగు — మృదువైన వెలుగు మంచిది",
+  closer:"దగ్గరకు రండి — అండాకారంలో మీ ముఖం నింపండి",
+  straight:"కెమెరా వైపు నేరుగా చూడండి, ముఖాన్ని అండాకారం మధ్యలో ఉంచండి",
+  hear:"మీ గొంతు వినిపిస్తోంది ✓ చదువుతూ ఉండండి",
+  cant:"గొంతు వినిపించడం లేదు — సాధారణ గొంతుతో గట్టిగా చదవండి, ఫోన్‌కు దగ్గరగా",
+  noVoice:"మీ గొంతు వినిపించలేదు. దీన్ని సాధారణ గొంతుతో గట్టిగా చదవండి:",
+  louder:"ఇంకా గట్టిగా, ఫోన్‌కు దగ్గరగా — మీ నిజమైన గొంతుకు స్పష్టమైన మాట కావాలి",
+  follow:"మీ వీడియోపై సూచన చూడండి. అది తనంతట తానే ముందుకు వెళ్తుంది — లేదా Stop నొక్కండి.",
+  quick:"వేగవంతమైన విధానం — ప్రశాంత ముఖం + చదవడం మాత్రమే (సుమారు 35 సెకన్లు)",
+  intro:"ఒక మార్గదర్శక రికార్డింగ్ (సుమారు ఒక నిమిషం) అన్నీ చేస్తుంది — మీ సమ్మతి, మీ గొంతు, మీ నిజమైన ముఖం మరియు భావాలు. ప్రతి ముఖంలా చేయండి, మీ భాషలో చదవండి; అది తనంతట తానే ఆగుతుంది.",
+  checking:"మీ రికార్డింగ్ తనిఖీ చేస్తున్నాం…",
+  silence:"ఈ రికార్డింగ్‌లో ఎక్కువగా నిశ్శబ్దమే ఉంది, కాబట్టి మీ క్లోన్ మీ నిజమైన గొంతు నేర్చుకోలేదు. తనంతట తానే మళ్లీ ప్రారంభమవుతోంది — సాధారణ గొంతుతో గట్టిగా చదవండి, ఫోన్‌కు దగ్గరగా.",
+  good:"మంచి రికార్డింగ్ — మీ గొంతు స్పష్టంగా వచ్చింది. వినండి, లేదా మళ్లీ రికార్డ్ చేయండి — తర్వాత కింద ప్రతి పెట్టెను గుర్తించండి.",
+  recorded:"రికార్డ్ అయింది. వినండి, లేదా మళ్లీ రికార్డ్ చేయండి — తర్వాత కింద ప్రతి పెట్టెను గుర్తించండి.",
+  tooDark:"చాలా చీకటిగా ఉంది — కిటికీ లేదా దీపం వైపు ముఖం తిప్పండి, అప్పుడు క్లోన్ మీ ముఖం నేర్చుకుంటుంది. మీరు ఇప్పుడూ రికార్డ్ చేయవచ్చు.",
+  tooBright:"చాలా ఎక్కువ వెలుగుగా ఉంది — ముఖంపై మృదువైన వెలుగు మంచిది. మీరు ఇప్పుడూ రికార్డ్ చేయవచ్చు." },
+"es-ES": { picker:"Tu idioma", copy:"Copia esta cara", step:"Paso",
+  neutral:"Mira con calma a la cámara. Respira.",
+  read:["Lee en voz alta: «Hola, me alegra mucho verte. Estaba esperando hablar contigo».",
+        "Lee en voz alta: «Te estoy escuchando. Cuéntame todo, sin prisa, estoy aquí».",
+        "Lee en voz alta: «Estoy orgulloso de ti, hoy y siempre. Pase lo que pase, lo enfrentamos juntos».",
+        "Lee en voz alta: «Esa es buena. Siempre sabes hacerme sonreír».",
+        "Lee en voz alta: «Está bien. Respira. Estoy aquí contigo y no me voy a ninguna parte»."],
+  smile:"Sonríe suavemente", happy:"Gran sonrisa feliz — enseña los dientes",
+  surprised:"Pon cara de sorpresa", sad:"Pon cara triste y dulce",
+  thinking:"Pon cara de estar pensando", stern:"Pon cara seria y firme",
+  blink:"Parpadea despacio, dos veces", done:"Listo — perfecto.",
+  show:"Muéstrame…", hold:"Manténlo… ✓",
+  light:"Más luz en tu cara, por favor", bright:"Demasiada luz — la luz suave es mejor",
+  closer:"Acércate — llena el óvalo con tu cara",
+  straight:"Mira de frente a la cámara, centra tu cara en el óvalo",
+  hear:"Te escucho ✓ sigue leyendo",
+  cant:"No te escucho — lee en voz alta, voz normal, cerca del teléfono",
+  noVoice:"No pude escuchar tu voz. Lee esto en voz alta, voz normal:",
+  louder:"Más fuerte, cerca del teléfono — tu voz exacta necesita habla clara",
+  follow:"Sigue la instrucción en tu video. Avanza solo — o toca Stop.",
+  quick:"Modo rápido — solo cara tranquila + lectura (unos 35 segundos)",
+  intro:"Una grabación guiada (aprox. un minuto) lo hace todo: tu consentimiento, tu voz y tu cara y expresiones reales. Copia cada cara, lee en tu idioma; se detiene sola.",
+  checking:"Revisando tu grabación…",
+  silence:"Esa grabación es casi silencio, así que tu clon no puede aprender tu voz exacta. Empieza de nuevo solo: lee en voz alta con tu voz normal, cerca del teléfono.",
+  good:"Buena grabación: tu voz se escuchó clara. Escúchala o graba otra vez, y marca cada casilla de abajo.",
+  recorded:"Grabado. Escúchalo o graba otra vez, y marca cada casilla de abajo.",
+  tooDark:"Parece muy oscuro: mira hacia una ventana o una lámpara para que tu clon aprenda tu cara. Aun así puedes grabar.",
+  tooBright:"Parece muy brillante: la luz suave en la cara funciona mejor. Aun así puedes grabar." },
+"fr-FR": { picker:"Votre langue", copy:"Copiez ce visage", step:"Étape",
+  neutral:"Regardez calmement la caméra. Respirez.",
+  read:["Lisez à voix haute : « Bonjour, je suis vraiment heureux de vous voir. J'attendais de vous parler. »",
+        "Lisez à voix haute : « Je vous écoute. Dites-moi tout, prenez votre temps, je suis là. »",
+        "Lisez à voix haute : « Je suis fier de vous, aujourd'hui et toujours. Quoi qu'il arrive, nous l'affronterons ensemble. »",
+        "Lisez à voix haute : « Elle est bonne, celle-là. Vous savez toujours me faire sourire. »",
+        "Lisez à voix haute : « Ça va aller. Respirez. Je suis juste là avec vous, et je ne vais nulle part. »"],
+  smile:"Souriez doucement", happy:"Grand sourire heureux — montrez les dents",
+  surprised:"Air surpris", sad:"Air triste et doux",
+  thinking:"Air pensif, comme en réflexion", stern:"Air sérieux et sévère",
+  blink:"Clignez lentement des yeux, deux fois", done:"Terminé — parfait.",
+  show:"Montrez-moi…", hold:"Gardez comme ça… ✓",
+  light:"Plus de lumière sur votre visage, s'il vous plaît", bright:"Trop lumineux — une lumière douce est meilleure",
+  closer:"Approchez-vous — remplissez l'ovale avec votre visage",
+  straight:"Regardez la caméra de face, centrez votre visage dans l'ovale",
+  hear:"Je vous entends ✓ continuez à lire",
+  cant:"Je ne vous entends pas — lisez à voix haute, voix normale, près du téléphone",
+  noVoice:"Je n'ai pas entendu votre voix. Lisez ceci à voix haute, voix normale :",
+  louder:"Plus fort, près du téléphone — votre voix exacte a besoin d'une parole claire",
+  follow:"Suivez l'instruction sur votre vidéo. Elle avance toute seule — ou touchez Stop.",
+  quick:"Mode rapide — visage calme + lecture seulement (environ 35 secondes)",
+  intro:"Un enregistrement guidé (environ une minute) fait tout : votre accord, votre voix, et votre vrai visage et vos expressions. Copiez chaque visage, lisez dans votre langue ; il s'arrête tout seul.",
+  checking:"Vérification de votre enregistrement…",
+  silence:"Cet enregistrement est surtout silencieux, votre clone ne peut donc pas apprendre votre voix exacte. Il recommence tout seul : lisez à voix haute d'une voix normale, près du téléphone.",
+  good:"Bon enregistrement — votre voix est claire. Écoutez-le ou réenregistrez, puis cochez chaque case ci-dessous.",
+  recorded:"Enregistré. Écoutez-le ou réenregistrez, puis cochez chaque case ci-dessous.",
+  tooDark:"Il fait trop sombre — tournez-vous vers une fenêtre ou une lampe pour que votre clone apprenne votre visage. Vous pouvez quand même enregistrer.",
+  tooBright:"C'est très lumineux — une lumière douce sur le visage marche mieux. Vous pouvez quand même enregistrer." },
+"ar-SA": { picker:"لغتك", copy:"انسخ هذا الوجه", step:"خطوة",
+  neutral:"انظر بهدوء إلى الكاميرا. تنفّس.",
+  read:["اقرأ بصوت عالٍ: «مرحبًا، أنا سعيد جدًا برؤيتك. كنت أنتظر التحدث معك».",
+        "اقرأ بصوت عالٍ: «أنا أستمع إليك. أخبرني بكل شيء، خذ وقتك، أنا هنا».",
+        "اقرأ بصوت عالٍ: «أنا فخور بك، اليوم ودائمًا. مهما حدث، سنواجهه معًا».",
+        "اقرأ بصوت عالٍ: «هذه جيدة. أنت دائمًا تعرف كيف تجعلني أبتسم».",
+        "اقرأ بصوت عالٍ: «لا بأس. تنفّس. أنا هنا بجانبك، ولن أذهب إلى أي مكان»."],
+  smile:"ابتسم بلطف", happy:"ابتسامة سعيدة كبيرة — أظهر أسنانك",
+  surprised:"بدُ متفاجئًا", sad:"بدُ حزينًا ولطيفًا",
+  thinking:"بدُ كأنك تفكّر", stern:"بدُ جادًا وصارمًا",
+  blink:"ارمش ببطء، مرتين", done:"تم — ممتاز.",
+  show:"أرني…", hold:"ابقَ هكذا… ✓",
+  light:"مزيد من الضوء على وجهك، من فضلك", bright:"سطوع شديد — الضوء الناعم أفضل",
+  closer:"اقترب — املأ الشكل البيضاوي بوجهك",
+  straight:"انظر مباشرة إلى الكاميرا، وسّط وجهك في الشكل البيضاوي",
+  hear:"أسمعك ✓ تابع القراءة",
+  cant:"لا أسمعك — اقرأ بصوت عالٍ، بصوت طبيعي، قرب الهاتف",
+  noVoice:"لم أسمع صوتك. اقرأ هذا بصوت عالٍ، بصوت طبيعي:",
+  louder:"بصوت أعلى، قرب الهاتف — صوتك الدقيق يحتاج كلامًا واضحًا",
+  follow:"اتبع التعليمات على الفيديو. يتقدّم وحده — أو اضغط Stop.",
+  quick:"الوضع السريع — وجه هادئ + قراءة فقط (نحو 35 ثانية)",
+  intro:"تسجيل واحد موجَّه (نحو دقيقة) يفعل كل شيء: موافقتك وصوتك ووجهك الحقيقي وتعابيرك. انسخ كل وجه واقرأ بلغتك؛ سيتوقف وحده.",
+  checking:"جارٍ فحص تسجيلك…",
+  silence:"هذا التسجيل صامت في معظمه، لذا لا يستطيع نسختك تعلّم صوتك الدقيق. يبدأ من جديد وحده — اقرأ بصوت عالٍ بصوتك الطبيعي، قرب الهاتف.",
+  good:"تسجيل جيد — وصل صوتك بوضوح. استمع إليه أو سجّل من جديد، ثم ضع علامة في كل مربع بالأسفل.",
+  recorded:"تم التسجيل. استمع إليه أو سجّل من جديد، ثم ضع علامة في كل مربع بالأسفل.",
+  tooDark:"يبدو مظلمًا جدًا — واجه نافذة أو مصباحًا ليتعلّم نسختك وجهك. يمكنك التسجيل على أي حال.",
+  tooBright:"يبدو ساطعًا جدًا — الضوء الناعم على الوجه أفضل. يمكنك التسجيل على أي حال." },
+"ur-PK": { picker:"آپ کی زبان", copy:"ایسا چہرہ بنائیں", step:"مرحلہ",
+  neutral:"سکون سے کیمرے کی طرف دیکھیں۔ سانس لیں۔",
+  read:["بلند آواز پڑھیں: ”السلام علیکم، آپ کو دیکھ کر واقعی بہت خوشی ہوئی۔ میں آپ سے بات کرنے کا انتظار کر رہا تھا۔“",
+        "بلند آواز پڑھیں: ”میں آپ کی بات سن رہا ہوں۔ سب کچھ بتائیں، آرام سے، میں یہیں ہوں۔“",
+        "بلند آواز پڑھیں: ”مجھے آپ پر فخر ہے، آج بھی اور ہمیشہ بھی۔ جو بھی ہو، ہم مل کر مقابلہ کریں گے۔“",
+        "بلند آواز پڑھیں: ”یہ تو بہت مزے کی بات ہے۔ آپ ہمیشہ مجھے ہنسا دیتے ہیں۔“",
+        "بلند آواز پڑھیں: ”کوئی بات نہیں۔ سانس لیں۔ میں بالکل آپ کے پاس ہوں، اور کہیں نہیں جا رہا۔“"],
+  smile:"ہلکی مسکراہٹ دیں", happy:"بڑی خوشی والی مسکراہٹ — دانت دکھائیں",
+  surprised:"حیران نظر آئیں", sad:"اداس اور نرم نظر آئیں",
+  thinking:"سوچتے ہوئے جیسا چہرہ بنائیں", stern:"سنجیدہ اور سخت نظر آئیں",
+  blink:"آہستہ دو بار پلک جھپکائیں", done:"ہو گیا — بہت خوب۔",
+  show:"دکھائیں…", hold:"ایسے ہی رکھیں… ✓",
+  light:"چہرے پر کچھ اور روشنی چاہیے", bright:"بہت تیز روشنی ہے — ہلکی روشنی بہتر ہے",
+  closer:"قریب آئیں — بیضوی شکل میں اپنا چہرہ بھریں",
+  straight:"کیمرے کی طرف سیدھا دیکھیں، چہرہ بیضوی شکل کے بیچ میں رکھیں",
+  hear:"آپ کی آواز آ رہی ہے ✓ پڑھتے رہیں",
+  cant:"آواز نہیں آ رہی — عام آواز میں بلند پڑھیں، فون کے قریب",
+  noVoice:"آپ کی آواز سنائی نہیں دی۔ اسے عام آواز میں بلند پڑھیں:",
+  louder:"اور بلند، فون کے قریب — آپ کی اصل آواز کے لیے صاف بولنا ضروری ہے",
+  follow:"ویڈیو پر ہدایت دیکھیں۔ یہ خود آگے بڑھے گا — یا Stop دبائیں۔",
+  quick:"تیز طریقہ — پرسکون چہرہ + صرف پڑھنا (تقریباً 35 سیکنڈ)",
+  intro:"ایک رہنمائی والی ریکارڈنگ (تقریباً ایک منٹ) سب کر دیتی ہے — آپ کی رضامندی، آپ کی آواز، اور آپ کا اصل چہرہ و تاثرات۔ ہر چہرہ دیکھ کر ویسا بنائیں، اپنی زبان میں پڑھیں؛ یہ خود رک جائے گا۔",
+  checking:"آپ کی ریکارڈنگ جانچ رہے ہیں…",
+  silence:"اس ریکارڈنگ میں زیادہ تر خاموشی ہے، اس لیے آپ کا کلون آپ کی اصل آواز نہیں سیکھ سکتا۔ خود دوبارہ شروع ہو رہا ہے — عام آواز میں بلند پڑھیں، فون کے قریب۔",
+  good:"اچھی ریکارڈنگ — آپ کی آواز صاف آئی۔ سنیں، یا دوبارہ ریکارڈ کریں — پھر نیچے ہر خانے پر نشان لگائیں۔",
+  recorded:"ریکارڈ ہو گیا۔ سنیں، یا دوبارہ ریکارڈ کریں — پھر نیچے ہر خانے پر نشان لگائیں۔",
+  tooDark:"بہت اندھیرا لگ رہا ہے — کھڑکی یا لیمپ کی طرف چہرہ کریں تاکہ کلون آپ کا چہرہ سیکھ سکے۔ آپ پھر بھی ریکارڈ کر سکتے ہیں۔",
+  tooBright:"بہت تیز روشنی لگ رہی ہے — چہرے پر ہلکی روشنی بہتر ہے۔ آپ پھر بھی ریکارڈ کر سکتے ہیں۔" },
+"pa-IN": { picker:"ਤੁਹਾਡੀ ਭਾਸ਼ਾ", copy:"ਅਜਿਹਾ ਚਿਹਰਾ ਬਣਾਓ", step:"ਕਦਮ",
+  neutral:"ਸ਼ਾਂਤੀ ਨਾਲ ਕੈਮਰੇ ਵੱਲ ਵੇਖੋ। ਸਾਹ ਲਓ।",
+  read:["ਉੱਚੀ ਆਵਾਜ਼ ਵਿੱਚ ਪੜ੍ਹੋ: “ਸਤਿ ਸ੍ਰੀ ਅਕਾਲ, ਤੁਹਾਨੂੰ ਵੇਖ ਕੇ ਸੱਚਮੁੱਚ ਬਹੁਤ ਖੁਸ਼ੀ ਹੋਈ। ਮੈਂ ਤੁਹਾਡੇ ਨਾਲ ਗੱਲ ਕਰਨ ਦੀ ਉਡੀਕ ਕਰ ਰਿਹਾ ਸੀ।”",
+        "ਉੱਚੀ ਆਵਾਜ਼ ਵਿੱਚ ਪੜ੍ਹੋ: “ਮੈਂ ਤੁਹਾਡੀ ਗੱਲ ਸੁਣ ਰਿਹਾ ਹਾਂ। ਸਭ ਕੁਝ ਦੱਸੋ, ਆਰਾਮ ਨਾਲ, ਮੈਂ ਇੱਥੇ ਹੀ ਹਾਂ।”",
+        "ਉੱਚੀ ਆਵਾਜ਼ ਵਿੱਚ ਪੜ੍ਹੋ: “ਮੈਨੂੰ ਤੁਹਾਡੇ ਉੱਤੇ ਮਾਣ ਹੈ, ਅੱਜ ਵੀ ਅਤੇ ਹਮੇਸ਼ਾ ਵੀ। ਜੋ ਵੀ ਹੋਵੇ, ਅਸੀਂ ਮਿਲ ਕੇ ਸਾਹਮਣਾ ਕਰਾਂਗੇ।”",
+        "ਉੱਚੀ ਆਵਾਜ਼ ਵਿੱਚ ਪੜ੍ਹੋ: “ਇਹ ਤਾਂ ਬਹੁਤ ਵਧੀਆ ਹੈ। ਤੁਸੀਂ ਹਮੇਸ਼ਾ ਮੈਨੂੰ ਹਸਾ ਦਿੰਦੇ ਹੋ।”",
+        "ਉੱਚੀ ਆਵਾਜ਼ ਵਿੱਚ ਪੜ੍ਹੋ: “ਕੋਈ ਗੱਲ ਨਹੀਂ। ਸਾਹ ਲਓ। ਮੈਂ ਬਿਲਕੁਲ ਤੁਹਾਡੇ ਕੋਲ ਹਾਂ, ਅਤੇ ਕਿਤੇ ਨਹੀਂ ਜਾ ਰਿਹਾ।”"],
+  smile:"ਹਲਕੀ ਮੁਸਕਰਾਹਟ ਦਿਓ", happy:"ਵੱਡੀ ਖੁਸ਼ੀ ਵਾਲੀ ਮੁਸਕਰਾਹਟ — ਦੰਦ ਵਿਖਾਓ",
+  surprised:"ਹੈਰਾਨ ਵਿਖੋ", sad:"ਉਦਾਸ ਅਤੇ ਕੋਮਲ ਵਿਖੋ",
+  thinking:"ਸੋਚਦੇ ਹੋਏ ਵਰਗਾ ਚਿਹਰਾ ਬਣਾਓ", stern:"ਗੰਭੀਰ ਅਤੇ ਸਖ਼ਤ ਵਿਖੋ",
+  blink:"ਹੌਲੀ-ਹੌਲੀ ਦੋ ਵਾਰ ਪਲਕ ਝਪਕਾਓ", done:"ਹੋ ਗਿਆ — ਬਹੁਤ ਵਧੀਆ।",
+  show:"ਵਿਖਾਓ…", hold:"ਇਵੇਂ ਹੀ ਰੱਖੋ… ✓",
+  light:"ਚਿਹਰੇ ਉੱਤੇ ਥੋੜ੍ਹੀ ਹੋਰ ਰੌਸ਼ਨੀ ਚਾਹੀਦੀ ਹੈ", bright:"ਬਹੁਤ ਤੇਜ਼ ਰੌਸ਼ਨੀ ਹੈ — ਹਲਕੀ ਰੌਸ਼ਨੀ ਸਭ ਤੋਂ ਵਧੀਆ ਹੈ",
+  closer:"ਨੇੜੇ ਆਓ — ਅੰਡਾਕਾਰ ਵਿੱਚ ਆਪਣਾ ਚਿਹਰਾ ਭਰੋ",
+  straight:"ਕੈਮਰੇ ਵੱਲ ਸਿੱਧਾ ਵੇਖੋ, ਚਿਹਰਾ ਅੰਡਾਕਾਰ ਦੇ ਵਿਚਕਾਰ ਰੱਖੋ",
+  hear:"ਤੁਹਾਡੀ ਆਵਾਜ਼ ਆ ਰਹੀ ਹੈ ✓ ਪੜ੍ਹਦੇ ਰਹੋ",
+  cant:"ਆਵਾਜ਼ ਨਹੀਂ ਆ ਰਹੀ — ਆਮ ਆਵਾਜ਼ ਵਿੱਚ ਉੱਚੀ ਪੜ੍ਹੋ, ਫ਼ੋਨ ਦੇ ਨੇੜੇ",
+  noVoice:"ਤੁਹਾਡੀ ਆਵਾਜ਼ ਸੁਣਾਈ ਨਹੀਂ ਦਿੱਤੀ। ਇਸਨੂੰ ਆਮ ਆਵਾਜ਼ ਵਿੱਚ ਉੱਚੀ ਪੜ੍ਹੋ:",
+  louder:"ਹੋਰ ਉੱਚੀ, ਫ਼ੋਨ ਦੇ ਨੇੜੇ — ਤੁਹਾਡੀ ਅਸਲ ਆਵਾਜ਼ ਲਈ ਸਾਫ਼ ਬੋਲਣਾ ਜ਼ਰੂਰੀ ਹੈ",
+  follow:"ਵੀਡੀਓ ਉੱਤੇ ਹਦਾਇਤ ਵੇਖੋ। ਇਹ ਆਪਣੇ ਆਪ ਅੱਗੇ ਵਧੇਗਾ — ਜਾਂ Stop ਦਬਾਓ।",
+  quick:"ਤੇਜ਼ ਤਰੀਕਾ — ਸ਼ਾਂਤ ਚਿਹਰਾ + ਸਿਰਫ਼ ਪੜ੍ਹਨਾ (ਲਗਭਗ 35 ਸਕਿੰਟ)",
+  intro:"ਇੱਕ ਮਾਰਗਦਰਸ਼ਕ ਰਿਕਾਰਡਿੰਗ (ਲਗਭਗ ਇੱਕ ਮਿੰਟ) ਸਭ ਕਰ ਦਿੰਦੀ ਹੈ — ਤੁਹਾਡੀ ਸਹਿਮਤੀ, ਤੁਹਾਡੀ ਆਵਾਜ਼, ਅਤੇ ਤੁਹਾਡਾ ਅਸਲ ਚਿਹਰਾ ਤੇ ਭਾਵ। ਹਰ ਚਿਹਰਾ ਵੇਖ ਕੇ ਉਵੇਂ ਬਣਾਓ, ਆਪਣੀ ਭਾਸ਼ਾ ਵਿੱਚ ਪੜ੍ਹੋ; ਇਹ ਆਪਣੇ ਆਪ ਰੁਕ ਜਾਵੇਗਾ।",
+  checking:"ਤੁਹਾਡੀ ਰਿਕਾਰਡਿੰਗ ਜਾਂਚ ਰਹੇ ਹਾਂ…",
+  silence:"ਇਸ ਰਿਕਾਰਡਿੰਗ ਵਿੱਚ ਜ਼ਿਆਦਾਤਰ ਖ਼ਾਮੋਸ਼ੀ ਹੈ, ਇਸ ਲਈ ਤੁਹਾਡਾ ਕਲੋਨ ਤੁਹਾਡੀ ਅਸਲ ਆਵਾਜ਼ ਨਹੀਂ ਸਿੱਖ ਸਕਦਾ। ਆਪਣੇ ਆਪ ਫਿਰ ਸ਼ੁਰੂ ਹੋ ਰਿਹਾ ਹੈ — ਆਮ ਆਵਾਜ਼ ਵਿੱਚ ਉੱਚੀ ਪੜ੍ਹੋ, ਫ਼ੋਨ ਦੇ ਨੇੜੇ।",
+  good:"ਚੰਗੀ ਰਿਕਾਰਡਿੰਗ — ਤੁਹਾਡੀ ਆਵਾਜ਼ ਸਾਫ਼ ਆਈ। ਸੁਣੋ, ਜਾਂ ਫਿਰ ਰਿਕਾਰਡ ਕਰੋ — ਫਿਰ ਹੇਠਾਂ ਹਰ ਬਾਕਸ ਉੱਤੇ ਨਿਸ਼ਾਨ ਲਗਾਓ।",
+  recorded:"ਰਿਕਾਰਡ ਹੋ ਗਿਆ। ਸੁਣੋ, ਜਾਂ ਫਿਰ ਰਿਕਾਰਡ ਕਰੋ — ਫਿਰ ਹੇਠਾਂ ਹਰ ਬਾਕਸ ਉੱਤੇ ਨਿਸ਼ਾਨ ਲਗਾਓ।",
+  tooDark:"ਬਹੁਤ ਹਨੇਰਾ ਲੱਗ ਰਿਹਾ ਹੈ — ਖਿੜਕੀ ਜਾਂ ਲੈਂਪ ਵੱਲ ਚਿਹਰਾ ਕਰੋ ਤਾਂ ਜੋ ਕਲੋਨ ਤੁਹਾਡਾ ਚਿਹਰਾ ਸਿੱਖ ਸਕੇ। ਤੁਸੀਂ ਫਿਰ ਵੀ ਰਿਕਾਰਡ ਕਰ ਸਕਦੇ ਹੋ।",
+  tooBright:"ਬਹੁਤ ਤੇਜ਼ ਰੌਸ਼ਨੀ ਲੱਗ ਰਹੀ ਹੈ — ਚਿਹਰੇ ਉੱਤੇ ਹਲਕੀ ਰੌਸ਼ਨੀ ਸਭ ਤੋਂ ਵਧੀਆ ਹੈ। ਤੁਸੀਂ ਫਿਰ ਵੀ ਰਿਕਾਰਡ ਕਰ ਸਕਦੇ ਹੋ।" },
+"ta-IN": { picker:"உங்கள் மொழி", copy:"இந்த முகம் போல செய்யுங்கள்", step:"படி",
+  neutral:"அமைதியாக கேமராவைப் பாருங்கள். மூச்சு விடுங்கள்.",
+  read:["சத்தமாகப் படியுங்கள்: “வணக்கம், உங்களைப் பார்ப்பது உண்மையில் மிகவும் மகிழ்ச்சியாக இருக்கிறது. உங்களுடன் பேசக் காத்திருந்தேன்.”",
+        "சத்தமாகப் படியுங்கள்: “நான் உங்கள் பேச்சைக் கேட்கிறேன். எல்லாவற்றையும் சொல்லுங்கள், அவசரம் இல்லை, நான் இங்கேயே இருக்கிறேன்.”",
+        "சத்தமாகப் படியுங்கள்: “உங்களைப் பற்றி நான் பெருமைப்படுகிறேன், இன்றும் எப்போதும். என்ன நடந்தாலும், நாம் சேர்ந்து எதிர்கொள்வோம்.”",
+        "சத்தமாகப் படியுங்கள்: “அது மிகவும் நன்றாக இருக்கிறது. நீங்கள் எப்போதும் என்னைச் சிரிக்க வைக்கிறீர்கள்.”",
+        "சத்தமாகப் படியுங்கள்: “பரவாயில்லை. மூச்சு விடுங்கள். நான் உங்கள் பக்கத்திலேயே இருக்கிறேன், எங்கும் போக மாட்டேன்.”"],
+  smile:"மெதுவாகப் புன்னகைக்கவும்", happy:"பெரிய மகிழ்ச்சிப் புன்னகை — பற்களைக் காட்டுங்கள்",
+  surprised:"ஆச்சரியமாகப் பாருங்கள்", sad:"சோகமாகவும் மென்மையாகவும் பாருங்கள்",
+  thinking:"யோசிப்பது போலப் பாருங்கள்", stern:"கண்டிப்பாகவும் கடுமையாகவும் பாருங்கள்",
+  blink:"மெதுவாக இரண்டு முறை கண் சிமிட்டுங்கள்", done:"முடிந்தது — மிகவும் நன்று.",
+  show:"காட்டுங்கள்…", hold:"அப்படியே வைத்திருங்கள்… ✓",
+  light:"உங்கள் முகத்தில் இன்னும் கொஞ்சம் வெளிச்சம் வேண்டும்", bright:"மிக அதிக வெளிச்சம் — மென்மையான வெளிச்சம் சிறந்தது",
+  closer:"அருகில் வாருங்கள் — நீள்வட்டத்தில் உங்கள் முகத்தை நிரப்புங்கள்",
+  straight:"கேமராவை நேராகப் பாருங்கள், முகத்தை நீள்வட்டத்தின் நடுவில் வையுங்கள்",
+  hear:"உங்கள் குரல் கேட்கிறது ✓ தொடர்ந்து படியுங்கள்",
+  cant:"குரல் கேட்கவில்லை — சாதாரண குரலில் சத்தமாகப் படியுங்கள், தொலைபேசிக்கு அருகில்",
+  noVoice:"உங்கள் குரல் கேட்கவில்லை. இதைச் சாதாரண குரலில் சத்தமாகப் படியுங்கள்:",
+  louder:"இன்னும் சத்தமாக, தொலைபேசிக்கு அருகில் — உங்கள் உண்மையான குரலுக்குத் தெளிவான பேச்சு வேண்டும்",
+  follow:"உங்கள் வீடியோவில் உள்ள அறிவுறுத்தலைப் பாருங்கள். அது தானாகவே முன்னேறும் — அல்லது Stop அழுத்துங்கள்.",
+  quick:"வேகமான முறை — அமைதியான முகம் + படிப்பது மட்டும் (சுமார் 35 வினாடிகள்)",
+  intro:"ஒரு வழிகாட்டப்பட்ட பதிவு (சுமார் ஒரு நிமிடம்) எல்லாவற்றையும் செய்கிறது — உங்கள் ஒப்புதல், உங்கள் குரல், உங்கள் உண்மையான முகமும் உணர்வுகளும். ஒவ்வொரு முகம் போலவும் செய்யுங்கள், உங்கள் மொழியில் படியுங்கள்; அது தானாகவே நிற்கும்.",
+  checking:"உங்கள் பதிவைச் சரிபார்க்கிறோம்…",
+  silence:"இந்தப் பதிவில் பெரும்பாலும் அமைதியே உள்ளது, எனவே உங்கள் குளோன் உங்கள் உண்மையான குரலைக் கற்றுக்கொள்ள முடியாது. தானாகவே மீண்டும் தொடங்குகிறது — சாதாரண குரலில் சத்தமாகப் படியுங்கள், தொலைபேசிக்கு அருகில்.",
+  good:"நல்ல பதிவு — உங்கள் குரல் தெளிவாக வந்தது. கேளுங்கள், அல்லது மீண்டும் பதிவு செய்யுங்கள் — பின்னர் கீழே உள்ள ஒவ்வொரு பெட்டியையும் குறிக்கவும்.",
+  recorded:"பதிவு செய்யப்பட்டது. கேளுங்கள், அல்லது மீண்டும் பதிவு செய்யுங்கள் — பின்னர் கீழே உள்ள ஒவ்வொரு பெட்டியையும் குறிக்கவும்.",
+  tooDark:"மிகவும் இருட்டாக இருக்கிறது — ஜன்னல் அல்லது விளக்கை நோக்கி முகத்தைத் திருப்புங்கள், அப்போது குளோன் உங்கள் முகத்தைக் கற்றுக்கொள்ளும். இப்போதும் பதிவு செய்யலாம்.",
+  tooBright:"மிகவும் வெளிச்சமாக இருக்கிறது — முகத்தில் மென்மையான வெளிச்சம் சிறந்தது. இப்போதும் பதிவு செய்யலாம்." },
+"bn-IN": { picker:"আপনার ভাষা", copy:"এই মুখের মতো করুন", step:"ধাপ",
+  neutral:"শান্তভাবে ক্যামেরার দিকে তাকান। শ্বাস নিন।",
+  read:["জোরে পড়ুন: “নমস্কার, আপনাকে দেখে সত্যিই খুব ভালো লাগছে। আমি আপনার সঙ্গে কথা বলার অপেক্ষা করছিলাম।”",
+        "জোরে পড়ুন: “আমি আপনার কথা শুনছি। সব বলুন, তাড়া নেই, আমি এখানেই আছি।”",
+        "জোরে পড়ুন: “আমি আপনাকে নিয়ে গর্বিত, আজও এবং সবসময়ও। যা-ই হোক, আমরা একসঙ্গে মোকাবিলা করব।”",
+        "জোরে পড়ুন: “এটা খুব ভালো। আপনি সবসময় আমাকে হাসান।”",
+        "জোরে পড়ুন: “ঠিক আছে। শ্বাস নিন। আমি ঠিক আপনার পাশেই আছি, কোথাও যাব না।”"],
+  smile:"হালকা হাসুন", happy:"বড় খুশির হাসি — দাঁত দেখান",
+  surprised:"অবাক হয়ে তাকান", sad:"দুঃখী ও কোমল দেখান",
+  thinking:"ভাবছেন এমন মুখ করুন", stern:"গম্ভীর ও কঠোর দেখান",
+  blink:"ধীরে দুবার চোখের পলক ফেলুন", done:"হয়ে গেছে — খুব ভালো।",
+  show:"দেখান…", hold:"এভাবেই রাখুন… ✓",
+  light:"মুখে আরও একটু আলো চাই", bright:"খুব বেশি আলো — নরম আলোই ভালো",
+  closer:"কাছে আসুন — ডিম্বাকৃতিতে আপনার মুখ ভরুন",
+  straight:"ক্যামেরার দিকে সোজা তাকান, মুখ ডিম্বাকৃতির মাঝখানে রাখুন",
+  hear:"আপনার গলা শোনা যাচ্ছে ✓ পড়তে থাকুন",
+  cant:"গলা শোনা যাচ্ছে না — স্বাভাবিক গলায় জোরে পড়ুন, ফোনের কাছে",
+  noVoice:"আপনার গলা শুনতে পাইনি। এটি স্বাভাবিক গলায় জোরে পড়ুন:",
+  louder:"আরও জোরে, ফোনের কাছে — আপনার আসল গলার জন্য পরিষ্কার কথা চাই",
+  follow:"আপনার ভিডিওর নির্দেশ দেখুন। এটি নিজে নিজেই এগোবে — অথবা Stop চাপুন।",
+  quick:"দ্রুত পদ্ধতি — শান্ত মুখ + শুধু পড়া (প্রায় 35 সেকেন্ড)",
+  intro:"একটি নির্দেশিত রেকর্ডিং (প্রায় এক মিনিট) সব করে দেয় — আপনার সম্মতি, আপনার গলা, এবং আপনার আসল মুখ ও ভাব। প্রতিটি মুখের মতো করুন, আপনার ভাষায় পড়ুন; এটি নিজে নিজেই থামবে।",
+  checking:"আপনার রেকর্ডিং যাচাই করছি…",
+  silence:"এই রেকর্ডিংয়ে বেশিরভাগই নীরবতা, তাই আপনার ক্লোন আপনার আসল গলা শিখতে পারবে না। নিজে নিজেই আবার শুরু হচ্ছে — স্বাভাবিক গলায় জোরে পড়ুন, ফোনের কাছে।",
+  good:"ভালো রেকর্ডিং — আপনার গলা পরিষ্কার এসেছে। শুনুন, অথবা আবার রেকর্ড করুন — তারপর নিচের প্রতিটি বাক্সে চিহ্ন দিন।",
+  recorded:"রেকর্ড হয়েছে। শুনুন, অথবা আবার রেকর্ড করুন — তারপর নিচের প্রতিটি বাক্সে চিহ্ন দিন।",
+  tooDark:"খুব অন্ধকার মনে হচ্ছে — জানালা বা বাতির দিকে মুখ করুন যাতে ক্লোন আপনার মুখ শিখতে পারে। তবুও রেকর্ড করতে পারেন।",
+  tooBright:"খুব বেশি আলো মনে হচ্ছে — মুখে নরম আলোই ভালো। তবুও রেকর্ড করতে পারেন।" },
+"pt-PT": { picker:"O seu idioma", copy:"Copie esta cara", step:"Passo",
+  neutral:"Olhe com calma para a câmara. Respire.",
+  read:["Leia em voz alta: «Olá, é muito bom ver você. Estava esperando para falar com você».",
+        "Leia em voz alta: «Estou ouvindo você. Conte tudo, sem pressa, estou aqui».",
+        "Leia em voz alta: «Tenho orgulho de você, hoje e sempre. Aconteça o que acontecer, enfrentamos juntos».",
+        "Leia em voz alta: «Essa foi boa. Você sempre sabe me fazer sorrir».",
+        "Leia em voz alta: «Está tudo bem. Respire. Estou bem aqui com você e não vou a lugar nenhum»."],
+  smile:"Sorria suavemente", happy:"Grande sorriso feliz — mostre os dentes",
+  surprised:"Cara de surpresa", sad:"Cara triste e suave",
+  thinking:"Cara de quem está pensando", stern:"Cara séria e firme",
+  blink:"Pisque devagar, duas vezes", done:"Pronto — perfeito.",
+  show:"Mostre-me…", hold:"Mantenha assim… ✓",
+  light:"Mais luz no seu rosto, por favor", bright:"Luz demais — luz suave é melhor",
+  closer:"Chegue mais perto — encha o oval com o seu rosto",
+  straight:"Olhe de frente para a câmara, centre o rosto no oval",
+  hear:"Estou ouvindo você ✓ continue lendo",
+  cant:"Não ouço você — leia em voz alta, voz normal, perto do telefone",
+  noVoice:"Não consegui ouvir a sua voz. Leia isto em voz alta, voz normal:",
+  louder:"Mais alto, perto do telefone — a sua voz exata precisa de fala clara",
+  follow:"Siga a instrução no seu vídeo. Avança sozinho — ou toque em Stop.",
+  quick:"Modo rápido — só rosto calmo + leitura (cerca de 35 segundos)",
+  intro:"Uma gravação guiada (cerca de um minuto) faz tudo: o seu consentimento, a sua voz e o seu rosto e expressões reais. Copie cada cara, leia no seu idioma; para sozinha.",
+  checking:"A verificar a sua gravação…",
+  silence:"Essa gravação é quase só silêncio, por isso o seu clone não consegue aprender a sua voz exata. Recomeça sozinha: leia em voz alta com a sua voz normal, perto do telefone.",
+  good:"Boa gravação — a sua voz chegou clara. Ouça ou grave outra vez, e marque cada caixa abaixo.",
+  recorded:"Gravado. Ouça ou grave outra vez, e marque cada caixa abaixo.",
+  tooDark:"Parece muito escuro — vire-se para uma janela ou um candeeiro para o clone aprender o seu rosto. Mesmo assim pode gravar.",
+  tooBright:"Parece muito claro — luz suave no rosto funciona melhor. Mesmo assim pode gravar." },
+"de-DE": { picker:"Ihre Sprache", copy:"Machen Sie dieses Gesicht nach", step:"Schritt",
+  neutral:"Schauen Sie ruhig in die Kamera. Atmen Sie.",
+  read:["Lesen Sie laut vor: „Hallo, es ist wirklich schön, dich zu sehen. Ich habe darauf gewartet, mit dir zu sprechen.“",
+        "Lesen Sie laut vor: „Ich höre dir zu. Erzähl mir alles, nimm dir Zeit, ich bin hier.“",
+        "Lesen Sie laut vor: „Ich bin stolz auf dich, heute und immer. Was auch geschieht, wir stehen es gemeinsam durch.“",
+        "Lesen Sie laut vor: „Der war gut. Du weißt immer, wie du mich zum Lächeln bringst.“",
+        "Lesen Sie laut vor: „Es ist in Ordnung. Atme. Ich bin genau hier bei dir und gehe nirgendwohin.“"],
+  smile:"Lächeln Sie sanft", happy:"Großes glückliches Lächeln — zeigen Sie die Zähne",
+  surprised:"Überrascht schauen", sad:"Traurig und sanft schauen",
+  thinking:"Nachdenklich schauen, wie beim Denken", stern:"Ernst und streng schauen",
+  blink:"Blinzeln Sie langsam, zweimal", done:"Fertig — perfekt.",
+  show:"Zeigen Sie es mir…", hold:"So halten… ✓",
+  light:"Mehr Licht auf Ihr Gesicht, bitte", bright:"Zu hell — sanftes Licht ist am besten",
+  closer:"Kommen Sie näher — füllen Sie das Oval mit Ihrem Gesicht",
+  straight:"Schauen Sie gerade in die Kamera, Gesicht in die Mitte des Ovals",
+  hear:"Ich höre Sie ✓ weiterlesen",
+  cant:"Ich höre Sie nicht — laut vorlesen, normale Stimme, nah am Telefon",
+  noVoice:"Ich konnte Ihre Stimme nicht hören. Lesen Sie dies laut vor, normale Stimme:",
+  louder:"Lauter, nah am Telefon — Ihre genaue Stimme braucht klare Sprache",
+  follow:"Folgen Sie der Anweisung auf Ihrem Video. Es geht von selbst weiter — oder tippen Sie auf Stop.",
+  quick:"Schnellmodus — nur ruhiges Gesicht + Vorlesen (etwa 35 Sekunden)",
+  intro:"Eine geführte Aufnahme (etwa eine Minute) macht alles: Ihre Zustimmung, Ihre Stimme und Ihr echtes Gesicht mit Ihren Ausdrücken. Machen Sie jedes Gesicht nach, lesen Sie in Ihrer Sprache; sie stoppt von selbst.",
+  checking:"Ihre Aufnahme wird geprüft…",
+  silence:"Diese Aufnahme ist fast nur Stille, Ihr Klon kann Ihre genaue Stimme daraus nicht lernen. Sie startet von selbst neu — lesen Sie laut mit normaler Stimme, nah am Telefon.",
+  good:"Gute Aufnahme — Ihre Stimme kam klar an. Hören Sie sie an oder nehmen Sie neu auf, dann kreuzen Sie jedes Kästchen unten an.",
+  recorded:"Aufgenommen. Hören Sie sie an oder nehmen Sie neu auf, dann kreuzen Sie jedes Kästchen unten an.",
+  tooDark:"Es wirkt zu dunkel — wenden Sie sich zu einem Fenster oder einer Lampe, damit Ihr Klon Ihr Gesicht lernen kann. Sie können trotzdem aufnehmen.",
+  tooBright:"Es wirkt sehr hell — sanftes Licht auf dem Gesicht ist am besten. Sie können trotzdem aufnehmen." },
+};
+function guideLang() {
+  const sel = $("record-language");
+  const code = (sel && sel.value) || state.guideLanguage || "en-US";
+  return GUIDE_I18N[code] ? code : "en-US";
+}
+function guideText() { return GUIDE_I18N[guideLang()]; }
+/* Large drawn face to copy — no reading needed. Pure SVG shapes
+   in the app's teal/gold world; brows, eyes and mouth change per
+   expression, blink/read animate. */
+function guideFaceCue(name) {
+  const P = {
+    neutral:  { browL:"M28 38 Q38 34 48 38", browR:"M72 38 Q82 34 92 38", eye:"dot", mouth:"M44 82 Q60 86 76 82" },
+    read:     { browL:"M28 38 Q38 34 48 38", browR:"M72 38 Q82 34 92 38", eye:"dot", mouth:"open" },
+    smile:    { browL:"M28 36 Q38 32 48 36", browR:"M72 36 Q82 32 92 36", eye:"arc", mouth:"M40 78 Q60 94 80 78" },
+    happy:    { browL:"M28 34 Q38 29 48 34", browR:"M72 34 Q82 29 92 34", eye:"arc", mouth:"teeth" },
+    surprised:{ browL:"M28 30 Q38 24 48 30", browR:"M72 30 Q82 24 92 30", eye:"wide", mouth:"o" },
+    sad:      { browL:"M28 34 Q38 30 48 38", browR:"M72 38 Q82 30 92 34", eye:"dot", mouth:"M42 90 Q60 78 78 90" },
+    thinking: { browL:"M28 32 Q38 28 48 34", browR:"M72 38 Q82 36 92 38", eye:"side", mouth:"M46 84 Q62 80 76 84" },
+    stern:    { browL:"M28 32 L48 40", browR:"M92 32 L72 40", eye:"dot", mouth:"M44 86 L76 86" },
+    blink:    { browL:"M28 38 Q38 34 48 38", browR:"M72 38 Q82 34 92 38", eye:"closed", mouth:"M44 82 Q60 88 76 82" },
+    done:     { browL:"M28 34 Q38 29 48 34", browR:"M72 34 Q82 29 92 34", eye:"arc", mouth:"teeth" },
+  }[name] || { browL:"", browR:"", eye:"dot", mouth:"M44 82 Q60 86 76 82" };
+  const NS = "http://www.w3.org/2000/svg";
+  const el = (tag, attrs) => {
+    const n = document.createElementNS(NS, tag);
+    Object.entries(attrs).forEach(([k, v]) => n.setAttribute(k, v));
+    return n;
+  };
+  const svg = el("svg", { viewBox: "0 0 120 120", class: "guide-cue-svg", "aria-hidden": "true" });
+  svg.appendChild(el("circle", { cx: 60, cy: 60, r: 52, class: "cue-face" }));
+  svg.appendChild(el("path", { d: P.browL, class: "cue-line" }));
+  svg.appendChild(el("path", { d: P.browR, class: "cue-line" }));
+  if (P.eye === "arc" || P.eye === "closed") {
+    const d = P.eye === "arc" ? ["M30 56 Q38 48 46 56", "M74 56 Q82 48 90 56"]
+                              : ["M30 54 Q38 58 46 54", "M74 54 Q82 58 90 54"];
+    d.forEach((path) => svg.appendChild(el("path",
+      { d: path, class: "cue-line" + (P.eye === "closed" ? " cue-blink" : "") })));
+  } else {
+    const pts = P.eye === "side" ? [[42, 50], [86, 50]] : [[38, 54], [82, 54]];
+    pts.forEach(([cx, cy]) => {
+      if (P.eye === "wide")
+        svg.appendChild(el("circle", { cx, cy, r: 7, class: "cue-eye-wide" }));
+      svg.appendChild(el("circle",
+        { cx, cy, r: P.eye === "wide" ? 3 : 4, class: "cue-dot" }));
+    });
+  }
+  if (P.mouth === "open" || P.mouth === "o") {
+    svg.appendChild(el("ellipse", P.mouth === "open"
+      ? { cx: 60, cy: 84, rx: 10, ry: 8, class: "cue-mouth-open cue-talk" }
+      : { cx: 60, cy: 86, rx: 8, ry: 10, class: "cue-mouth-open" }));
+  } else if (P.mouth === "teeth") {
+    svg.appendChild(el("path",
+      { d: "M38 76 Q60 96 82 76 Q60 84 38 76 Z", class: "cue-teeth" }));
+  } else {
+    svg.appendChild(el("path", { d: P.mouth, class: "cue-line cue-mouth" }));
+  }
+  return svg;
+}
+function setGuideCue(name) {
+  const el = $("guide-cue");
+  if (el) el.replaceChildren(guideFaceCue(name));
+  const prev = $("guide-cue-preview");
+  if (prev) prev.replaceChildren(guideFaceCue(name));
+}
+function applyGuideLanguage(code, persist) {
+  if (!GUIDE_I18N[code]) code = "en-US";
+  state.guideLanguage = code;
+  const sel = $("record-language");
+  if (sel) sel.value = code;
+  const t = GUIDE_I18N[code];
+  const dir = GUIDE_RTL.has(code) ? "rtl" : "ltr";
+  ["guide-banner", "record-language-row", "sample-status"].forEach((id) => {
+    const el = $(id);
+    if (el) { el.setAttribute("dir", dir); el.setAttribute("lang", code); }
+  });
+  if ($("record-language-label")) $("record-language-label").textContent = t.picker;
+  if ($("guide-copy-label")) $("guide-copy-label").textContent = t.copy;
+  if ($("record-quick-label")) $("record-quick-label").textContent = t.quick;
+  if ($("sample-status") && !state.sampleBlob) $("sample-status").textContent = t.intro;
+  if ($("record-guide-note")) $("record-guide-note").textContent = t.follow;
+  if (persist) {
+    try { localStorage.setItem(GUIDE_LANG_KEY, code); } catch (e) { /* private mode */ }
+    if (state.draft && state.draft.language !== code) {
+      state.draft.language = code;
+      api("/api/clones/" + state.draft.id, { method: "PATCH", body: { language: code } })
+        .catch(() => { /* local choice still applies; saved with the sample */ });
+    }
+  }
+}
+function initGuideLanguage(clone) {
+  const sel = $("record-language");
+  if (sel && !sel.options.length) {
+    GUIDE_LANGUAGES.forEach(([code, name]) => {
+      const opt = document.createElement("option");
+      opt.value = code; opt.textContent = name;
+      sel.appendChild(opt);
+    });
+    sel.addEventListener("change", () => applyGuideLanguage(sel.value, true));
+  }
+  let saved = "";
+  try { saved = localStorage.getItem(GUIDE_LANG_KEY) || ""; } catch (e) { saved = ""; }
+  const nav = (navigator.language || "").toLowerCase();
+  const navMatch = GUIDE_LANGUAGES.map(([c]) => c)
+    .find((c) => c.toLowerCase() === nav || c.split("-")[0] === nav.split("-")[0]);
+  const code = (saved && GUIDE_I18N[saved]) ? saved
+    : (clone && GUIDE_I18N[clone.language]) ? clone.language
+    : (navMatch || "en-US");
+  applyGuideLanguage(code, false);
+  setGuideCue("neutral");
+}
+
 /* ---------- create: one screen ---------- */
 /* No wizard. The screen opens with a draft clone already made
    (or an unfinished one picked back up), so the consent phrase is
@@ -680,6 +1147,7 @@ let createPreparing = false;
 async function prepareCreate() {
   if (createPreparing) return;
   createPreparing = true;
+  initGuideLanguage(state.draft);
   $("create-error").textContent = "";
   try {
     await loadClones();
@@ -701,9 +1169,10 @@ async function prepareCreate() {
     if (!draft) draft = state.clones.find((c) => c.status !== "active" && !c.has_voice_sample) || null;
     if (!draft) {
       const name = (state.user && state.user.display_name) || "My Clone";
-      draft = await api("/api/clones", { method: "POST", body: { name } });
+      draft = await api("/api/clones", { method: "POST", body: { name, language: guideLang() } });
     }
     state.draft = draft;
+    initGuideLanguage(draft);
     $("clone-name").value = draft.name;
     $("consent-phrase").textContent = draft.consent_phrase;
   } catch (e) {
@@ -816,10 +1285,8 @@ $("consent-rec-btn").addEventListener("click", async () => {
     let sum = 0;
     for (let i = 0; i < px.length; i += 4) sum += (px[i] + px[i + 1] + px[i + 2]) / 3;
     const mean = sum / (px.length / 4);
-    if (mean < 35) $("create-error").textContent =
-      "It looks too dark \u2014 face a window or a lamp so your clone can learn your face. You can still record.";
-    else if (mean > 235) $("create-error").textContent =
-      "It looks very bright \u2014 soft light on your face works best. You can still record.";
+    if (mean < 35) $("create-error").textContent = guideText().tooDark;
+    else if (mean > 235) $("create-error").textContent = guideText().tooBright;
   } catch (e) { /* gate is advisory only */ }
   consentCounting = true;
   const countdown = $("consent-countdown");
@@ -888,7 +1355,7 @@ $("consent-rec-btn").addEventListener("click", async () => {
     $("record-prompt").classList.add("hidden");
     $("guide-banner").classList.add("hidden");
     $("record-retake").classList.remove("hidden");
-    $("sample-status").textContent = "Checking your recording…";
+    $("sample-status").textContent = guideText().checking;
     checkSampleQuality(state.sampleBlob);
     setConsentRecordingUi(false, "Record again");
     if (consentStream) { consentStream.getTracks().forEach((t) => t.stop()); consentStream = null; }
@@ -908,31 +1375,19 @@ $("consent-rec-btn").addEventListener("click", async () => {
      step windows are recorded and sent with the upload, so the
      server cuts each expression from exactly its window. */
   const quick = $("record-quick") && $("record-quick").checked;
-  const exprPrompts = [
-    ["smile", "Smile gently 🙂"],
-    ["happy", "Big happy smile — show your teeth 😄"],
-    ["surprised", "Look surprised 😮"],
-    ["sad", "Look sad and gentle 🥺"],
-    ["thinking", "Look thoughtful, like thinking 🤔"],
-    ["stern", "Look serious and stern 😠"],
-  ];
+  const gt = guideText();
+  const exprPrompts = ["smile", "happy", "surprised", "sad", "thinking", "stern"]
+    .map((name) => [name, gt[name]]);
   for (let i = exprPrompts.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [exprPrompts[i], exprPrompts[j]] = [exprPrompts[j], exprPrompts[i]];
   }
-  const readLines = [
-    "Read aloud: \u201cHello, it is really good to see you. I have been waiting to talk with you.\u201d",
-    "Read aloud: \u201cI am listening to you. Tell me everything, take your time, I am here.\u201d",
-    "Read aloud: \u201cI am proud of you, today and always. Whatever happens, we face it together.\u201d",
-    "Read aloud: \u201cThat is a good one. You always know how to make me smile.\u201d",
-    "Read aloud: \u201cIt is okay. Breathe. I am right here with you, and I am not going anywhere.\u201d",
-  ];
   const steps = [
-    { name: "neutral", text: "Look calmly at the camera. Breathe.", secs: 2.5, detect: false },
-    ...readLines.map((text) => ({ name: "read", text, secs: 6, detect: false })),
+    { name: "neutral", text: gt.neutral, secs: 2.5, detect: false },
+    ...gt.read.map((text) => ({ name: "read", text, secs: 6, detect: false })),
     ...(quick ? [] : exprPrompts.map(([name, text]) =>
       ({ name, text, secs: 4, detect: true }))),
-    ...(quick ? [] : [{ name: "blink", text: "Blink slowly, twice 😌", secs: 4, detect: true }]),
+    ...(quick ? [] : [{ name: "blink", text: gt.blink, secs: 4, detect: true }]),
   ];
   const windows = {};
   const banner = $("guide-banner"), promptEl = $("record-prompt");
@@ -995,8 +1450,10 @@ $("consent-rec-btn").addEventListener("click", async () => {
   };
   const showStep = () => {
     const step = steps[stepIdx];
-    $("guide-step").textContent = "Step " + (stepIdx + 1) + " of " + steps.length;
+    $("guide-step").textContent =
+      gt.step + " " + (stepIdx + 1) + " / " + steps.length;
     $("guide-instruction").textContent = step.text;
+    setGuideCue(step.name);
     $("guide-progress-fill").style.width =
       Math.round(stepIdx / steps.length * 100) + "%";
     $("guide-hint").textContent = "";
@@ -1014,7 +1471,8 @@ $("consent-rec-btn").addEventListener("click", async () => {
     if (stepIdx >= steps.length) {
       state.expressionWindows = windows;
       $("guide-progress-fill").style.width = "100%";
-      $("guide-instruction").textContent = "Done — perfect. 🎉";
+      $("guide-instruction").textContent = gt.done;
+      setGuideCue("done");
       if (consentRecorder && consentRecorder.state === "recording") {
         consentRecorder.stop();
         if (sampleRecorder && sampleRecorder.state === "recording") sampleRecorder.stop();
@@ -1032,14 +1490,14 @@ $("consent-rec-btn").addEventListener("click", async () => {
       "\u25cf " + Math.floor(elapsed()) + "s";
     const s = sampleFace();
     if (s) {
-      const hint = s.all < 35 ? "More light on your face, please 💡"
-        : s.all > 235 ? "Too bright — soft light is best"
-        : Math.abs(s.centre - s.edge) < 6 ? "Move closer — fill the oval with your face"
-        : Math.abs(s.left - s.right) > 45 ? "Face the camera straight, centre your face in the oval"
+      const hint = s.all < 35 ? gt.light
+        : s.all > 235 ? gt.bright
+        : Math.abs(s.centre - s.edge) < 6 ? gt.closer
+        : Math.abs(s.left - s.right) > 45 ? gt.straight
         : "";
       if (hint) $("guide-hint").textContent = hint;
-      else if (step.detect && !changedAt) $("guide-hint").textContent = "Show me…";
-      else if (step.detect && changedAt) $("guide-hint").textContent = "Hold it… ✓";
+      else if (step.detect && !changedAt) $("guide-hint").textContent = gt.show;
+      else if (step.detect && changedAt) $("guide-hint").textContent = gt.hold;
       if (step.detect && baseline && inStep > 0.7) {
         const delta = step.name === "blink"
           ? Math.abs(s.eyes - baseline.eyes)
@@ -1056,9 +1514,7 @@ $("consent-rec-btn").addEventListener("click", async () => {
       if (level >= 0) {
         readTicks++;
         if (level > 0.03) voicedTicks++;
-        $("guide-hint").textContent = level > 0.03
-          ? "I can hear you ✓ keep reading"
-          : "I can't hear you — read aloud, normal voice, closer to the phone";
+        $("guide-hint").textContent = level > 0.03 ? gt.hear : gt.cant;
       }
     }
     if (inStep >= step.secs) {
@@ -1071,17 +1527,15 @@ $("consent-rec-btn").addEventListener("click", async () => {
           voicedTicks / readTicks < 0.12) {
         voicedTicks = 0; readTicks = 0;
         stepStart = elapsed();
-        $("guide-instruction").textContent =
-          "I could not hear your voice. Read this aloud, normal voice:";
-        $("guide-hint").textContent = "Louder, close to the phone — your exact voice needs clean speech";
+        $("guide-instruction").textContent = gt.noVoice;
+        $("guide-hint").textContent = gt.louder;
         return;
       }
       advance();
     }
   };
   consentTimer = setInterval(tick, 250);
-  $("sample-status").textContent =
-    "Follow the instruction on your video. It moves by itself \u2014 or tap Stop.";
+  $("sample-status").textContent = gt.follow;
 });
 
 $("record-retake").addEventListener("click", () => {
@@ -1107,6 +1561,7 @@ $("create-finish").addEventListener("click", async () => {
     form.append("file", state.sampleBlob, "sample." + extForMime(state.sampleMime, "webm"));
     form.append("phrase", state.draft.consent_phrase);
     form.append("recorded_in_browser", "true");
+    form.append("language", guideLang());
     await api("/api/clones/" + state.draft.id + "/voice-sample", { method: "POST", body: form });
     if (state.cloneVideoBlob) {
       const vform = new FormData();
@@ -1121,7 +1576,7 @@ $("create-finish").addEventListener("click", async () => {
     $("consent-ack-circle").checked = false;
     $("consent-ack-watermark").checked = false;
     $("sample-preview").classList.add("hidden");
-    $("sample-status").textContent = "One recording does it all — it is your consent and your voice sample.";
+    $("sample-status").textContent = guideText().intro;
     setConsentRecordingUi(false, "Record");
     $("consent-download").innerHTML = "";
     await loadClones();
@@ -1164,9 +1619,7 @@ async function checkSampleQuality(blob) {
     const ratio = frames ? voiced / frames : 0;
     if (buf.duration < 8 || ratio < 0.15) {
       state.sampleBlob = null;
-      $("sample-status").textContent =
-        "That recording is mostly silence, so your clone cannot learn your exact voice from it. " +
-        "Starting again automatically — read aloud in your normal voice, close to the phone.";
+      $("sample-status").textContent = guideText().silence;
       updateCreateFinish();
       /* Automatic retake: only a clean, loud sample is accepted. */
       setTimeout(() => {
@@ -1175,11 +1628,9 @@ async function checkSampleQuality(blob) {
       }, 2500);
       return;
     }
-    $("sample-status").textContent =
-      "Good recording — your voice came through clearly. Play it back, or record again — then tick each box below.";
+    $("sample-status").textContent = guideText().good;
   } catch (e) {
-    $("sample-status").textContent =
-      "Recorded. Play it back, or record again — then tick each box below.";
+    $("sample-status").textContent = guideText().recorded;
   }
   updateCreateFinish();
 }

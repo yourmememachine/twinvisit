@@ -142,8 +142,8 @@ def test_frontend_reads_no_query_flags_and_storage_is_token_only():
     assert ls_calls, "the connection-mode preference must use localStorage"
     for call in ls_calls:
         assert re.fullmatch(
-            r"localStorage\.(?:getItem\((?:CONN_MODE_KEY|\"twinvisit-talk-\" \+ clone\.id)"
-            r"|setItem\((?:CONN_MODE_KEY|\"twinvisit-talk-\" \+ clone\.id), [^)]*)\)", call), call
+            r"localStorage\.(?:getItem\((?:CONN_MODE_KEY|GUIDE_LANG_KEY|\"twinvisit-talk-\" \+ clone\.id)"
+            r"|setItem\((?:CONN_MODE_KEY|GUIDE_LANG_KEY|\"twinvisit-talk-\" \+ clone\.id), [^)]*)\)", call), call
     # sessionStorage exists for exactly one thing — the session
     # token, under its one allowlisted key — so no stored flag can
     # reach the painter either. Every sessionStorage call in the

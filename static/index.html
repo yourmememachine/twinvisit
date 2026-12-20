@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TwinVisit">
-<link rel="stylesheet" href="/style.css?v=24">
+<link rel="stylesheet" href="/style.css?v=25">
 <link rel="preload" as="image" href="/avatar/maya.webp">
 <link rel="preload" as="image" href="/avatar/clone.webp">
 </head>
@@ -212,11 +212,21 @@
       <h2>Say this on camera</h2>
       <p>Before you record, read this plainly: this one recording creates a representation of your appearance and voice. It is your consent and your voice sample in a single take. The recording — face and voice, watermark burned in — is saved in your account only, so your twin can talk back with your own voice and video. Only you can access it, and deleting your clone deletes it. The server checks the phrase and that the recording is real audio — it cannot listen to it or verify your voice.</p>
       <p id="consent-phrase" class="phrase">Getting your phrase…</p>
+      <div id="record-language-row" class="record-language-row">
+        <label class="flush"><span id="record-language-label">Your language</span>
+          <select id="record-language" aria-label="Recording language"></select>
+        </label>
+        <div class="guide-cue-box" aria-hidden="true">
+          <div id="guide-cue-preview" class="guide-cue-preview"></div>
+          <span id="guide-copy-label">Copy this face</span>
+        </div>
+      </div>
       <div class="consent-preview">
         <video id="consent-video" autoplay playsinline muted class="hidden"></video>
         <div class="framing-guide" aria-hidden="true"></div>
         <div id="guide-banner" class="guide-banner hidden" aria-live="polite">
-          <div id="guide-step" class="guide-step">Step 1 of 9</div>
+          <div id="guide-cue" class="guide-cue" aria-hidden="true"></div>
+          <div id="guide-step" class="guide-step">Step 1 / 13</div>
           <div id="guide-instruction" class="guide-instruction">Look calmly at the camera</div>
           <div class="guide-progress"><div id="guide-progress-fill"></div></div>
           <div id="guide-hint" class="guide-hint"></div>
@@ -231,9 +241,9 @@
         <span id="consent-timer" class="record-timer" aria-live="polite"></span>
       </div>
       <p id="record-prompt" class="phrase hidden" aria-live="polite"></p>
-      <p class="fine">Face the light, phone at eye level about an arm's length away, your face filling the oval. First look calmly at the camera, then read this paragraph aloud, then follow the expression prompts: "Hello, it is really good to see you. I am listening to you, tell me everything. I am proud of you, today and always. That is a good one, you make me smile. It is okay, I am right here with you."</p>
+      <p class="fine" id="record-guide-note">Face the light, phone at eye level about an arm's length away, your face filling the oval. First look calmly at the camera, then read this paragraph aloud, then follow the expression prompts: "Hello, it is really good to see you. I am listening to you, tell me everything. I am proud of you, today and always. That is a good one, you make me smile. It is okay, I am right here with you."</p>
       <p id="sample-status" class="fine center">One guided recording (about a minute) does it all — your consent, your voice, and your real face and expressions for video calls with your twin. Follow the prompts; it stops by itself.</p>
-      <label class="checkbox"><input id="record-quick" type="checkbox"> Quick mode — calm face + reading only (about 35 seconds)</label>
+      <label class="checkbox"><input id="record-quick" type="checkbox"> <span id="record-quick-label">Quick mode — calm face + reading only (about 35 seconds)</span></label>
       <audio id="sample-preview" controls class="hidden"></audio>
       <div id="consent-download"></div>
       <button id="record-retake" class="btn small ghost hidden">↺ Retake recording</button>
@@ -782,6 +792,6 @@
 </nav>
 
 <script src="/vendor/mediapipe-pose/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk"></script>
-<script src="/app.js?v=24"></script>
+<script src="/app.js?v=25"></script>
 </body>
 </html>
