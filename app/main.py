@@ -287,6 +287,7 @@ def _integrity_conflict(request: Request, exc: sqlite3.IntegrityError):
 # the body is parsed or spooled anywhere.
 _JSON_BODY_LIMIT = 64 * 1024
 _SAMPLE_BODY_LIMIT = 6 * 1024 * 1024
+_VIDEO_BODY_LIMIT = 42 * 1024 * 1024  # 30s recording + multipart overhead
 
 
 class _BodyTooLarge(Exception):
@@ -303,11 +304,12 @@ class _RequestSizeLimitMiddleware:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or not scope.get("path", "").startswith("/api/"):
             return await self.app(scope, receive, send)
-        limit = (
-            _SAMPLE_BODY_LIMIT
-            if scope["method"] == "POST" and scope["path"].endswith("/voice-sample")
-            else _JSON_BODY_LIMIT
-        )
+        if scope["method"] == "POST" and scope["path"].endswith("/clone-video"):
+            limit = _VIDEO_BODY_LIMIT
+        elif scope["method"] == "POST" and scope["path"].endswith("/voice-sample"):
+            limit = _SAMPLE_BODY_LIMIT
+        else:
+            limit = _JSON_BODY_LIMIT
         # Header names are case-insensitive by spec, and not
         # every server or proxy lowercases them before building
         # the scope: normalise before the lookup, or a capitalised
