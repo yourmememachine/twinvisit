@@ -2648,6 +2648,7 @@ function clearHearVoiceNote() {
 
 function setChatMode(mode, statusText) {
   chatState.mode = mode;
+  $("chat-avatar").dataset.mode = mode;
   const stage = $("chat-stage");
   stage.classList.toggle("listening", mode === "listening");
   stage.classList.toggle("thinking", mode === "thinking");
@@ -3622,6 +3623,7 @@ function clearDemoTyping() {
 
 function setDemoMode(mode) {
   demoState.mode = mode;
+  $("demo-avatar").dataset.mode = mode;
   const stage = $("demo-stage");
   stage.classList.toggle("listening", mode === "listening");
   stage.classList.toggle("thinking", mode === "thinking");
@@ -3646,11 +3648,58 @@ function demoBubble(text, mine) {
    through the same WebAudio -> MediaStreamDestination -> <audio>
    route as the clone voice: iPhone Safari drops device speech,
    so speechSynthesis is only a labelled backup here. */
+function visemeFor(ch, next) {
+  if ("pbm".includes(ch)) return "mbp";
+  if ("fv".includes(ch)) return "fv";
+  if ("owu".includes(ch) || (ch === "o" && next === "o")) return "oo";
+  if (ch === "o") return "oh";
+  if ("ei".includes(ch)) return "ee";
+  if (ch === "a") return "ah";
+  if ("szcj".includes(ch)) return "wide";
+  if (" ".includes(ch)) return "rest";
+  return "mid";
+}
+let captionsOn = localStorage.getItem("twinvisit-captions") === "1";
+function applyCaptions() {
+  document.body.classList.toggle("captions-on", captionsOn);
+  for (const id of ["demo-captions", "chat-captions"]) {
+    const b = $(id);
+    if (b) { b.setAttribute("aria-pressed", captionsOn ? "true" : "false");
+             b.querySelector("span:last-child").textContent =
+               captionsOn ? "Captions on" : "Captions off"; }
+  }
+}
+function toggleCaptions() {
+  captionsOn = !captionsOn;
+  localStorage.setItem("twinvisit-captions", captionsOn ? "1" : "0");
+  applyCaptions();
+}
+/* Alive idle: gaze shifts, breathing, sparse listening nods. */
+setInterval(() => {
+  for (const id of ["demo-avatar", "chat-avatar"]) {
+    const el = $(id);
+    if (!el || !el.offsetParent) continue;
+    const mode = el.dataset.mode || "";
+    if (mode === "speaking") continue;
+    el.style.setProperty("--gaze-x", (Math.random() * 6 - 3).toFixed(1) + "px");
+    el.style.setProperty("--gaze-y", (Math.random() * 3 - 1).toFixed(1) + "px");
+    if (mode === "listening" && Math.random() < 0.35) {
+      el.classList.add("nod");
+      setTimeout(() => el.classList.remove("nod"), 700);
+    }
+    if (Math.random() < 0.18) { // occasional double blink
+      el.classList.add("blink-now");
+      setTimeout(() => el.classList.remove("blink-now"), 160);
+      setTimeout(() => { el.classList.add("blink-now");
+        setTimeout(() => el.classList.remove("blink-now"), 160); }, 340);
+    }
+  }
+}, 2600);
 async function fetchDemoSentence(sentence, lang) {
   try {
     const res = await fetch("/api/demo/voice", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: sentence, language: lang || "en-US" }),
+      body: JSON.stringify({ text: sentence, language: lang || "en-US", emotion: emotionFor(sentence) }),
     });
     if (!res.ok) return null;
     const job = await res.json();
@@ -3677,6 +3726,8 @@ async function demoSpeakReply(answer, startedAt, lang) {
   const sentences = splitSentences(answer);
   let prefetched = sentences.length && voiceOn
     ? fetchDemoSentence(sentences[0], lang).catch(() => null) : null;
+  await chatSleep(240); // expression reacts before the voice starts
+  if (token !== demoState.speakToken) return;
   setDemoMode("speaking");
   for (let i = 0; i < sentences.length; i++) {
     const sentence = sentences[i];
@@ -3708,8 +3759,7 @@ async function demoSpeakReply(answer, startedAt, lang) {
       const mouth = setInterval(() => {
         const pos = Math.floor((Date.now() - t0) / 1000 * 13);
         const ch = (sentence[pos] || " ").toLowerCase();
-        $("demo-avatar").dataset.viseme = "aeiou".includes(ch) ? "open"
-          : "pbm".includes(ch) ? "closed" : "owu".includes(ch) ? "round" : "mid";
+        $("demo-avatar").dataset.viseme = visemeFor(ch, sentence[pos + 1] || "");
         pulseMouth("demo-avatar", sentence.slice(pos, pos + 6) || "hello");
       }, 90);
       try { await playCloneAudio(bytes); } finally { clearInterval(mouth); clearMouthPulse("demo-avatar"); }
@@ -3889,6 +3939,9 @@ $("demo-more").addEventListener("click", () => {
   const sheet = $("demo-more-sheet");
   if (sheet) { sheet.appendChild($("demo-forget")); sheet.appendChild($("demo-diag")); }
 })();
+$("demo-captions").addEventListener("click", toggleCaptions);
+$("chat-captions").addEventListener("click", toggleCaptions);
+applyCaptions();
 $("demo-wall-signin").addEventListener("click", () => {
   $("demo-wall").classList.add("hidden");
   show("auth");

@@ -341,7 +341,7 @@ def _clone_worker():
 
 
 def _synth_clone_fast(sample_path: str, text: str, lang: str,
-                      out: Path) -> None:
+                      out: Path, emotion: str = "") -> None:
     """One sentence in the owner's cloned voice via the resident
     worker. Serialised: the worker is one process, one sentence
     at a time — the call streams sentence by sentence anyway."""
@@ -349,7 +349,7 @@ def _synth_clone_fast(sample_path: str, text: str, lang: str,
         proc = _clone_worker()
         proc.stdin.write(json.dumps({
             "text": text, "lang": lang, "sample_path": sample_path,
-            "out_path": str(out)}) + "\n")
+            "out_path": str(out), "emotion": emotion}) + "\n")
         proc.stdin.flush()
         reply = proc.stdout.readline()
     result = json.loads(reply) if reply else {"ok": False}
@@ -420,16 +420,16 @@ def _write_wav_as_aac(clone_id: int, key: str, audio: bytes) -> None:
 
 def _run_job(clone_id: int, key: str, text: str,
              sample_path: str | None, ref_text: str,
-             lang: str = "en-US") -> None:
+             lang: str = "en-US", emotion: str = "") -> None:
     # Bounded concurrent synthesis; the F5 semaphore (1) still
     # serialises local generation inside this.
     with _VOICE_SEMAPHORE:
-        _run_job_inner(clone_id, key, text, sample_path, ref_text, lang)
+        _run_job_inner(clone_id, key, text, sample_path, ref_text, lang, emotion)
 
 
 def _run_job_inner(clone_id: int, key: str, text: str,
                    sample_path: str | None, ref_text: str,
-                   lang: str = "en-US") -> None:
+                   lang: str = "en-US", emotion: str = "") -> None:
     which = None
     try:
         which = provider()
@@ -447,7 +447,7 @@ def _run_job_inner(clone_id: int, key: str, text: str,
             _write_wav_as_aac(clone_id, key, audio)
         elif which == "clone-fast" and (sample_path or clone_id == 0):
             out = cache_dir() / f"clone{clone_id}-{key}.wav"
-            _synth_clone_fast(sample_path or "", text, lang, out)
+            _synth_clone_fast(sample_path or "", text, lang, out, emotion)
             _transcode_aac(out)
         elif which == "f5-local" and sample_path:
             out = cache_dir() / f"clone{clone_id}-{key}.wav"
@@ -470,13 +470,14 @@ def _run_job_inner(clone_id: int, key: str, text: str,
 
 def request_voice(clone_id: int, text: str,
                   sample_path: str | None, ref_text: str,
-                  lang: str = "en-US", wait_seconds: float = 0) -> dict:
+                  lang: str = "en-US", wait_seconds: float = 0,
+                  emotion: str = "") -> dict:
     """Start (or find) cloned-voice audio for one reply.
 
     With wait_seconds, block until the audio is ready (the fast
     clone lands in ~3-4s) so the call screen can play it at once
     instead of polling."""
-    key = cache_key(clone_id, text, sample_path, ref_text, lang)
+    key = cache_key(clone_id, text, sample_path, ref_text + ":" + emotion, lang)
     if _cached_file(clone_id, key):
         return {"status": "ready", "key": key, "provider": provider()}
     if provider() is None:
@@ -489,7 +490,7 @@ def request_voice(clone_id: int, text: str,
             _JOBS[key] = "pending"
             threading.Thread(
                 target=_run_job,
-                args=(clone_id, key, text, sample_path, ref_text, lang),
+                args=(clone_id, key, text, sample_path, ref_text, lang, emotion),
                 daemon=True).start()
             state = "pending"
     if wait_seconds > 0 and state == "pending":
@@ -528,8 +529,8 @@ def delete_clone_voice(clone_id: int) -> None:
             pass
 
 
-def request_demo_voice(text: str, lang: str = "en-US") -> dict:
+def request_demo_voice(text: str, lang: str = "en-US", emotion: str = "") -> dict:
     """Maya demo voice: Piper base only (clone_id 0), no sample,
     no conversion. Cached like clone audio; public demo lines."""
-    return request_voice(0, text, None, "demo-piper", lang=lang,
+    return request_voice(0, text, None, "demo-piper", lang=lang, emotion=emotion,
                          wait_seconds=25 if provider() == "clone-fast" else 0)

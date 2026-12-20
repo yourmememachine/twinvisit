@@ -117,20 +117,38 @@ def target_se(sample_path: str):
     return se
 
 
-def synth(text: str, lang: str, sample_path: str, out_path: str) -> dict:
+_PROSODY = {  # emotion -> (length_scale, noise_scale)
+    "happy": (0.92, 0.75), "laugh": (0.9, 0.8), "surprised": (0.94, 0.8),
+    "concern": (1.08, 0.55), "sad": (1.12, 0.5), "calm": (1.04, 0.6)}
+
+
+def _synth_wav(voice, text: str, out_path: str, emotion: str = "") -> None:
+    profile = _PROSODY.get(emotion or "")
+    with wave.open(out_path, "wb") as wf:
+        if profile:
+            try:
+                from piper.config import SynthesisConfig
+                voice.synthesize_wav(text, wf, syn_config=SynthesisConfig(
+                    length_scale=profile[0], noise_scale=profile[1]))
+                return
+            except Exception:
+                pass
+        voice.synthesize_wav(text, wf)
+
+
+def synth(text: str, lang: str, sample_path: str, out_path: str,
+          emotion: str = "") -> dict:
     started = time.time()
     base, voice = piper_voice(lang)
     if not sample_path:
         # Demo voice: Piper base only, no clone conversion.
-        with wave.open(out_path, "wb") as wf:
-            voice.synthesize_wav(text, wf)
+        _synth_wav(voice, text, out_path, emotion)
         import soundfile as sf
         info = sf.info(out_path)
         return {"ok": True, "seconds": round(time.time() - started, 2),
                 "duration": round(info.duration, 2), "lang": base}
     tmp = out_path + ".base.wav"
-    with wave.open(tmp, "wb") as wf:
-        voice.synthesize_wav(text, wf)
+    _synth_wav(voice, text, tmp, emotion)
     if base not in _src_se:
         _src_se[base] = converter().extract_se([tmp])
     converter().convert(
@@ -172,7 +190,8 @@ def main() -> None:
         try:
             req = json.loads(line)
             out = synth(req["text"], req.get("lang", "en-US"),
-                        req.get("sample_path") or "", req["out_path"])
+                        req.get("sample_path") or "", req["out_path"],
+                        req.get("emotion") or "")
         except Exception as exc:
             out = {"ok": False, "error": type(exc).__name__}
         print(json.dumps(out), flush=True)

@@ -267,7 +267,7 @@ def test_demo_fullscreen_call_layout_and_keyboard():
 def test_demo_voice_route_is_public_piper_only(client, monkeypatch):
     from app import voice as voice_mod
     seen = {}
-    def fake(text, lang="en-US"):
+    def fake(text, lang="en-US", emotion=""):
         seen.update(text=text, lang=lang)
         return {"status": "ready", "key": "0" * 32, "provider": "clone-fast"}
     monkeypatch.setattr(voice_mod, "request_demo_voice", fake)
@@ -347,3 +347,27 @@ def test_demo_guest_five_minutes_then_signin_wall(client, monkeypatch):
                     json={"question": "hello again"})
     assert r.status_code == 402
     assert r.json()["detail"]["code"] == "demo_signin_required"
+
+
+def test_bitcoin_single_word_live_price(client, monkeypatch):
+    from app import brain as brain_mod
+    monkeypatch.setattr(brain_mod, "_fetch_url",
+                        lambda url, timeout=8: b'{"data":{"amount":"46905.12"}}')
+    brain_mod._CRYPTO_CACHE.clear()
+    h = {"X-Demo-Token": "btc-token-1234567890"}
+    for q in ("bitcoin", "Bitcoin price today"):
+        r = client.post("/api/demo/chat", headers=h, json={"question": q})
+        assert r.status_code == 200, r.text
+        assert "46,905" in r.json()["answer"]
+        assert r.json()["source"] == "live-price"
+    assert brain_mod.is_news_question("bitcoin")
+
+
+def test_captions_off_while_speaking_default(client):
+    html = client.get("/").text
+    assert 'id="demo-captions"' in html and 'id="chat-captions"' in html
+    assert "Captions off" in html
+    css = client.get("/style.css").text
+    assert 'body:not(.captions-on)' in css and 'data-mode="speaking"' in css
+    js = client.get("/app.js").text
+    assert "visemeFor" in js and '"mbp"' in js and "toggleCaptions" in js

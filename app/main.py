@@ -3150,6 +3150,7 @@ def get_face_bank_frame(clone_id: int, name: str,
 class VoiceReplyBody(BaseModel):
     text: str = Field(min_length=1, max_length=1000)
     language: str = Field(default="en-US", max_length=16)
+    emotion: str = Field(default="", max_length=16)
 
 
 @app.post("/api/clones/{clone_id}/voice-reply")
@@ -3199,7 +3200,8 @@ def demo_voice(body: VoiceReplyBody, request: Request):
     _rate("demo_voice_ip", request.client.host if request.client else "?",
           240, 3600)
     lang = body.language if languages.is_allowed(body.language) else "en-US"
-    return voice.request_demo_voice(body.text[:500], lang=lang)
+    return voice.request_demo_voice(body.text[:500], lang=lang,
+                                   emotion=body.emotion)
 
 
 @app.get("/api/demo/voice-audio/{key}")
@@ -3397,9 +3399,9 @@ def demo_chat(body: DemoChatBody, request: Request):
     if mem["name"]:
         lines.append(f"The visitor's name is {mem['name']}.")
     lines.extend(mem["facts"])
-    answer = None
-    source = "fallback"
-    if brain.provider() is not None:
+    answer = brain.topic_answer(body.question)
+    source = "live-price" if answer else "fallback"
+    if not answer and brain.provider() is not None:
         answer = brain.answer("Maya", lines, body.question,
                               summary=mem["summary"], demo=True)
         source = "brain" if answer else source

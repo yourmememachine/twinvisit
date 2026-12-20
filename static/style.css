@@ -1130,3 +1130,30 @@ body.demo-fullscreen #demo-caption { bottom: calc(252px + var(--safe-bottom, 0px
 .demo-topbar { flex-wrap: nowrap; }
 .demo-pill { white-space: nowrap; font-size: 11px; padding: 7px 9px; }
 .demo-topbar select { max-width: 96px; font-size: 13px; padding: 6px 6px; }
+/* No captions while speaking by default: face only. Toggle in More. */
+body:not(.captions-on) #demo-avatar[data-mode="speaking"] ~ * #demo-caption,
+body:not(.captions-on) .demo-fullscreen #demo-caption.speaking-hidden { opacity: 0; pointer-events: none; }
+body.demo-fullscreen:not(.captions-on) #view-demo:has(#demo-avatar[data-mode="speaking"]) #demo-caption { opacity: 0; }
+body:not(.captions-on) #view-chat:has(#chat-avatar[data-mode="speaking"]) #chat-caption { opacity: 0; }
+#demo-caption, #chat-caption { transition: opacity .25s ease; }
+/* Viseme mouth shapes on the talk layer. */
+body.demo-fullscreen #demo-avatar[data-viseme="mbp"] .face-talk { opacity: 0; }
+body.demo-fullscreen #demo-avatar[data-viseme="fv"] .face-talk { transform: scaleY(calc(1.0 + var(--mouth-level,0)*.02)); }
+body.demo-fullscreen #demo-avatar[data-viseme="ee"] .face-talk,
+body.demo-fullscreen #demo-avatar[data-viseme="wide"] .face-talk { transform: scale(calc(1.008 + var(--mouth-level,0)*.012), calc(1.01 + var(--mouth-level,0)*.025)); }
+body.demo-fullscreen #demo-avatar[data-viseme="oh"] .face-talk { transform: scale(calc(.996 + var(--mouth-level,0)*.008), calc(1.025 + var(--mouth-level,0)*.05)); }
+body.demo-fullscreen #demo-avatar[data-viseme="oo"] .face-talk { transform: scale(calc(.992 + var(--mouth-level,0)*.006), calc(1.015 + var(--mouth-level,0)*.035)); }
+body.demo-fullscreen #demo-avatar[data-viseme="ah"] .face-talk { transform: scaleY(calc(1.03 + var(--mouth-level,0)*.06)); }
+body.demo-fullscreen #demo-avatar[data-viseme="rest"] .face-talk { opacity: .25; }
+/* Gaze, breathing, nod, double-blink. */
+#demo-avatar .face-base, #chat-avatar .face-base {
+  transform: translate(var(--gaze-x, 0), var(--gaze-y, 0));
+  transition: transform 1.1s ease; animation: breathe 4.6s ease-in-out infinite; }
+@keyframes breathe { 0%,100% { scale: 1; } 50% { scale: 1.006; } }
+#demo-avatar.nod, #chat-avatar.nod { animation: nodOnce .7s ease-in-out; }
+@keyframes nodOnce { 0%,100% { transform: translateY(0); } 40% { transform: translateY(5px); } }
+#demo-avatar.blink-now .face-blink, #chat-avatar.blink-now .face-blink { opacity: 1 !important; }
+/* Type button prominent. */
+#demo-type, #chat-type { background: rgba(217,184,117,.28); border: 2px solid var(--gold); color: #fff; font-weight: 700; }
+.demo-topbar select { max-width: 82px; }
+.demo-pill { font-size: 10.5px; padding: 7px 8px; }

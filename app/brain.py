@@ -67,7 +67,8 @@ _NEWS_WORDS = frozenset(
     "president prime minister government parliament vote voted "
     "score won win winner match game cricket hockey football soccer "
     "market markets stock stocks price prices weather storm earthquake "
-    "flood fire crash launched announced announcement summit treaty".split()
+    "flood fire crash launched announced announcement summit treaty "
+    "bitcoin btc ethereum eth solana crypto cryptocurrency dogecoin".split()
 )
 
 
@@ -97,6 +98,42 @@ def _gemini_key() -> str | None:
 def is_news_question(question: str) -> bool:
     words = set(re.findall(r"[a-z]+", question.lower()))
     return bool(words & _NEWS_WORDS)
+
+
+_CRYPTO = {"bitcoin": ("BTC", "Bitcoin"), "btc": ("BTC", "Bitcoin"),
+           "ethereum": ("ETH", "Ethereum"), "eth": ("ETH", "Ethereum"),
+           "solana": ("SOL", "Solana"), "sol": ("SOL", "Solana"),
+           "dogecoin": ("DOGE", "Dogecoin")}
+_CRYPTO_CACHE: dict = {}
+
+
+def topic_answer(question: str) -> str | None:
+    """Live factual answer for single-word/topic queries (crypto
+    price) from a free public spot-price feed. None if not a
+    recognised topic or the feed is down — never invent a price."""
+    words = set(re.findall(r"[a-z]+", (question or "").lower()))
+    hit = next((_CRYPTO[w] for w in words if w in _CRYPTO), None)
+    if not hit:
+        return None
+    symbol, name = hit
+    now = time.time()
+    cached = _CRYPTO_CACHE.get(symbol)
+    if cached and now - cached[0] < 60:
+        price = cached[1]
+    else:
+        try:
+            raw = _fetch_url(
+                f"https://api.coinbase.com/v2/prices/{symbol}-USD/spot",
+                timeout=6)
+            price = float(json.loads(raw)["data"]["amount"])
+            _CRYPTO_CACHE[symbol] = (now, price)
+        except Exception:
+            return (f"I could not check the live {name} price just "
+                    "now — the price feed did not answer. Ask me "
+                    "again in a minute and I will retry.")
+    return (f"{name} is trading at about ${price:,.0f} US dollars "
+            "right now. That is the live spot price I just checked. "
+            "Want the latest crypto news too?")
 
 
 def _sanitize_field(value, max_length: int) -> str:
@@ -339,6 +376,9 @@ def answer(clone_name: str, memories: list[str], question: str,
     # The question reaches providers as the user turn; strip
     # control chars and cap length like every other field.
     question = _sanitize_field(question, 2000)
+    topic = topic_answer(question)
+    if topic:
+        return topic
     headlines = fetch_headlines() if is_news_question(question) else []
     system = _persona_prompt(clone_name, memories[:40], headlines,
                              history, summary, demo=demo)
