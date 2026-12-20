@@ -14,6 +14,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TwinVisit">
 <link rel="stylesheet" href="/style.css">
+<link rel="preload" as="image" href="/avatar/maya.webp">
+<link rel="preload" as="image" href="/avatar/clone.webp">
 </head>
 <body>
 <header class="topbar">
@@ -32,7 +34,7 @@
       <p class="lede">A familiar face. A familiar voice. A private space to connect with the people you love.</p>
       <div class="hero-visual" aria-hidden="true">
         <div class="hero-halo"></div>
-        <div class="talk-avatar"><span class="eye eye-left"></span><span class="eye eye-right"></span><div class="mouth"></div></div>
+        <div class="talk-avatar" data-character="maya" aria-hidden="true"><img class="face face-base" src="/avatar/maya.webp" alt="" draggable="false"><img class="face face-smile" src="/avatar/maya-smile.webp" alt="" draggable="false"><img class="face face-talk" src="/avatar/maya-talk.webp" alt="" draggable="false"><img class="face face-blink" src="/avatar/maya-blink.webp" alt="" draggable="false"></div>
       </div>
       <div class="landing-actions">
         <button id="welcome-create" class="btn primary big">Create my clone</button>
@@ -124,7 +126,7 @@
     <div class="talk-stage" id="demo-stage" role="button" aria-label="Maya, the demo clone. Tap to interrupt while she is speaking.">
       <span class="stage-name">Maya</span>
       <video id="demo-camera" class="chat-camera hidden" autoplay playsinline muted></video>
-      <div class="talk-avatar" id="demo-avatar"><span class="eye eye-left"></span><span class="eye eye-right"></span><div class="mouth"></div></div>
+      <div class="talk-avatar" data-character="maya" id="demo-avatar" aria-hidden="true"><img class="face face-base" src="/avatar/maya.webp" alt="" draggable="false"><img class="face face-smile" src="/avatar/maya-smile.webp" alt="" draggable="false"><img class="face face-talk" src="/avatar/maya-talk.webp" alt="" draggable="false"><img class="face face-blink" src="/avatar/maya-blink.webp" alt="" draggable="false"></div>
       <div class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></div>
       <p id="demo-caption" class="talk-caption">Hello! I'm Maya, a sample clone. Ask me something.</p>
       <p id="demo-hint" class="chat-hint hidden">Tap to interrupt</p>
@@ -240,7 +242,7 @@
     <div class="talk-stage" id="chat-stage" role="button" aria-label="Your clone. Tap to interrupt while it is speaking.">
       <span class="stage-name" id="chat-stage-name">Your clone</span>
       <video id="chat-camera" class="chat-camera hidden" autoplay playsinline muted></video>
-      <div class="talk-avatar" id="chat-avatar"><span class="eye eye-left"></span><span class="eye eye-right"></span><div class="mouth"></div></div>
+      <div class="talk-avatar" data-character="clone" id="chat-avatar" aria-hidden="true"><img class="face face-base" src="/avatar/clone.webp" alt="" draggable="false"><img class="face face-smile" src="/avatar/clone-smile.webp" alt="" draggable="false"><img class="face face-talk" src="/avatar/clone-talk.webp" alt="" draggable="false"><img class="face face-blink" src="/avatar/clone-blink.webp" alt="" draggable="false"></div>
       <div class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></div>
       <p id="chat-caption" class="talk-caption">Hi. It's nice to see you.</p>
       <p id="chat-hint" class="chat-hint hidden">Tap to interrupt</p>
@@ -313,7 +315,7 @@
     </label>
     <div id="talk-stage" class="talk-stage">
       <span class="stage-name" id="talk-stage-name">Your clone</span>
-      <div id="talk-avatar" class="talk-avatar"><span class="eye eye-left"></span><span class="eye eye-right"></span><div class="mouth"></div></div>
+      <div class="talk-avatar" data-character="clone" id="talk-avatar" aria-hidden="true"><img class="face face-base" src="/avatar/clone.webp" alt="" draggable="false"><img class="face face-smile" src="/avatar/clone-smile.webp" alt="" draggable="false"><img class="face face-talk" src="/avatar/clone-talk.webp" alt="" draggable="false"><img class="face face-blink" src="/avatar/clone-blink.webp" alt="" draggable="false"></div>
       <p id="talk-caption" class="talk-caption">Your clone is ready.</p>
       <p class="chat-status">Here with you</p>
       <span class="watermark">TwinVisit</span>
@@ -491,7 +493,7 @@
         </div>
         <div class="pane clone-pane clone-tile" id="room-clone-pane">
           <video id="room-clone-video" autoplay playsinline muted></video>
-          <div id="room-clone-figure" class="talk-avatar hidden"><span class="eye eye-left"></span><span class="eye eye-right"></span><div class="mouth"></div></div>
+          <div class="talk-avatar hidden" data-character="clone" id="room-clone-figure" aria-hidden="true"><img class="face face-base" src="/avatar/clone.webp" alt="" draggable="false"><img class="face face-smile" src="/avatar/clone-smile.webp" alt="" draggable="false"><img class="face face-talk" src="/avatar/clone-talk.webp" alt="" draggable="false"><img class="face face-blink" src="/avatar/clone-blink.webp" alt="" draggable="false"></div>
           <span class="pane-label">Your clone</span>
           <span class="ai-badge">AI Twin</span>
           <span class="watermark">TwinVisit</span>
@@ -720,7 +722,7 @@
 
 <div id="creating-overlay" class="creating-overlay hidden" role="status">
   <div class="hero-halo" aria-hidden="true"></div>
-  <div class="talk-avatar" aria-hidden="true"><span class="eye eye-left"></span><span class="eye eye-right"></span><div class="mouth"></div></div>
+  <div class="talk-avatar" data-character="clone" aria-hidden="true"><img class="face face-base" src="/avatar/clone.webp" alt="" draggable="false"><img class="face face-smile" src="/avatar/clone-smile.webp" alt="" draggable="false"><img class="face face-talk" src="/avatar/clone-talk.webp" alt="" draggable="false"><img class="face face-blink" src="/avatar/clone-blink.webp" alt="" draggable="false"></div>
   <h2>Your mirror is being created</h2>
   <p>One moment — bringing your clone to life.</p>
 </div>

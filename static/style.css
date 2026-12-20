@@ -245,7 +245,7 @@ audio { width: 100%; margin: 12px 0; }
 @media (min-width: 600px) { .landing { padding-top: 72px; } }
 .landing .lede { max-width: 420px; margin: 0 auto 8px; }
 .hero-visual {
-  position: relative; height: 240px; margin: 24px auto 8px;
+  position: relative; height: 262px; margin: 24px auto 8px;
   display: flex; align-items: flex-end; justify-content: center;
 }
 .hero-halo {
@@ -259,7 +259,7 @@ audio { width: 100%; margin: 12px 0; }
   0%, 100% { transform: translate(-50%, -50%) scale(1); opacity: .85; }
   50% { transform: translate(-50%, -50%) scale(1.06); opacity: 1; }
 }
-.hero-visual .talk-avatar { --avatar-size: 150px; }
+.hero-visual .talk-avatar { --avatar-size: 178px; }
 .landing-actions { max-width: 420px; margin: 16px auto 0; }
 .landing-actions .btn { width: 100%; }
 .landing-actions .btn.demo { min-height: 52px; margin-top: 16px; }
@@ -339,62 +339,62 @@ audio { width: 100%; margin: 12px 0; }
   font-size: 11px; font-weight: 700; letter-spacing: .04em;
 }
 
-/* The figure: head and shoulders, soft light, never frozen. */
+/* The figure: an illustrated portrait, head and shoulders, soft
+   light, never frozen. Expression frames (base / smile / talk /
+   blink) are layered images of one character, composited so only
+   the eyes or mouth change between frames — the face never jumps. */
 .talk-avatar {
-  --avatar-size: 132px;
-  width: var(--avatar-size); height: calc(var(--avatar-size) * 1.18);
+  --avatar-size: 150px;
+  width: var(--avatar-size); aspect-ratio: 4 / 5;
   margin: 0 auto; position: relative; flex-shrink: 0;
-  animation: breathe 4s ease-in-out infinite;
-  transform-origin: 50% 85%;
-}
-.talk-avatar::before { /* head */
-  content: ""; position: absolute; left: 50%; top: 0;
-  width: 72%; aspect-ratio: 1; transform: translateX(-50%);
-  border-radius: 50%;
-  background: radial-gradient(circle at 38% 32%, #EFDCAC 0%, var(--gold) 55%, #B9975A 100%);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, .25);
-}
-.talk-avatar::after { /* shoulders */
-  content: ""; position: absolute; left: 50%; bottom: 0;
-  width: 100%; height: 42%; transform: translateX(-50%);
-  border-radius: 50% 50% 18px 18px / 90% 90% 18px 18px;
-  background: linear-gradient(180deg, #2E6B6C, var(--nested));
+  border-radius: 24px; overflow: hidden;
+  background: #173F40;
   border: 1px solid var(--border-soft);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, .30);
+  animation: breathe 4s ease-in-out infinite;
+  transform-origin: 50% 88%;
 }
-.talk-avatar .eye {
-  position: absolute; top: 27%; z-index: 1;
-  width: 7.5%; height: 9%; border-radius: 50%; background: #2A2113;
-  animation: blink 4.8s ease-in-out infinite;
+.talk-avatar .face {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; opacity: 0; pointer-events: none;
+  transition: opacity .12s ease; user-select: none;
 }
-.talk-avatar .eye-left { left: 37%; }
-.talk-avatar .eye-right { right: 37%; }
-.talk-avatar .mouth {
-  position: absolute; left: 50%; top: 47%; z-index: 1;
-  width: 20%; height: 4.5%; margin-left: -10%;
-  border-radius: 999px; background: #2A2113;
-  transition: height .08s ease;
-}
+.talk-avatar .face-base { opacity: 1; }
+.talk-avatar .face-blink { animation: blink 4.8s ease-in-out infinite; }
+.talk-avatar.greeting .face-smile { opacity: 1; }
+#chat-stage .talk-avatar, #demo-stage .talk-avatar { --avatar-size: min(212px, 58vw); }
 @keyframes breathe {
   0%, 100% { transform: translateY(0) scale(1); }
   50% { transform: translateY(-2px) scale(1.012); }
 }
-@keyframes blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(.12); } }
+@keyframes blink {
+  0%, 92.5%, 100% { opacity: 0; }
+  94.5%, 96.5% { opacity: 1; }
+}
 @keyframes nod {
   0%, 100% { transform: rotate(0deg) translateY(0); }
-  30% { transform: rotate(2deg) translateY(3px); }
-  60% { transform: rotate(-1.2deg) translateY(1px); }
+  30% { transform: rotate(1.6deg) translateY(3px); }
+  60% { transform: rotate(-1deg) translateY(1px); }
 }
-@keyframes bob { from { transform: translateY(0); } to { transform: translateY(-5px); } }
-@keyframes talk { from { height: 3%; } to { height: 9%; } }
+@keyframes bob { from { transform: translateY(0); } to { transform: translateY(-4px); } }
+@keyframes talk-layer { from { opacity: 1; } to { opacity: 0; } }
+@keyframes think-gaze {
+  0%, 100% { transform: translate(0, 0) rotate(0deg); }
+  35% { transform: translate(3px, -2px) rotate(.8deg); }
+  70% { transform: translate(-3px, -1px) rotate(-.8deg); }
+}
 @keyframes ring-pulse {
   0%, 100% { box-shadow: 0 0 0 0 rgba(217, 184, 117, 0); }
   50% { box-shadow: 0 0 0 3px rgba(217, 184, 117, .35); }
 }
 #chat-stage.listening .talk-avatar, #demo-stage.listening .talk-avatar { animation: nod 1.15s ease-in-out infinite; }
 #chat-stage.listening, #demo-stage.listening { animation: ring-pulse 1.8s ease-in-out infinite; border-color: rgba(217, 184, 117, .5); }
-#chat-stage.thinking .talk-avatar, #demo-stage.thinking .talk-avatar { animation: breathe 1.6s ease-in-out infinite; }
+#chat-stage.thinking .talk-avatar, #demo-stage.thinking .talk-avatar { animation: think-gaze 2.6s ease-in-out infinite; }
 .talk-stage.speaking .talk-avatar, .talk-avatar.speaking { animation: bob .5s ease-in-out infinite alternate; }
-.talk-stage.speaking .mouth, .talk-avatar.speaking .mouth { animation: talk .22s ease-in-out infinite alternate; }
+.talk-stage.speaking .face-talk, .talk-avatar.speaking .face-talk {
+  animation: talk-layer .26s steps(1, end) infinite alternate;
+}
+.talk-avatar.mouth-pulse .face-talk { opacity: 1 !important; animation: none; }
 .talk-avatar.listening { animation: nod 1.1s ease-in-out infinite; }
 .talk-avatar.reacting { animation: react-bounce .55s ease-in-out 2; }
 @keyframes react-bounce { 0%, 100% { transform: translateY(0) scale(1); } 40% { transform: translateY(-10px) scale(1.05); } }
@@ -403,7 +403,8 @@ audio { width: 100%; margin: 12px 0; }
   transform: translateX(-50%); animation: float-up 1.6s ease-out forwards; pointer-events: none;
 }
 @keyframes float-up { from { opacity: 1; transform: translate(-50%, 0); } to { opacity: 0; transform: translate(-50%, -90px); } }
-.talk-stage.still .talk-avatar, .talk-stage.still .mouth, .talk-stage.still .eye { animation: none !important; }
+.talk-stage.still .talk-avatar, .talk-stage.still .face { animation: none !important; }
+.talk-stage.still .face-blink, .talk-stage.still .face-talk { opacity: 0 !important; }
 .chat-camera {
   position: absolute; right: 14px; top: 14px; z-index: 4;
   width: 84px; aspect-ratio: 3/4; object-fit: cover;
@@ -467,7 +468,7 @@ body.kb-open .chat-input-row { bottom: 10px; }
   padding: 24px; margin: 16px 0; box-shadow: var(--shadow-card);
   display: flex; gap: 20px; align-items: center; min-height: 168px;
 }
-.clone-hero .talk-avatar { --avatar-size: 96px; margin: 0; }
+.clone-hero .talk-avatar { --avatar-size: 104px; margin: 0; border-radius: 18px; }
 .clone-hero-text { flex: 1; min-width: 0; }
 .clone-hero-text h2 { margin: 0 0 4px; font-size: 24px; }
 .ready-line { display: flex; align-items: center; gap: 8px; color: var(--success); font-weight: 600; font-size: 14px; }
@@ -595,7 +596,7 @@ video { max-width: 100%; }
   background: radial-gradient(120% 90% at 50% 0%, var(--nested), var(--card));
 }
 .room-stage .clone-tile video { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; }
-.room-stage .clone-tile .talk-avatar { --avatar-size: 72px; }
+.room-stage .clone-tile .talk-avatar { --avatar-size: 86px; border-radius: 14px; }
 .room-stage .clone-tile .watermark { right: 6px; bottom: 6px; height: 20px; font-size: 8px; padding: 0 6px; }
 .room-stage .clone-tile .ai-badge { right: 6px; top: 6px; font-size: 9px; padding: 3px 7px; }
 .room-stage .clone-tile .pane-label { left: 6px; top: 6px; font-size: 10px; padding: 3px 8px; }
@@ -673,11 +674,11 @@ dl div { display: flex; justify-content: space-between; padding: 6px 0; border-b
     animation-iteration-count: 1 !important;
     transition-duration: .001s !important;
   }
-  .talk-avatar, .talk-avatar .eye,
+  .talk-avatar, .talk-avatar .face,
   #chat-stage.listening .talk-avatar, #chat-stage.thinking .talk-avatar,
-  #chat-stage.speaking .talk-avatar, #chat-stage.speaking .mouth,
+  #chat-stage.speaking .talk-avatar, #chat-stage.speaking .face-talk,
   #demo-stage.listening .talk-avatar, #demo-stage.thinking .talk-avatar,
-  #demo-stage.speaking .talk-avatar, #demo-stage.speaking .mouth,
+  #demo-stage.speaking .talk-avatar, #demo-stage.speaking .face-talk,
   .hero-halo, .thinking-dots span { animation: none !important; }
   html { scroll-behavior: auto; }
 }

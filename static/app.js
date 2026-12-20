@@ -94,6 +94,34 @@ function toast(text) {
   toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
 }
 
+/* The illustrated figure: layered expression frames of one
+   character (base / smile / talk / blink). The demo's Maya and
+   the default clone figure share the same warm illustrated world. */
+function avatarFigure(character) {
+  const figure = document.createElement("div");
+  figure.className = "talk-avatar";
+  figure.dataset.character = character;
+  figure.setAttribute("aria-hidden", "true");
+  [["base", ""], ["smile", "-smile"], ["talk", "-talk"], ["blink", "-blink"]]
+    .forEach(([name, suffix]) => {
+      const img = document.createElement("img");
+      img.className = "face face-" + name;
+      img.src = "/avatar/" + character + suffix + ".webp";
+      img.alt = "";
+      img.draggable = false;
+      figure.appendChild(img);
+    });
+  return figure;
+}
+
+/* A warm smile when you arrive, then back to resting. */
+function greetAvatar(id) {
+  const figure = $(id);
+  if (!figure) return;
+  figure.classList.add("greeting");
+  setTimeout(() => figure.classList.remove("greeting"), 2800);
+}
+
 function show(view) {
   ["auth", "demo", "home", "create", "chat", "mirror", "talk", "clones", "privacy", "connections", "settings", "live"].forEach((v) => {
     $("view-" + v).classList.toggle("hidden", v !== view);
@@ -106,7 +134,8 @@ function show(view) {
   if (view === "create") prepareCreate();
   if (view === "clones") loadClones().then(renderCloneList);
   if (view === "mirror" || view === "talk" || view === "chat") loadClones().then(fillCloneSelects);
-  if (view === "chat") loadClones().then(() => { renderChatStarters(); renderPastTalks(); });
+  if (view === "chat") { greetAvatar("chat-avatar"); loadClones().then(() => { renderChatStarters(); renderPastTalks(); }); }
+  if (view === "demo") greetAvatar("demo-avatar");
   if (view !== "chat") { interruptChat(); stopChatCamera(); }
   if (view !== "demo") { interruptDemo(); stopDemoCamera(); }
   if (view === "talk") loadClones().then(() => renderTalkHistory());
@@ -392,13 +421,7 @@ function renderHome() {
   const card = $("home-clone-card");
   card.innerHTML = "";
   card.className = "clone-hero";
-  const figure = document.createElement("div");
-  figure.className = "talk-avatar";
-  figure.setAttribute("aria-hidden", "true");
-  const eyeL = document.createElement("span"); eyeL.className = "eye eye-left";
-  const eyeR = document.createElement("span"); eyeR.className = "eye eye-right";
-  const mouth = document.createElement("div"); mouth.className = "mouth";
-  figure.append(eyeL, eyeR, mouth);
+  const figure = avatarFigure("clone");
   const text = document.createElement("div");
   text.className = "clone-hero-text";
   const title = document.createElement("h2");
@@ -1225,10 +1248,10 @@ async function chatSpeakReply(answer, clone, language, startedAt) {
       onBoundary: () => {
         // A word boundary from the device voice: a small mouth
         // pulse in step with the speech itself.
-        const mouth = $("chat-avatar").querySelector(".mouth");
-        if (!mouth) return;
-        mouth.style.height = "15px";
-        setTimeout(() => { mouth.style.height = ""; }, 90);
+        const figure = $("chat-avatar");
+        if (!figure) return;
+        figure.classList.add("mouth-pulse");
+        setTimeout(() => figure.classList.remove("mouth-pulse"), 110);
       },
     });
     if (token !== chatState.speakToken) return;
@@ -1542,10 +1565,10 @@ async function demoSpeakReply(answer, startedAt) {
     $("demo-caption").textContent = sentence;
     await speakCloneLine(sentence, DEMO_CLONE, "en-US", null, {
       onBoundary: () => {
-        const mouth = $("demo-avatar").querySelector(".mouth");
-        if (!mouth) return;
-        mouth.style.height = "15px";
-        setTimeout(() => { mouth.style.height = ""; }, 90);
+        const figure = $("demo-avatar");
+        if (!figure) return;
+        figure.classList.add("mouth-pulse");
+        setTimeout(() => figure.classList.remove("mouth-pulse"), 110);
       },
     });
     if (token !== demoState.speakToken) return;
