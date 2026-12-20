@@ -1178,3 +1178,16 @@ body.demo-fullscreen .demo-topbar { flex-wrap: wrap; }
 body.demo-typing #view-demo .chat-input-row { bottom: calc(18px + var(--kb, 0px) + var(--safe-bottom, 0px)); }
 body.kb-open.demo-fullscreen #view-demo .demo-label { display: none; }
 body.kb-open.demo-fullscreen #demo-stage .stage-name { top: calc(62px + var(--safe-top, 0px)); font-size: 22px; }
+/* Motion discipline: stillness like a real video call. No dancing:
+   sway/bob/breathing reduced to barely-there; life is expression,
+   mouth and blink. */
+body.demo-fullscreen #demo-stage.speaking #demo-avatar,
+.talk-stage.speaking .talk-avatar, .talk-avatar.speaking {
+  animation: stillSway 7s ease-in-out infinite alternate; }
+@keyframes stillSway {
+  from { transform: rotate(-.12deg) translateY(0); }
+  to { transform: rotate(.12deg) translateY(-1px); } }
+#demo-avatar .face-base, #chat-avatar .face-base { animation: breatheStill 6s ease-in-out infinite; }
+@keyframes breatheStill { 0%,100% { scale: 1; } 50% { scale: 1.002; } }
+#demo-avatar.nod, #chat-avatar.nod { animation: nodStill .8s ease-in-out; }
+@keyframes nodStill { 0%,100% { transform: translateY(0); } 40% { transform: translateY(2px); } }
