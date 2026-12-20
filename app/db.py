@@ -319,6 +319,9 @@ _MIGRATIONS = {
         # The clone's family safe-word, stored only as a PBKDF2
         # hash (same format as passwords) — never the word itself.
         "safe_word_hash": "TEXT",
+        # The owner's guided 30-second recording (face + voice,
+        # watermark burned in), stored per clone, owner-only.
+        "clone_video_path": "TEXT",
     },
     # Optional IANA timezone name alongside the fixed offset, so
     # delivery and due times can follow daylight saving in the

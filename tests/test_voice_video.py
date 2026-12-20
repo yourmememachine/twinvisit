@@ -1,0 +1,143 @@
+"""Clone video + cloned voice: owner-only storage, honest
+unavailable state, mocked instant providers, cache."""
+import io
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+PW = "Str0ng!Pass-42"
+
+
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("TWINVISIT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("TWINVISIT_MAIL_MODE", "capture")
+    monkeypatch.setenv("TWINVISIT_ALLOW_CAPTURE", "1")
+    from app import db, mailer, ratelimit
+    ratelimit.reset()
+    mailer.outbox.clear()
+    db.init_db()
+    from app.main import app
+    with TestClient(app) as c:
+        yield c
+
+
+def _register(client, email):
+    from app import mailer
+    res = client.post("/api/auth/register", json={
+        "email": email, "password": PW,
+        "display_name": "Alex", "age_confirmed": True})
+    code = [m for m in mailer.outbox if m["to"] == email][-1]["code"]
+    done = client.post("/api/auth/register/verify", json={
+        "pending_id": res.json()["pending_id"], "code": code})
+    return {"Authorization": f"Bearer {done.json()['token']}"}
+
+
+@pytest.fixture()
+def auth(client):
+    return _register(client, "owner@example.com")
+
+
+@pytest.fixture()
+def make_user(client):
+    return lambda email: _register(client, email)
+
+
+from app import voice
+
+
+def _clone(client, auth):
+    r = client.post("/api/clones", json={"name": "Me"}, headers=auth)
+    assert r.status_code in (200, 201), r.text
+    return r.json()
+
+
+def test_clone_video_round_trip_and_owner_only(client, auth, make_user):
+    clone = _clone(client, auth)
+    webm = b"\x1a\x45\xdf\xa3" + b"\x00" * 20000
+    r = client.post(
+        f"/api/clones/{clone['id']}/clone-video",
+        files={"file": ("video.webm", io.BytesIO(webm), "video/webm")},
+        data={"recorded_in_browser": "true"}, headers=auth)
+    assert r.status_code == 200, r.text
+    assert r.json()["has_clone_video"] is True
+    assert "clone_video_path" not in r.json()
+    got = client.get(f"/api/clones/{clone['id']}/clone-video", headers=auth)
+    assert got.status_code == 200 and got.content == webm
+    other = make_user("other@example.com")
+    denied = client.get(f"/api/clones/{clone['id']}/clone-video",
+                        headers=other)
+    assert denied.status_code in (403, 404)
+
+
+def test_clone_video_rejects_file_upload_and_junk(client, auth):
+    clone = _clone(client, auth)
+    webm = b"\x1a\x45\xdf\xa3" + b"\x00" * 20000
+    r = client.post(
+        f"/api/clones/{clone['id']}/clone-video",
+        files={"file": ("video.webm", io.BytesIO(webm), "video/webm")},
+        data={"recorded_in_browser": "false"}, headers=auth)
+    assert r.status_code == 422
+    r = client.post(
+        f"/api/clones/{clone['id']}/clone-video",
+        files={"file": ("video.webm", io.BytesIO(b"junk" * 5000),
+                        "video/webm")},
+        data={"recorded_in_browser": "true"}, headers=auth)
+    assert r.status_code == 422
+
+
+def test_voice_reply_unavailable_without_provider(client, auth, monkeypatch):
+    for var in ("ELEVENLABS_API_KEY", "TWINVISIT_ELEVENLABS_VOICE_ID",
+                "CARTESIA_API_KEY", "TWINVISIT_CARTESIA_VOICE_ID",
+                "TWINVISIT_F5_TTS"):
+        monkeypatch.delenv(var, raising=False)
+    clone = _clone(client, auth)
+    r = client.post(f"/api/clones/{clone['id']}/voice-reply",
+                    json={"text": "Hello there."}, headers=auth)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "unavailable"
+
+
+def test_voice_reply_mocked_instant_provider_caches(client, auth, monkeypatch):
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "test-key")
+    monkeypatch.setenv("TWINVISIT_ELEVENLABS_VOICE_ID", "voice123")
+    calls = []
+    monkeypatch.setattr(voice, "_synth_elevenlabs",
+                        lambda text: calls.append(text) or b"MP3DATA")
+    clone = _clone(client, auth)
+    r = client.post(f"/api/clones/{clone['id']}/voice-reply",
+                    json={"text": "Hello there."}, headers=auth)
+    assert r.json()["status"] in ("pending", "ready")
+    key = r.json()["key"]
+    for _ in range(50):
+        got = client.get(
+            f"/api/clones/{clone['id']}/voice-audio/{key}", headers=auth)
+        if got.status_code == 200:
+            break
+    assert got.status_code == 200 and got.content == b"MP3DATA"
+    again = client.post(f"/api/clones/{clone['id']}/voice-reply",
+                        json={"text": "Hello there."}, headers=auth)
+    assert again.json()["status"] == "ready"
+    assert len(calls) == 1  # cache hit, no second synthesis
+
+
+def test_voice_audio_key_validation(client, auth):
+    clone = _clone(client, auth)
+    r = client.get(f"/api/clones/{clone['id']}/voice-audio/../../etc",
+                   headers=auth)
+    assert r.status_code in (404, 422)
+
+
+def test_memory_match_abstains_on_tie():
+    from app.main import _match_qa
+    entries = [
+        {"id": 1, "question": "family rule", "answer": "Family first always"},
+        {"id": 2, "question": "family rule", "answer": "Work first always"},
+    ]
+    assert _match_qa(entries, "what is the family rule") is None
+    entries[1]["answer"] = "Family first always"
+    assert _match_qa(entries, "what is the family rule")["id"] == 1

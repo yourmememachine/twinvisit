@@ -308,7 +308,7 @@ audio { width: 100%; margin: 12px 0; }
   min-height: 340px;
   display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
 }
-#chat-stage, #demo-stage { height: clamp(280px, 44dvh, 480px); min-height: 280px; }
+#chat-stage, #demo-stage { height: clamp(280px, 44dvh, 480px); min-height: 280px; position: relative; overflow: hidden; }
 .stage-name {
   position: absolute; left: 16px; top: 14px; z-index: 3;
   font-size: 13px; font-weight: 600; color: var(--ivory);
@@ -800,3 +800,8 @@ dl div { display: flex; justify-content: space-between; padding: 6px 0; border-b
   .hero-halo, .thinking-dots span { animation: none !important; }
   html { scroll-behavior: auto; }
 }
+
+/* Owner's own recorded video on the call screen */
+.chat-clone-video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit}
+.chat-clone-video.mouth-pulse{animation:mouthPulse .28s ease-in-out infinite alternate}
+@keyframes mouthPulse{from{transform:scale(1)}to{transform:scale(1.012)}}

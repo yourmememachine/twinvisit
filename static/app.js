@@ -731,12 +731,14 @@ $("consent-rec-btn").addEventListener("click", async () => {
     consentDrawing = false;
     // Kept on this device only; offer a download so the user keeps it.
     const ext = extForMime(mime, "webm");
-    const url = URL.createObjectURL(new Blob(chunks, { type: mime || "video/webm" }));
+    state.cloneVideoBlob = new Blob(chunks, { type: mime || "video/webm" });
+    state.cloneVideoMime = mime;
+    const url = URL.createObjectURL(state.cloneVideoBlob);
     const box = $("consent-download");
     box.innerHTML = "";
     const a = document.createElement("a");
     a.href = url; a.download = "twinvisit-consent." + ext;
-    a.textContent = "Download your consent video (stays on your device)";
+    a.textContent = "Download your recording";
     a.className = "btn small ghost";
     box.appendChild(a);
   };
@@ -753,6 +755,7 @@ $("consent-rec-btn").addEventListener("click", async () => {
     const preview = $("sample-preview");
     preview.src = URL.createObjectURL(state.sampleBlob);
     preview.classList.remove("hidden");
+    $("record-prompt").classList.add("hidden");
     $("sample-status").textContent = "Recorded. Play it back, or record again — then tick each box below.";
     setConsentRecordingUi(false, "Record again");
     if (consentStream) { consentStream.getTracks().forEach((t) => t.stop()); consentStream = null; }
@@ -763,15 +766,36 @@ $("consent-rec-btn").addEventListener("click", async () => {
   drawConsentFrame();
   rec.start();
   sampleRecorder.start();
-  setConsentRecordingUi(true, "Stop — read the phrase out loud");
+  setConsentRecordingUi(true, "Stop");
+  /* Guided 30 seconds: consent phrase first, then prompts that
+     give the twin natural voice and face — smiles, nods, warmth.
+     Auto-stops at 35s; retake any time. */
+  const prompts = [
+    "Now smile and say: Hello, it is really good to see you.",
+    "Nod slowly, and say: I am listening. Tell me everything.",
+    "Say warmly: I am proud of you. I always will be.",
+    "Laugh a little, then say: That is a good one.",
+    "Say gently: It is okay. I am right here with you.",
+  ];
+  const promptEl = $("record-prompt");
+  promptEl.classList.remove("hidden");
+  promptEl.textContent = "Read the phrase above out loud.";
   const startedAt = Date.now();
   const tick = () => {
     const secs = Math.floor((Date.now() - startedAt) / 1000);
-    $("consent-timer").textContent = "● " + Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0");
+    $("consent-timer").textContent = "● " + secs + "s / 30s";
+    if (secs >= 8) {
+      const idx = Math.min(prompts.length - 1, Math.floor((secs - 8) / 5));
+      promptEl.textContent = prompts[idx];
+    }
+    if (secs >= 35 && consentRecorder && consentRecorder.state === "recording") {
+      consentRecorder.stop();
+      if (sampleRecorder && sampleRecorder.state === "recording") sampleRecorder.stop();
+    }
   };
   tick();
   consentTimer = setInterval(tick, 500);
-  $("sample-status").textContent = "Recording… read the phrase above, looking at the camera. Tap the button again when you finish.";
+  $("sample-status").textContent = "Recording your 30 seconds… follow the prompts. It stops by itself — or tap Stop.";
 });
 
 $("create-finish").addEventListener("click", async () => {
@@ -790,7 +814,13 @@ $("create-finish").addEventListener("click", async () => {
     form.append("phrase", state.draft.consent_phrase);
     form.append("recorded_in_browser", "true");
     await api("/api/clones/" + state.draft.id + "/voice-sample", { method: "POST", body: form });
-    state.draft = null; state.sampleBlob = null;
+    if (state.cloneVideoBlob) {
+      const vform = new FormData();
+      vform.append("file", state.cloneVideoBlob, "video." + extForMime(state.cloneVideoMime, "webm"));
+      vform.append("recorded_in_browser", "true");
+      await api("/api/clones/" + state.draft.id + "/clone-video", { method: "POST", body: vform });
+    }
+    state.draft = null; state.sampleBlob = null; state.cloneVideoBlob = null;
     $("consent-confirm").checked = false;
     $("consent-ack-circle").checked = false;
     $("consent-ack-watermark").checked = false;

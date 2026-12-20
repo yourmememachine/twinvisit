@@ -252,3 +252,32 @@ To restore:
   publicly yet. This document is the plan, not a claim of a live site.
 - Server-side voice cloning from the saved sample is a future step;
   the live site would launch with the honest v1 scope in README.md.
+
+
+
+## Voice + clone video (free-only stack)
+
+The guided 30-second recording stores face+voice per clone
+(owner-only, watermark burned in); the call screen loops that
+video, mouth pulse synced to speech. Replies speak
+sentence-by-sentence so the first sentence starts while the rest
+generate. Routes, in priority order, all env-configured:
+
+1. Instant cloned voice (paid, optional, owner's decision):
+   Cartesia CARTESIA_API_KEY + TWINVISIT_CARTESIA_VOICE_ID
+   (cloning from $5/mo Pro, ~133 spoken min) or ElevenLabs
+   ELEVENLABS_API_KEY + TWINVISIT_ELEVENLABS_VOICE_ID (cloning
+   from $6/mo Starter, ~30 min). Neither free tier includes
+   voice cloning (checked Dec 2026).
+2. Local cloned voice, free and private: TWINVISIT_F5_TTS=1
+   (F5-TTS from the stored sample; minutes per reply on CPU, so
+   it arrives as a voice note after the instant voice).
+3. Free natural voice (not the owner's clone):
+   TWINVISIT_GEMINI_TTS=1 with the free Gemini key (prebuilt
+   voice, ~10 requests/day free) or TWINVISIT_GROQ_TTS=1 with
+   the free Groq key (Orpheus, 200 chars/request, ~100/day).
+4. Device voice: instant, unlimited, always available.
+
+Brain: GEMINI_API_KEY or GROQ_API_KEY (free tiers) + free news
+RSS. No key anywhere = memory-only answers + device voice,
+stated honestly in the app.

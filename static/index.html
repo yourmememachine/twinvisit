@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TwinVisit">
-<link rel="stylesheet" href="/style.css?v=8">
+<link rel="stylesheet" href="/style.css?v=9">
 <link rel="preload" as="image" href="/avatar/maya.webp">
 <link rel="preload" as="image" href="/avatar/clone.webp">
 </head>
@@ -182,7 +182,7 @@
     <details class="card">
       <summary>Trust &amp; privacy</summary>
       <p><strong>Consent is a recorded attestation.</strong> A clone activates when you record yourself in the browser reading that clone's consent phrase and confirm the recording is you. The server checks the submitted phrase and that the recording is real audio — it cannot listen to it, and does not verify the voice is yours. Server-side voice verification must be in place before any future voice-cloning step may use a stored sample.</p>
-      <p><strong>Your recordings stay yours.</strong> Mirror sessions and consent camera recordings are made in your browser and stay on your device — the server has no video upload at all.</p>
+      <p><strong>Your recordings stay yours.</strong> Mirror sessions stay on your device. Your 30-second clone recording is saved in your account only — it is what lets your twin answer in your own voice and video — and deleting your clone or account deletes it.</p>
       <p><strong>Voice samples are private.</strong> The one short sample per clone is stored only in your account, capped at 5 MB, and no other account can open it.</p>
       <p><strong>Delete means delete.</strong> Deleting a clone wipes its sample and talk lines; deleting your account wipes everything — every row and every file.</p>
       <p><strong>Your data is not for sale.</strong> Nothing you record or type here is sold or shared. Accounts are for adults (18+) only.</p>
@@ -209,7 +209,7 @@
 
     <div class="card">
       <h2>Say this on camera</h2>
-      <p>Before you record, read this plainly: this one recording creates a representation of your appearance and voice. It is your consent and your voice sample in a single take. The camera video stays on your device with the watermark burned in; only the short voice recording is saved, in your account only. The server checks the phrase and that the recording is real audio — it cannot listen to it or verify your voice.</p>
+      <p>Before you record, read this plainly: this one recording creates a representation of your appearance and voice. It is your consent and your voice sample in a single take. The recording — face and voice, watermark burned in — is saved in your account only, so your twin can talk back with your own voice and video. Only you can access it, and deleting your clone deletes it. The server checks the phrase and that the recording is real audio — it cannot listen to it or verify your voice.</p>
       <p id="consent-phrase" class="phrase">Getting your phrase…</p>
       <div class="consent-preview">
         <video id="consent-video" autoplay playsinline muted class="hidden"></video>
@@ -223,7 +223,8 @@
         <span id="consent-rec-label" class="record-label">Record</span>
         <span id="consent-timer" class="record-timer" aria-live="polite"></span>
       </div>
-      <p id="sample-status" class="fine center">One recording does it all — it is your consent and your voice sample. Look at the camera and read the phrase out loud.</p>
+      <p id="record-prompt" class="phrase hidden" aria-live="polite"></p>
+      <p id="sample-status" class="fine center">One 30-second recording does it all — your consent, your voice, and your face for video calls with your twin. Read the phrase first, then follow the prompts. It stops by itself.</p>
       <audio id="sample-preview" controls class="hidden"></audio>
       <div id="consent-download"></div>
     </div>
@@ -703,7 +704,7 @@
     <div class="card">
       <h2>What is stored, and why</h2>
       <p><strong>On this server, in your account only:</strong> your email and display name; a salted hash of your password (never the password itself); your clone profiles (name, look, pitch and speed settings); the consent phrase issued for each clone and whether it was confirmed; one voice sample per clone — the short browser recording you attest is you reading that clone's consent phrase, capped at 5 MB, stored unused for a future voice step; the talk lines you type in Talk Mode, each with its language; and your Talk to my clone conversations — the words you type or speak and your clone's answers — kept as past talks you can read back or delete (picked by you, or detected from what you typed — on your device, in the browser).</p>
-      <p><strong>Never stored on this server:</strong> mirror session recordings and consent camera recordings. Those are made in your browser and stay on your device unless you download them yourself. The server has no video upload at all.</p>
+      <p><strong>Stored in your account only:</strong> your 30-second clone recording (face and voice, watermark burned in) and any cloned-voice replies generated from it. Owner-only, deletable with your clone or account, never used to train public models. Mirror session recordings never leave your device.</p>
       <h2>How long it is kept</h2>
       <p>Until you delete it. Deleting a clone removes that clone, its talk lines, its past talks and its voice sample file. Deleting your account removes everything — every row and every file. There is no other retention period and no backup copy is kept by the app itself. Inside the database file, deletion is thorough: secure deletion is on (deleted content is zeroed, not left in free pages) and the write-ahead log is checkpointed after a deletion, so deleted data does not linger there as far as the database engine allows.</p>
       <h2>The watermark</h2>
@@ -753,6 +754,6 @@
 </nav>
 
 <script src="/vendor/mediapipe-pose/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk"></script>
-<script src="/app.js?v=8"></script>
+<script src="/app.js?v=9"></script>
 </body>
 </html>

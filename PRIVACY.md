@@ -32,11 +32,15 @@ On the server, in your account only:
   your check-in plans (a person, a weekday, a local time, a
   message). See "Live Talk rooms, check-ins and summaries".
 
-Never stored on the server: mirror session recordings and consent
-camera recordings. Those are made in your browser and stay on your
-device unless you download them yourself. The server has no video
-upload endpoint at all. Live Talk adds no upload either: camera
-pictures in a room are shown on each person's own device only.
+Never stored on the server: mirror session recordings. Those are
+made in your browser and stay on your device unless you download
+them yourself. Your guided 30-second clone recording (face and
+voice, watermark burned in) IS stored, in your account only, so
+your twin can answer with your own voice and video; deleting your
+clone or account deletes it and any cloned-voice replies made
+from it, and it never trains public models. Live Talk adds no
+upload either: camera pictures in a room are shown on each
+person's own device only.
 
 ## How long it is kept
 

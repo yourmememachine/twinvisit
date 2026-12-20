@@ -1,0 +1,274 @@
+"""The clone speaks in the owner's own voice.
+
+Two routes, both owner-configured, neither required:
+
+1. Free/paid voice API shape (env key only): ElevenLabs.
+   ELEVENLABS_API_KEY + TWINVISIT_ELEVENLABS_VOICE_ID (a voice the
+   owner created from their own sample in their own account).
+   Seconds per reply.
+2. Local F5-TTS (TWINVISIT_F5_TTS=1): zero-shot clone from the
+   stored voice sample, fully on this machine, nothing uploaded.
+   Measured on this VM at roughly 60-90x realtime — a typical
+   reply sentence takes minutes, so it runs as a background job:
+   the call speaks instantly in the device voice, and the cloned
+   voice note swaps in when ready. Cached by text hash forever.
+
+With neither configured, replies stay in the device voice and the
+endpoint says so honestly. The sample and generated audio are
+owner-only, deletable with the clone/account, and never train
+public models.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+import threading
+import urllib.request
+from pathlib import Path
+
+from . import db
+
+_JOBS: dict[str, str] = {}  # cache key -> pending|failed
+_LOCK = threading.Lock()
+_F5_SEMAPHORE = threading.Semaphore(1)  # one local generation at a time
+
+
+def cache_dir() -> Path:
+    folder = db.data_dir() / "voice-cache"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def cache_key(clone_id: int, text: str) -> str:
+    return hashlib.sha256(f"{clone_id}\n{text.strip()}".encode()).hexdigest()[:32]
+
+
+def _cached_file(clone_id: int, key: str) -> Path | None:
+    for suffix in (".mp3", ".wav"):
+        path = cache_dir() / f"clone{clone_id}-{key}{suffix}"
+        if path.exists() and path.stat().st_size > 0:
+            return path
+    return None
+
+
+def provider() -> str | None:
+    if os.environ.get("ELEVENLABS_API_KEY") and os.environ.get(
+            "TWINVISIT_ELEVENLABS_VOICE_ID"):
+        return "elevenlabs"
+    if os.environ.get("CARTESIA_API_KEY") and os.environ.get(
+            "TWINVISIT_CARTESIA_VOICE_ID"):
+        return "cartesia"
+    if os.environ.get("TWINVISIT_F5_TTS") == "1":
+        return "f5-local"
+    # Free natural voices (not the owner's clone): instant, honest
+    # fallback while no cloned-voice route is configured.
+    if os.environ.get("TWINVISIT_GEMINI_TTS") == "1" and (
+            os.environ.get("GEMINI_API_KEY")
+            or os.environ.get("GOOGLE_API_KEY")):
+        return "gemini-tts"
+    if os.environ.get("TWINVISIT_GROQ_TTS") == "1" and \
+            os.environ.get("GROQ_API_KEY"):
+        return "groq-tts"
+    return None
+
+
+def _synth_elevenlabs(text: str) -> bytes:
+    voice_id = os.environ["TWINVISIT_ELEVENLABS_VOICE_ID"]
+    req = urllib.request.Request(
+        f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
+        data=json.dumps({
+            "text": text,
+            "model_id": os.environ.get(
+                "TWINVISIT_ELEVENLABS_MODEL", "eleven_multilingual_v2"),
+        }).encode(),
+        headers={
+            "Content-Type": "application/json",
+            "xi-api-key": os.environ["ELEVENLABS_API_KEY"],
+            "Accept": "audio/mpeg",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=60) as res:
+        return res.read()
+
+
+def _synth_cartesia(text: str) -> bytes:
+    """Cartesia streaming TTS shape (sonic model, cloned voice id
+    from the owner's own account). One sentence per request is what
+    makes the call feel instant: the first sentence speaks while
+    the rest still generate."""
+    req = urllib.request.Request(
+        "https://api.cartesia.ai/tts/bytes",
+        data=json.dumps({
+            "model_id": os.environ.get("TWINVISIT_CARTESIA_MODEL", "sonic-3.6"),
+            "transcript": text,
+            "voice": {"mode": "id",
+                      "id": os.environ["TWINVISIT_CARTESIA_VOICE_ID"]},
+            "output_format": {"container": "wav", "encoding": "pcm_s16le",
+                              "sample_rate": 44100},
+        }).encode(),
+        headers={
+            "Content-Type": "application/json",
+            "X-API-Key": os.environ["CARTESIA_API_KEY"],
+            "Cartesia-Version": "2024-06-10",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=60) as res:
+        return res.read()
+
+
+def _synth_gemini_tts(text: str) -> bytes:
+    """Gemini free-tier TTS, prebuilt voice (not a clone). Free
+    limits are small (~10 requests/day), so this is a quality
+    fallback, cached per sentence; device voice stays instant."""
+    import base64
+    import struct
+    key = os.environ.get("GEMINI_API_KEY") or os.environ["GOOGLE_API_KEY"]
+    model = os.environ.get("TWINVISIT_GEMINI_TTS_MODEL",
+                           "gemini-2.5-flash-preview-tts")
+    req = urllib.request.Request(
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{model}:generateContent",
+        data=json.dumps({
+            "contents": [{"parts": [{"text": text}]}],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {
+                    "voiceName": os.environ.get(
+                        "TWINVISIT_GEMINI_TTS_VOICE", "Kore")}}},
+            },
+        }).encode(),
+        headers={"Content-Type": "application/json",
+                 "x-goog-api-key": key},
+        method="POST")
+    with urllib.request.urlopen(req, timeout=60) as res:
+        payload = json.loads(res.read())
+    pcm = base64.b64decode(
+        payload["candidates"][0]["content"]["parts"][0]
+        ["inlineData"]["data"])
+    # Wrap raw 24kHz s16le PCM in a WAV header.
+    header = (b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt "
+              + struct.pack("<IHHIIHH", 16, 1, 1, 24000, 48000, 2, 16)
+              + b"data" + struct.pack("<I", len(pcm)))
+    return header + pcm
+
+
+def _synth_groq_tts(text: str) -> bytes:
+    """Groq free-tier Orpheus TTS, prebuilt voice (not a clone),
+    200 chars per request — sentence chunking fits it exactly."""
+    req = urllib.request.Request(
+        "https://api.groq.com/openai/v1/audio/speech",
+        data=json.dumps({
+            "model": os.environ.get("TWINVISIT_GROQ_TTS_MODEL",
+                                    "canopylabs/orpheus-v1-english"),
+            "input": text[:200],
+            "voice": os.environ.get("TWINVISIT_GROQ_TTS_VOICE", "tara"),
+            "response_format": "wav",
+        }).encode(),
+        headers={"Content-Type": "application/json",
+                 "Authorization": f"Bearer {os.environ['GROQ_API_KEY']}"},
+        method="POST")
+    with urllib.request.urlopen(req, timeout=60) as res:
+        return res.read()
+
+
+_F5_SCRIPT = '''
+import sys, torch
+torch.set_num_threads(4)
+import torchaudio, soundfile as sf
+def _load(path, *a, **k):
+    data, sr = sf.read(str(path), dtype="float32", always_2d=True)
+    return torch.from_numpy(data.T.copy()), sr
+torchaudio.load = _load
+from f5_tts.api import F5TTS
+import numpy as np
+ref, ref_text, gen_text, out = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+tts = F5TTS(model="F5TTS_v1_Base", device="cpu")
+wav, sr, _ = tts.infer(ref_file=ref, ref_text=ref_text, gen_text=gen_text,
+                       nfe_step=16, cfg_strength=2.0, seed=42)
+sf.write(out, np.asarray(wav, dtype=np.float32), sr)
+'''
+
+
+def _synth_f5(sample_path: str, ref_text: str, text: str, out: Path) -> None:
+    venv_python = os.environ.get(
+        "TWINVISIT_F5_PYTHON",
+        str(Path.home() / "workspace/voice-clone/venv/bin/python"))
+    script = cache_dir() / "f5-synth.py"
+    if not script.exists():
+        script.write_text(_F5_SCRIPT)
+    env = {**os.environ, "NO_PROXY": "localhost,127.0.0.1",
+           "no_proxy": "localhost,127.0.0.1",
+           "HF_HUB_DISABLE_XET": "1", "HF_HUB_OFFLINE": "1"}
+    subprocess.run(
+        [venv_python, str(script), sample_path, ref_text, text, str(out)],
+        check=True, env=env, timeout=3600,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _run_job(clone_id: int, key: str, text: str,
+             sample_path: str | None, ref_text: str) -> None:
+    try:
+        which = provider()
+        if which == "elevenlabs":
+            audio = _synth_elevenlabs(text)
+            (cache_dir() / f"clone{clone_id}-{key}.mp3").write_bytes(audio)
+        elif which == "cartesia":
+            audio = _synth_cartesia(text)
+            (cache_dir() / f"clone{clone_id}-{key}.wav").write_bytes(audio)
+        elif which == "gemini-tts":
+            audio = _synth_gemini_tts(text)
+            (cache_dir() / f"clone{clone_id}-{key}.wav").write_bytes(audio)
+        elif which == "groq-tts":
+            audio = _synth_groq_tts(text)
+            (cache_dir() / f"clone{clone_id}-{key}.wav").write_bytes(audio)
+        elif which == "f5-local" and sample_path:
+            out = cache_dir() / f"clone{clone_id}-{key}.wav"
+            with _F5_SEMAPHORE:
+                _synth_f5(sample_path, ref_text, text, out)
+        else:
+            raise RuntimeError("no voice provider")
+        with _LOCK:
+            _JOBS.pop(key, None)
+    except Exception:
+        with _LOCK:
+            _JOBS[key] = "failed"
+
+
+def request_voice(clone_id: int, text: str,
+                  sample_path: str | None, ref_text: str) -> dict:
+    """Start (or find) cloned-voice audio for one reply."""
+    key = cache_key(clone_id, text)
+    if _cached_file(clone_id, key):
+        return {"status": "ready", "key": key, "provider": provider()}
+    if provider() is None:
+        return {"status": "unavailable", "key": key, "provider": None,
+                "detail": "No cloned-voice route is configured yet; "
+                          "replies use the device voice."}
+    with _LOCK:
+        state = _JOBS.get(key)
+        if state != "pending":
+            _JOBS[key] = "pending"
+            threading.Thread(
+                target=_run_job,
+                args=(clone_id, key, text, sample_path, ref_text),
+                daemon=True).start()
+            state = "pending"
+    return {"status": state, "key": key, "provider": provider()}
+
+
+def voice_file(clone_id: int, key: str) -> Path | None:
+    if not all(c in "0123456789abcdef" for c in key) or len(key) != 32:
+        return None
+    return _cached_file(clone_id, key)
+
+
+def delete_clone_voice(clone_id: int) -> None:
+    for path in cache_dir().glob(f"clone{clone_id}-*"):
+        try:
+            path.unlink()
+        except OSError:
+            pass

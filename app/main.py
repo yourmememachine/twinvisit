@@ -41,7 +41,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
-from . import auth, brain, db, languages, mailer, otp, passwords, phrases, ratelimit, segments
+from . import auth, brain, db, voice, languages, mailer, otp, passwords, phrases, ratelimit, segments
 
 MAX_VOICE_SAMPLE_BYTES = 5 * 1024 * 1024  # 5 MB cap per sample, enforced while streaming
 
@@ -659,6 +659,7 @@ def _rate(scope: str, key: str, default_max: int, window_seconds: float) -> None
 def _clone_dict(row, viewer_id: int | None = None) -> dict:
     item = dict(row)
     item["has_voice_sample"] = bool(item.pop("voice_sample_path", None))
+    item["has_clone_video"] = bool(item.pop("clone_video_path", None))
     # The safe-word itself is never exposed — only whether one is set.
     item["safe_word_set"] = bool(item.pop("safe_word_hash", None))
     item["share_memory"] = bool(item.get("share_memory", 0))
@@ -2334,6 +2335,7 @@ def delete_clone(
     user: dict = Depends(auth.current_user),
 ):
     _own_clone(clone_id, user)
+    voice.delete_clone_voice(clone_id)
     # Deleting a clone destroys its sample, memories and rooms:
     # same password step-up as account deletion.
     _require_account_password(user, body.password if body else "")
@@ -2448,7 +2450,7 @@ def _store_voice_sample(clone: dict, user: dict, client_key: str, data: bytes, s
             tmp.write_bytes(bytes(data))
             os.replace(tmp, target)
             for old in folder.iterdir():
-                if old != target:
+                if old != target and old.name.startswith("sample"):
                     old.unlink()
             # This upload is the ONLY path that activates a clone:
             # there is deliberately no text-only consent endpoint,
@@ -2579,6 +2581,113 @@ def download_voice_sample(clone_id: int, user: dict = Depends(auth.current_user)
         filename=f"clone-{clone_id}-sample{stored.suffix}",
         headers={"X-Content-Type-Options": "nosniff"},
     )
+
+
+# ---------- clone video + cloned voice ----------
+
+MAX_CLONE_VIDEO_BYTES = 40 * 1024 * 1024
+
+
+def _sniff_video(data: bytes):
+    if data[:4] == b"\x1a\x45\xdf\xa3":
+        return ".webm", "video/webm"
+    if len(data) > 12 and data[4:8] == b"ftyp":
+        return ".mp4", "video/mp4"
+    return None
+
+
+@app.post("/api/clones/{clone_id}/clone-video")
+async def upload_clone_video(
+    clone_id: int,
+    request: Request,
+    file: UploadFile = File(...),
+    recorded_in_browser: bool = Form(False),
+    user: dict = Depends(auth.current_user),
+):
+    """Save the guided 30-second recording: the owner's face and
+    voice, watermark burned into every frame by the browser canvas
+    recorder before it ever leaves the device. Owner-only, stored
+    per clone, deletable with the clone/account."""
+    _rate("upload_user", str(user["id"]), 20, 3600)
+    clone = _own_clone(clone_id, user)
+    if not recorded_in_browser:
+        raise HTTPException(
+            status_code=422,
+            detail="Clone video must be recorded in the browser, not uploaded as a file")
+    data = bytearray()
+    while True:
+        chunk = await file.read(256 * 1024)
+        if not chunk:
+            break
+        data += chunk
+        if len(data) > MAX_CLONE_VIDEO_BYTES:
+            raise HTTPException(status_code=413, detail="Clone video is too large (40 MB max)")
+    sniffed = _sniff_video(bytes(data[:16]))
+    if sniffed is None or len(data) < 10000:
+        raise HTTPException(status_code=422, detail="That recording is not recognisable video")
+    suffix, _media = sniffed
+    folder = db.uploads_dir(user["id"], clone_id)
+    target = folder / f"video{suffix}"
+    tmp = folder / f".video-{secrets.token_hex(6)}.tmp"
+    tmp.write_bytes(bytes(data))
+    os.replace(tmp, target)
+    for old in folder.glob("video.*"):
+        if old != target:
+            old.unlink()
+    conn = db.connect()
+    try:
+        conn.execute("UPDATE clones SET clone_video_path = ? WHERE id = ?",
+                     (str(target), clone_id))
+        conn.commit()
+        row = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
+    finally:
+        conn.close()
+    return _clone_dict(row)
+
+
+@app.get("/api/clones/{clone_id}/clone-video")
+def get_clone_video(clone_id: int, user: dict = Depends(auth.current_user)):
+    clone = _own_clone(clone_id, user)
+    path = clone.get("clone_video_path")
+    if not path or not Path(path).exists():
+        raise HTTPException(status_code=404, detail="No clone video saved yet")
+    stored = Path(path)
+    return FileResponse(
+        stored,
+        media_type="video/webm" if stored.suffix == ".webm" else "video/mp4",
+        headers={"X-Content-Type-Options": "nosniff",
+                 "Content-Disposition": "inline"})
+
+
+class VoiceReplyBody(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+
+
+@app.post("/api/clones/{clone_id}/voice-reply")
+def voice_reply(clone_id: int, body: VoiceReplyBody, request: Request,
+                user: dict = Depends(auth.current_user)):
+    """Cloned-voice audio for one reply: ready from cache, pending
+    while it generates, or honestly unavailable. The call screen
+    speaks instantly in the device voice and swaps this in."""
+    _rate("voice_user", str(user["id"]), 60, 3600)
+    clone = _own_clone(clone_id, user)
+    return voice.request_voice(
+        clone_id, body.text, clone.get("voice_sample_path"),
+        clone["consent_phrase"])
+
+
+@app.get("/api/clones/{clone_id}/voice-audio/{key}")
+def voice_audio(clone_id: int, key: str,
+                user: dict = Depends(auth.current_user)):
+    _own_clone(clone_id, user)
+    path = voice.voice_file(clone_id, key)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Voice audio not ready")
+    return FileResponse(
+        path,
+        media_type="audio/mpeg" if path.suffix == ".mp3" else "audio/wav",
+        headers={"X-Content-Type-Options": "nosniff",
+                 "Content-Disposition": "inline"})
 
 
 # ---------- talk lines ----------
@@ -3199,13 +3308,21 @@ def _ask_tokens(text: str) -> set:
 
 
 def _match_qa(entries, question: str):
+    """Guarded memory answering: a saved answer is spoken only
+    when one memory clearly wins. A tie between different answers
+    abstains — the caller falls through to the brain (which sees
+    every memory) or the honest fallback, never a coin-flip
+    between two of the owner's own saved words."""
     q_tokens = _ask_tokens(question)
-    best, best_score = None, 0
+    best, best_score, tied = None, 0, False
     for entry in entries:
         score = len(q_tokens & _ask_tokens(entry["question"] + " " + entry["answer"]))
         if score > best_score:
-            best, best_score = entry, score
-    return best
+            best, best_score, tied = entry, score, False
+        elif score == best_score and score > 0 and best is not None \
+                and entry["answer"] != best["answer"]:
+            tied = True
+    return None if tied else best
 
 
 class AskBody(BaseModel):
