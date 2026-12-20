@@ -5836,10 +5836,16 @@ def end_room(room_id: int, user: dict = Depends(auth.current_user)):
             # and answer with the summary that was committed
             # alongside the winning transition.
             conn.rollback()
+            # The rollback released the write lock: take it again
+            # before re-reading and synthesising the fallback
+            # summary, so no concurrent writer can land between
+            # the summary check and the insert.
+            conn.execute("BEGIN IMMEDIATE")
             existing = conn.execute(
                 "SELECT * FROM room_summaries WHERE room_id = ?", (room_id,)
             ).fetchone()
             if existing is not None:
+                conn.rollback()
                 return _summary_dict(existing)
             fresh = conn.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
             summary = _make_summary(conn, fresh, fresh["ended_by"] or user["id"])

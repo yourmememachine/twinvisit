@@ -2221,6 +2221,8 @@ $("demo-create").addEventListener("click", () => {
 state.circle = [];
 state.passes = {};
 let detailCloneId = null;
+let detailLoadSeq = 0; // newest clone-detail load wins; stale replies are dropped
+let connectionsLoadSeq = 0;
 
 function fillLanguageSelect(sel, withEmpty) {
   sel.innerHTML = "";
@@ -2246,8 +2248,10 @@ function personLabel(p) {
 
 /* ----- connections ----- */
 async function loadConnections() {
+  const seq = ++connectionsLoadSeq;
   try {
     const out = await api("/api/connections");
+    if (seq !== connectionsLoadSeq) return; // a newer load superseded this one
     state.circle = out.circle;
     const incoming = $("conn-incoming"), circle = $("conn-circle"), outgoing = $("conn-outgoing");
     [incoming, circle, outgoing].forEach((l) => { l.innerHTML = ""; });
@@ -2310,7 +2314,7 @@ async function loadConnections() {
       ownerSel.appendChild(opt);
     });
     fillCapsuleRecipients();
-  } catch (e) { $("conn-error").textContent = e.message; }
+  } catch (e) { if (seq === connectionsLoadSeq) $("conn-error").textContent = e.message; }
 }
 
 $("conn-send").addEventListener("click", async () => {
@@ -2415,6 +2419,7 @@ $("inbox-load").addEventListener("click", loadInbox);
 
 /* ----- clone detail: share toggle, memory, capsules, safe-word ----- */
 async function selectDetailClone(c) {
+  const seq = ++detailLoadSeq;
   detailCloneId = c.id;
   $("clone-detail").classList.remove("hidden");
   $("detail-title").textContent = c.name;
@@ -2426,8 +2431,10 @@ async function selectDetailClone(c) {
   $("detail-error").textContent = "";
   $("safeword-state").textContent = c.safe_word_set ? "A safe-word is set for this clone." : "No safe-word is set for this clone.";
   await loadConnections();
-  await loadMemories();
-  await loadCapsules();
+  if (seq !== detailLoadSeq) return;
+  await loadMemories(seq);
+  if (seq !== detailLoadSeq) return;
+  await loadCapsules(seq);
 }
 
 /* Voice & look settings live here now, not in the create flow:
@@ -2468,12 +2475,15 @@ $("detail-share").addEventListener("change", async () => {
   }
 });
 
-async function loadMemories() {
+async function loadMemories(seq) {
+  const mySeq = seq === undefined ? ++detailLoadSeq : seq;
+  const cloneId = detailCloneId;
   const list = $("mem-list");
   list.innerHTML = "";
-  if (!detailCloneId) return;
+  if (!cloneId) return;
   try {
-    const out = await api("/api/clones/" + detailCloneId + "/memories");
+    const out = await api("/api/clones/" + cloneId + "/memories");
+    if (mySeq !== detailLoadSeq || detailCloneId !== cloneId) return; // stale clone
     if (!out.memories.length) { emptyItem(list, "No memories saved yet."); return; }
     out.memories.forEach((m) => {
       const li = document.createElement("li");
@@ -2496,7 +2506,7 @@ async function loadMemories() {
       li.append(span, del);
       list.appendChild(li);
     });
-  } catch (e) { $("mem-error").textContent = e.message; }
+  } catch (e) { if (mySeq === detailLoadSeq && detailCloneId === cloneId) $("mem-error").textContent = e.message; }
 }
 
 $("mem-add").addEventListener("click", async () => {
@@ -2520,12 +2530,15 @@ $("mem-add").addEventListener("click", async () => {
   } catch (e) { $("mem-error").textContent = e.message; }
 });
 
-async function loadCapsules() {
+async function loadCapsules(seq) {
+  const mySeq = seq === undefined ? ++detailLoadSeq : seq;
+  const cloneId = detailCloneId;
   const list = $("cap-list");
   list.innerHTML = "";
-  if (!detailCloneId) return;
+  if (!cloneId) return;
   try {
-    const out = await api("/api/clones/" + detailCloneId + "/capsules");
+    const out = await api("/api/clones/" + cloneId + "/capsules");
+    if (mySeq !== detailLoadSeq || detailCloneId !== cloneId) return; // stale clone
     if (!out.capsules.length) { emptyItem(list, "No capsules scheduled."); return; }
     out.capsules.forEach((c) => {
       const li = document.createElement("li");
@@ -2544,7 +2557,7 @@ async function loadCapsules() {
       li.append(span, del);
       list.appendChild(li);
     });
-  } catch (e) { $("cap-error").textContent = e.message; }
+  } catch (e) { if (mySeq === detailLoadSeq && detailCloneId === cloneId) $("cap-error").textContent = e.message; }
 }
 
 $("cap-add").addEventListener("click", async () => {
@@ -2861,6 +2874,7 @@ const roomState = {
   showStream: null, // show & tell rear camera (device-local)
   mood: null,
   firstPoll: true,
+  speakingSeq: 0, // newest speaking request wins; stale replies dropped
 };
 
 function fillLiveSelects() {
@@ -3040,6 +3054,8 @@ function refreshRoomPanels() {
 
 function enterRoom(view) {
   stopRoomPolling();
+  stopRoomStreams();
+  roomState.speakingSeq++;
   roomState.room = view;
   roomState.clone = view.you_are === "owner" ? cloneById(view.clone_id) : null;
   roomState.lastSeq = 0;
@@ -3067,6 +3083,22 @@ function stopRoomPolling() {
   roomState.pollTimer = null; roomState.heartbeatTimer = null;
 }
 
+/* Camera/mic must die with the room: stop every track, detach
+   every video element, forget the streams. Leaving tracks live
+   after End/Leave keeps the camera light on — a privacy bug. */
+function stopRoomStreams() {
+  [roomState.stream, roomState.showStream].forEach((stream) => {
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+  });
+  roomState.stream = null;
+  roomState.showStream = null;
+  ["room-you-video", "room-clone-video", "showtell-video"].forEach((id) => {
+    const v = $(id);
+    if (v) v.srcObject = null;
+  });
+  $("showtell-video").classList.add("hidden");
+}
+
 async function pollRoom() {
   const r = roomState.room;
   if (!r) return;
@@ -3084,7 +3116,7 @@ async function pollRoom() {
     }
     roomState.firstPoll = false;
     refreshRoomPanels();
-    if (out.room.status === "ended") { stopRoomPolling(); $("room-presence").textContent = "This room has ended."; }
+    if (out.room.status === "ended") { stopRoomPolling(); stopRoomStreams(); roomState.speakingSeq++; $("room-presence").textContent = "This room has ended."; }
   } catch (e) { /* a failed poll retries on the next tick */ }
 }
 
@@ -3193,14 +3225,21 @@ $("guest-send").addEventListener("click", async () => {
 });
 
 const talkBtn = $("guest-talk-btn");
-["pointerdown"].forEach((evt) => talkBtn.addEventListener(evt, async () => {
+async function setSpeaking(speaking) {
   if (!roomState.room) return;
-  try { const v = await api("/api/rooms/" + roomState.room.id + "/speaking", { method: "POST", body: { speaking: true } }); roomState.room = v; refreshRoomPanels(); } catch (e) { /* ignore */ }
-}));
-["pointerup", "pointerleave", "pointercancel"].forEach((evt) => talkBtn.addEventListener(evt, async () => {
-  if (!roomState.room) return;
-  try { const v = await api("/api/rooms/" + roomState.room.id + "/speaking", { method: "POST", body: { speaking: false } }); roomState.room = v; refreshRoomPanels(); } catch (e) { /* ignore */ }
-}));
+  const roomId = roomState.room.id;
+  const seq = ++roomState.speakingSeq;
+  try {
+    const v = await api("/api/rooms/" + roomId + "/speaking", { method: "POST", body: { speaking } });
+    // Pointer up can beat pointer down back: only the newest
+    // request for the still-open room may overwrite room state.
+    if (seq !== roomState.speakingSeq || !roomState.room || roomState.room.id !== roomId) return;
+    roomState.room = v; refreshRoomPanels();
+  } catch (e) { /* ignore */ }
+}
+talkBtn.addEventListener("pointerdown", () => setSpeaking(true));
+["pointerup", "pointerleave", "pointercancel"].forEach((evt) =>
+  talkBtn.addEventListener(evt, () => setSpeaking(false)));
 
 document.querySelectorAll("#mood-row [data-mood]").forEach((btn) => {
   btn.addEventListener("click", async () => {
@@ -3243,7 +3282,9 @@ $("room-handback").addEventListener("click", async () => {
 
 async function startRoomCamera() {
   try {
-    roomState.stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+    const fresh = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+    if (roomState.stream) roomState.stream.getTracks().forEach((t) => t.stop());
+    roomState.stream = fresh;
     $("room-you-video").srcObject = roomState.stream;
     if (roomState.room && roomState.room.you_are === "owner") $("room-clone-video").srcObject = roomState.stream;
     refreshRoomPanels();
@@ -3254,7 +3295,9 @@ $("room-cam").addEventListener("click", startRoomCamera);
 /* ----- show & tell ----- */
 $("showtell-cam").addEventListener("click", async () => {
   try {
-    roomState.showStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+    const freshShow = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+    if (roomState.showStream) roomState.showStream.getTracks().forEach((t) => t.stop());
+    roomState.showStream = freshShow;
     $("showtell-video").srcObject = roomState.showStream;
     $("showtell-video").classList.remove("hidden");
     $("showtell-img").classList.add("hidden");
@@ -3287,6 +3330,8 @@ $("room-end").addEventListener("click", async () => {
   try {
     const summary = await api("/api/rooms/" + roomState.room.id + "/end", { method: "POST" });
     stopRoomPolling();
+    stopRoomStreams();
+    roomState.speakingSeq++;
     $("live-room").classList.add("hidden");
     roomState.room = null;
     toast("Room ended. Summary: " + summary.duration_seconds + "s · " + summary.message_count + " lines · " + summary.reaction_count + " reactions.", 6000);
@@ -3295,6 +3340,8 @@ $("room-end").addEventListener("click", async () => {
 });
 $("room-leave").addEventListener("click", () => {
   stopRoomPolling();
+  stopRoomStreams();
+  roomState.speakingSeq++;
   $("live-room").classList.add("hidden");
   roomState.room = null;
 });
