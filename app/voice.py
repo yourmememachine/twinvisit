@@ -277,15 +277,32 @@ def _synth_f5(sample_path: str, ref_text: str, text: str, out: Path) -> None:
         "TWINVISIT_F5_PYTHON",
         str(Path.home() / "workspace/voice-clone/venv/bin/python"))
     script = cache_dir() / "f5-synth.py"
-    if not script.exists():
-        script.write_text(_F5_SCRIPT)
+    if not script.exists() or script.read_text() != _F5_SCRIPT:
+        # Atomic replace: a concurrent job never reads a torn
+        # script, and a stale script from an older build is
+        # refreshed instead of silently kept.
+        tmp = script.with_suffix(".tmp")
+        tmp.write_text(_F5_SCRIPT)
+        os.replace(tmp, script)
     env = {**os.environ, "NO_PROXY": "localhost,127.0.0.1",
            "no_proxy": "localhost,127.0.0.1",
            "HF_HUB_DISABLE_XET": "1", "HF_HUB_OFFLINE": "1"}
-    subprocess.run(
+    try:
+        timeout = float(os.environ.get("TWINVISIT_F5_TIMEOUT", "1800"))
+    except ValueError:
+        timeout = 1800.0
+    proc = subprocess.run(
         [venv_python, str(script), sample_path, ref_text, text, str(out)],
-        check=True, env=env, timeout=3600,
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        env=env, timeout=timeout,
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    if proc.returncode != 0:
+        # Last stderr line only: enough to diagnose (missing
+        # model, bad sample) without dumping tracebacks/paths
+        # of user content into logs.
+        tail = (proc.stderr or "").strip().splitlines()
+        logger.warning("f5 synth failed rc=%s: %s", proc.returncode,
+                     tail[-1][:200] if tail else "no stderr")
+        raise subprocess.CalledProcessError(proc.returncode, proc.args)
 
 
 def _prune_failed_jobs() -> None:

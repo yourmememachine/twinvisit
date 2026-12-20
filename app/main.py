@@ -5114,6 +5114,12 @@ def verify_safe_word(clone_id: int, body: SafeWordVerifyBody, request: Request, 
                 # is set.
                 required = False
             conn.commit()
+        except BaseException:
+            # Explicit rollback: HTTPExceptions raised under
+            # BEGIN IMMEDIATE must not rely on close-time rollback
+            # to release the write lock.
+            conn.rollback()
+            raise
         finally:
             conn.close()
         if required and not auth.verify_password(body.safe_word.strip(), judged_hash):
@@ -5124,6 +5130,7 @@ def verify_safe_word(clone_id: int, body: SafeWordVerifyBody, request: Request, 
     expires = datetime.now(timezone.utc) + timedelta(minutes=_PASS_TTL_MINUTES)
     conn = db.connect()
     try:
+        conn.execute("BEGIN IMMEDIATE")
         if required:
             # The mint re-reads the clone under the write lock
             # before the episode is cleared and the pass written:
@@ -5136,7 +5143,6 @@ def verify_safe_word(clone_id: int, body: SafeWordVerifyBody, request: Request, 
             # exit, its reservation standing as the failure
             # record; a word that passes it was proved against
             # the word now in force, and mints.
-            conn.execute("BEGIN IMMEDIATE")
             fresh = conn.execute(
                 "SELECT * FROM clones WHERE id = ?", (clone_id,)
             ).fetchone()
@@ -5173,6 +5179,9 @@ def verify_safe_word(clone_id: int, body: SafeWordVerifyBody, request: Request, 
             (_hash_pass_token(token), user["id"], clone_id, expires.strftime("%Y-%m-%d %H:%M:%S")),
         )
         conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
     finally:
         conn.close()
     return {"pass_token": token, "required": required, "expires_in_minutes": _PASS_TTL_MINUTES}
@@ -5385,8 +5394,14 @@ def _append_event(conn, room_id: int, sender_id, kind: str, text: str = "",
     # race retries — any other integrity failure (a room deleted
     # under the insert, say) would fail identically twenty-five
     # times, so it surfaces at once.
+    # Inside a caller transaction (BEGIN IMMEDIATE) the write lock
+    # already serialises seq allocation, so a UNIQUE clash cannot
+    # be a race — retrying would only sleep while holding the
+    # lock and stall every other writer. One attempt there;
+    # the bounded jittered retry is for lock-free callers.
+    attempts = 1 if conn.in_transaction else 25
     last_error = None
-    for attempt in range(25):
+    for attempt in range(attempts):
         try:
             cur = conn.execute(
                 "INSERT INTO room_events (room_id, seq, sender_id, kind, text, language, payload) "
@@ -5400,7 +5415,7 @@ def _append_event(conn, room_id: int, sender_id, kind: str, text: str = "",
             if "UNIQUE" not in str(exc) or "room_events" not in str(exc):
                 raise
             last_error = exc
-            if attempt < 24:
+            if attempt < attempts - 1:
                 time.sleep(random.uniform(0, min(0.01, 0.001 * (attempt + 1))))
     raise last_error
 

@@ -46,6 +46,7 @@ _GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 _DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 _DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
 _TIMEOUT = 25
+_MAX_LLM_RESPONSE_BYTES = 1_000_000
 
 # Free headline feeds, no key needed. World + Canada (owner is in
 # Canada); both are plain RSS the server reads directly.
@@ -179,7 +180,12 @@ def _post_json(url: str, payload: dict, headers: dict) -> dict:
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=_TIMEOUT) as res:
-        return json.loads(res.read().decode())
+        # Bounded read: a provider must not stream unbounded
+        # bytes into memory.
+        raw = res.read(_MAX_LLM_RESPONSE_BYTES + 1)
+        if len(raw) > _MAX_LLM_RESPONSE_BYTES:
+            raise ValueError("provider response too large")
+        return json.loads(raw.decode("utf-8", "replace"))
 
 
 def _persona_prompt(clone_name: str, memories: list[str],
@@ -325,6 +331,9 @@ def answer(clone_name: str, memories: list[str], question: str,
     if which is None and os.environ.get("TWINVISIT_LOCAL_BRAIN") != "1":
         return None
     which = which or "local"
+    # The question reaches providers as the user turn; strip
+    # control chars and cap length like every other field.
+    question = _sanitize_field(question, 2000)
     headlines = fetch_headlines() if is_news_question(question) else []
     system = _persona_prompt(clone_name, memories[:40], headlines,
                              history, summary)

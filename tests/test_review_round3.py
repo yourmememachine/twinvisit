@@ -149,7 +149,7 @@ def test_rooms_atomicity_pins():
     assert "BEGIN IMMEDIATE" in lobby and "_connection_between" in lobby
     assert "conn.rollback()" in MAIN
     assert '"This room has already ended"' in MAIN  # ended_by 409 path
-    assert "range(25)" in MAIN  # _append_event retries
+    assert "attempts = 1 if conn.in_transaction else 25" in MAIN  # _append_event retries
     assert "LEFT JOIN users" in MAIN  # summaries survive guest deletion
 
 
@@ -165,7 +165,7 @@ def test_frontend_round3_pins():
     assert "function downloadBlob" in JS              # F-06
     assert "clearChatTyping" in JS and "micMuted" in JS       # F-07
     sw = (ROOT / "static" / "sw.js").read_text()
-    assert "v15" in sw
+    assert "v16" in sw
 
 
 # ----- brain / voice -----

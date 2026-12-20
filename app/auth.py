@@ -137,10 +137,15 @@ def current_user(authorization: str = Header(default="")) -> dict:
             (_hash_token(token),),
         ).fetchone()
         if row is not None and row["expires_at"] is not None:
-            expires = datetime.strptime(row["expires_at"], "%Y-%m-%d %H:%M:%S").replace(
-                tzinfo=timezone.utc
-            )
-            if expires <= datetime.now(timezone.utc):
+            try:
+                expires = datetime.strptime(
+                    row["expires_at"], "%Y-%m-%d %H:%M:%S").replace(
+                    tzinfo=timezone.utc)
+            except (ValueError, TypeError):
+                # A malformed stored expiry is a dead session, not a
+                # 500: delete the row and answer 401 like expiry.
+                expires = None
+            if expires is None or expires <= datetime.now(timezone.utc):
                 conn.execute(
                     "DELETE FROM sessions WHERE token_hash = ?", (_hash_token(token),)
                 )

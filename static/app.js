@@ -3114,6 +3114,8 @@ const roomState = {
   mood: null,
   firstPoll: true,
   speakingSeq: 0, // newest speaking request wins; stale replies dropped
+  voiceSeq: 0,    // bumped on interrupt/exit; stale room speech dropped
+  cameraSeq: 0,   // bumped on exit; late getUserMedia streams stopped
 };
 
 function fillLiveSelects() {
@@ -3362,6 +3364,8 @@ function clearShowtellImage() {
    room exit funnels here: End, Leave, ended-by-poll, entering
    another room, and leaving the live view. */
 function stopRoomStreams() {
+  roomState.cameraSeq++; // a getUserMedia still resolving must not land
+  roomState.voiceSeq++;  // room speech in flight is stale now
   [roomState.stream, roomState.showStream].forEach((stream) => {
     if (stream) stream.getTracks().forEach((t) => t.stop());
   });
@@ -3408,7 +3412,9 @@ async function pollRoom() {
 /* Tap the clone's picture to interrupt its voice, like cutting
    in on a call. The room itself keeps running. */
 $("room-clone-pane").addEventListener("click", () => {
+  roomState.voiceSeq++;
   if ("speechSynthesis" in window) speechSynthesis.cancel();
+  stopCloneAudio();
 });
 
 /* Remember a spoken event, keeping only the newest 500: polls
@@ -3422,10 +3428,18 @@ function markSpokenSeq(seq) {
   }
 }
 
-function speakRoomEvent(ev) {
+async function speakRoomEvent(ev) {
+  const room = roomState.room;
+  if (!room || room.status === "ended") return;
+  const seq = roomState.voiceSeq;
   const tuning = roomState.mood ? MOOD_TUNING[roomState.mood] : null;
   $("room-caption").textContent = ev.text;
-  speakCloneLine(ev.text, roomClone(), ev.language, tuning);
+  try {
+    await speakCloneLine(ev.text, roomClone(), ev.language, tuning);
+  } catch (e) { /* speech failure never breaks the room */ }
+  if (seq !== roomState.voiceSeq || !roomState.room || roomState.room.id !== room.id) {
+    stopCloneAudio();
+  }
 }
 
 function renderRoomEvent(ev) {
@@ -3463,6 +3477,9 @@ async function postRoomEvent(kind, text, extra) {
     method: "POST",
     body: { kind, text: text || "", ...(extra || {}) },
   });
+  // Left/ended/re-entered while posting: its events belong to a
+  // room screen that no longer exists — do not render or speak.
+  if (!roomState.room || roomState.room.id !== r.id) return out;
   // Speak my own just-posted clone lines at once, and mark every
   // returned event spoken so the next poll does not repeat them.
   [out.event, ...(out.clone_events || [])].forEach((ev) => {
@@ -3566,8 +3583,14 @@ $("room-handback").addEventListener("click", async () => {
 });
 
 async function startRoomCamera() {
+  const seq = roomState.cameraSeq;
+  const roomId = roomState.room && roomState.room.id;
   try {
     const fresh = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+    if (seq !== roomState.cameraSeq || !roomState.room || roomState.room.id !== roomId) {
+      fresh.getTracks().forEach((t) => t.stop()); // left while asking
+      return;
+    }
     if (roomState.stream) roomState.stream.getTracks().forEach((t) => t.stop());
     roomState.stream = fresh;
     $("room-you-video").srcObject = roomState.stream;
@@ -3579,8 +3602,14 @@ $("room-cam").addEventListener("click", startRoomCamera);
 
 /* ----- show & tell ----- */
 $("showtell-cam").addEventListener("click", async () => {
+  const seq = roomState.cameraSeq;
+  const roomId = roomState.room && roomState.room.id;
   try {
     const freshShow = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+    if (seq !== roomState.cameraSeq || !roomState.room || roomState.room.id !== roomId) {
+      freshShow.getTracks().forEach((t) => t.stop());
+      return;
+    }
     if (roomState.showStream) roomState.showStream.getTracks().forEach((t) => t.stop());
     roomState.showStream = freshShow;
     $("showtell-video").srcObject = roomState.showStream;
