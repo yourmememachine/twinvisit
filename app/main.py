@@ -3413,7 +3413,8 @@ def demo_chat(body: DemoChatBody, request: Request):
             source = "headlines"
     if not answer and brain.configured():
         answer = brain.answer("Maya", lines, body.question,
-                              summary=mem["summary"], demo=True)
+                              summary=mem["summary"], demo=True,
+                              local_timeout=10)
         source = "brain" if answer else source
     seconds = billing.estimate_talk_seconds(answer or body.question)
     remaining = allow["remaining"]

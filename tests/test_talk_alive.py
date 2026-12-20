@@ -354,6 +354,7 @@ def test_bitcoin_single_word_live_price(client, monkeypatch):
     monkeypatch.setattr(brain_mod, "_fetch_url",
                         lambda url, timeout=8: b'{"data":{"amount":"46905.12"}}')
     brain_mod._CRYPTO_CACHE.clear()
+    monkeypatch.setattr(brain_mod, "_live_cache", lambda: {})
     h = {"X-Demo-Token": "btc-token-1234567890"}
     for q in ("bitcoin", "Bitcoin price today"):
         r = client.post("/api/demo/chat", headers=h, json={"question": q})

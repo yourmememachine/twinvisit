@@ -107,6 +107,22 @@ _CRYPTO = {"bitcoin": ("BTC", "Bitcoin"), "btc": ("BTC", "Bitcoin"),
 _CRYPTO_CACHE: dict = {}
 
 
+def _live_cache() -> dict:
+    """Relay cache written by a hook (the live server process has
+    no direct egress): fresh headlines + crypto prices."""
+    try:
+        import os as _os
+        path = _os.environ.get("TWINVISIT_LIVE_CACHE",
+                               "data/live-cache.json")
+        with open(path) as fh:
+            data = json.load(fh)
+        if time.time() - float(data.get("at", 0)) < 1800:
+            return data
+    except Exception:
+        pass
+    return {}
+
+
 def topic_answer(question: str) -> str | None:
     """Live factual answer for single-word/topic queries (crypto
     price) from a free public spot-price feed. None if not a
@@ -116,6 +132,11 @@ def topic_answer(question: str) -> str | None:
     if not hit:
         return None
     symbol, name = hit
+    cached_file = _live_cache().get("prices", {}).get(symbol)
+    if cached_file:
+        return (f"{name} is trading at about ${float(cached_file):,.0f} "
+                "US dollars right now. That is the live spot price I "
+                "just checked. Want the latest crypto news too?")
     now = time.time()
     cached = _CRYPTO_CACHE.get(symbol)
     if cached and now - cached[0] < 60:
@@ -172,6 +193,9 @@ def fetch_headlines(limit: int = 12) -> list[str]:
     limit = max(0, min(limit, _MAX_HEADLINES))
     if limit == 0:
         return []
+    relayed = _live_cache().get("headlines") or []
+    if relayed:
+        return [str(h)[:240] for h in relayed[:limit]]
     now = time.time()
     with _NEWS_LOCK:
         if _NEWS_CACHE["headlines"] and now - _NEWS_CACHE["at"] < _NEWS_TTL:
@@ -337,7 +361,7 @@ def _ask_groq(system: str, question: str) -> str | None:
     return text or None
 
 
-def _ask_local(system: str, question: str) -> str | None:
+def _ask_local(system: str, question: str, timeout_cap: float = 0) -> str | None:
     """Uncapped local fallback: small open model on this machine.
     Slower and simpler than the free APIs, but it never hits a
     daily cap, so the conversation never stops."""
@@ -357,6 +381,8 @@ def _ask_local(system: str, question: str) -> str | None:
         timeout = 60.0
     if timeout <= 0:
         timeout = 60.0
+    if timeout_cap:
+        timeout = min(timeout, timeout_cap)
     proc = subprocess.run([python, script, question], input=system,
                           capture_output=True, text=True, timeout=timeout)
     text = proc.stdout.strip()
@@ -364,7 +390,8 @@ def _ask_local(system: str, question: str) -> str | None:
 
 
 def answer(clone_name: str, memories: list[str], question: str,
-           history=None, summary: str = "", demo: bool = False) -> str | None:
+           history=None, summary: str = "", demo: bool = False,
+           local_timeout: float = 0) -> str | None:
     """A world-knowledge answer in persona, or None when no key is
     configured or every provider fails (caller falls back
     honestly). Free providers rotate: if the first is capped or
@@ -392,7 +419,7 @@ def answer(clone_name: str, memories: list[str], question: str,
             continue
         try:
             if name == "local":
-                out = _ask_local(system, question)
+                out = _ask_local(system, question, local_timeout)
             elif name == "gemini":
                 out = _ask_gemini(system, question)
             else:

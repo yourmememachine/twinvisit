@@ -3521,7 +3521,7 @@ function renderDemoRemaining(seconds, warning) {
   const el = $("demo-remaining");
   if (!el || seconds === null || seconds === undefined) return;
   const m = Math.floor(seconds / 60), sec = String(seconds % 60).padStart(2, "0");
-  el.textContent = (warning ? "⚠️ " : "") + m + ":" + sec + " free";
+  el.textContent = (warning ? "⚠️ " : "") + m + ":" + sec;
   if (seconds <= 0) showDemoWall();
 }
 function showDemoWall() { $("demo-wall").classList.remove("hidden"); }
@@ -3807,14 +3807,18 @@ function demoSend(textOverride) {
   (async () => {
     let answer = null, answerLang = lang;
     try {
+      const ctl = new AbortController();
+      const killer = setTimeout(() => ctl.abort(), 12000);
       const res = await fetch("/api/demo/chat", {
         method: "POST", headers: demoMemoryHeaders(),
-        body: JSON.stringify({ question: text }),
-      });
+        body: JSON.stringify({ question: text }), signal: ctl.signal,
+      }).finally(() => clearTimeout(killer));
       if (res.status === 402) { showDemoWall(); setDemoMode("idle"); return; }
       if (res.ok) { const out = await res.json(); answer = out.answer; answerLang = out.language || lang; renderDemoRemaining(out.seconds_remaining, out.warning); }
     } catch (e) { /* scripted fallback below */ }
-    demoSpeakReply(answer || demoReply(text, lang), Date.now(), answerLang);
+    const finalAnswer = answer || demoReply(text, lang);
+    $("demo-caption").textContent = finalAnswer; // text first, voice follows
+    demoSpeakReply(finalAnswer, Date.now(), answerLang);
   })();
 }
 $("demo-send").addEventListener("click", () => demoSend());
@@ -3925,6 +3929,8 @@ $("welcome-demo").addEventListener("click", async () => {
   demoSpeakReply(greet, Date.now(), mem.language || "en-US");
 });
 $("demo-type").addEventListener("click", () => {
+  document.body.classList.toggle("demo-typing",
+    $("demo-composer").classList.contains("hidden"));
   const panel = $("demo-composer");
   panel.classList.toggle("hidden");
   if (!panel.classList.contains("hidden")) $("demo-text").focus();

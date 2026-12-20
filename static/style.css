@@ -1157,3 +1157,24 @@ body.demo-fullscreen #demo-avatar[data-viseme="rest"] .face-talk { opacity: .25;
 #demo-type, #chat-type { background: rgba(217,184,117,.28); border: 2px solid var(--gold); color: #fff; font-weight: 700; }
 .demo-topbar select { max-width: 82px; }
 .demo-pill { font-size: 10.5px; padding: 7px 8px; }
+/* Maya layout no-overlap pass (390x844, keyboard open + closed). */
+body.demo-fullscreen .demo-topbar { flex-wrap: wrap; gap: 6px; max-width: 100%; }
+body.demo-fullscreen .demo-topbar select { max-width: 84px; }
+body.demo-fullscreen .stage-name { top: 104px; }
+body.demo-fullscreen .demo-label { top: 148px; }
+body.demo-fullscreen #demo-avatar .face { object-position: center 14%; }
+body.demo-fullscreen .demo-helper { display: none; }
+body.demo-typing .call-controls { display: none !important; }
+body.demo-typing #demo-composer { bottom: calc(14px + var(--kb, 0px)); }
+body.demo-fullscreen #demo-create { position: static; }
+@media (max-height: 700px) {
+  body.demo-fullscreen .stage-name { font-size: 26px; top: 96px; }
+  body.demo-fullscreen .demo-label { top: 134px; }
+}
+body.demo-fullscreen #demo-stage .stage-name { top: calc(100px + var(--safe-top, 0px)); left: 16px; }
+body.demo-fullscreen #view-demo .demo-label { top: calc(142px + var(--safe-top, 0px)); }
+body.demo-fullscreen #demo-avatar .face { object-position: center 16%; }
+body.demo-fullscreen .demo-topbar { flex-wrap: wrap; }
+body.demo-typing #view-demo .chat-input-row { bottom: calc(18px + var(--kb, 0px) + var(--safe-bottom, 0px)); }
+body.kb-open.demo-fullscreen #view-demo .demo-label { display: none; }
+body.kb-open.demo-fullscreen #demo-stage .stage-name { top: calc(62px + var(--safe-top, 0px)); font-size: 22px; }

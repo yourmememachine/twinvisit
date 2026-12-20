@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TwinVisit">
-<link rel="stylesheet" href="/style.css?v=30">
+<link rel="stylesheet" href="/style.css?v=31">
 <link rel="preload" as="image" href="/avatar/maya.webp">
 <link rel="preload" as="image" href="/avatar/clone.webp">
 </head>
@@ -178,7 +178,7 @@
     <h1>Meet Maya</h1>
     <p class="demo-label">Demo — a sample clone, not a real person</p>
     <div class="talk-stage" id="demo-stage" role="button" aria-label="Maya, the demo clone. Tap to interrupt while she is speaking.">
-      <div class="demo-topbar"><span class="demo-pill">MAYA · DEMO</span><span id="demo-memory-indicator" class="demo-pill ghost">Memory on</span><span id="demo-remaining" class="demo-pill ghost">5:00 free</span><select id="demo-language" aria-label="Maya language"><option value="en-US">English</option><option value="hi-IN">हिन्दी</option><option value="te-IN">తెలుగు</option><option value="es-ES">Español</option><option value="fr-FR">Français</option><option value="zh-CN">中文</option></select><button id="demo-more" class="demo-pill btnlike" aria-expanded="false">More</button></div>
+      <div class="demo-topbar"><span class="demo-pill">MAYA · DEMO</span><span class="demo-pill ghost"><span id="demo-memory-indicator">Memory on</span> · <span id="demo-remaining">5:00</span></span><select id="demo-language" aria-label="Maya language"><option value="en-US">English</option><option value="hi-IN">हिन्दी</option><option value="te-IN">తెలుగు</option><option value="es-ES">Español</option><option value="fr-FR">Français</option><option value="zh-CN">中文</option></select><button id="demo-more" class="demo-pill btnlike" aria-expanded="false">More</button></div>
       <span class="stage-name">Maya</span><span class="call-timer hidden" id="demo-timer" aria-hidden="true">00:00</span><span class="emo-label hidden" id="demo-emo"></span>
       <video id="demo-camera" class="chat-camera hidden" autoplay playsinline muted></video>
       <div class="talk-avatar" data-character="maya" id="demo-avatar" aria-hidden="true"><img class="face face-base" src="/avatar/maya.webp" alt="" draggable="false"><img class="face face-smile" src="/avatar/maya-smile.webp" alt="" draggable="false"><img class="face face-talk" src="/avatar/maya-talk.webp" alt="" draggable="false"><img class="face face-laugh" src="/avatar/maya-laugh.webp" alt="" draggable="false"><img class="face face-concern" src="/avatar/maya-concern.webp" alt="" draggable="false"><img class="face face-blink" src="/avatar/maya-blink.webp" alt="" draggable="false"></div>
@@ -196,7 +196,6 @@
     <ul id="demo-messages" class="list chat-list"></ul>
     <p class="fine center">Demo — a sample clone, not a real person. Your own clone takes about a minute to make.</p>
     </div>
-    <button id="demo-create" class="btn primary">Create my Twin</button>
     <button id="demo-forget" class="btn small ghost">Forget me</button>
     <div id="demo-more-sheet" class="more-sheet hidden">
       <div class="more-grid">
@@ -204,6 +203,7 @@
       <button id="demo-voice" class="call-btn" aria-pressed="true"><span class="call-ico">🔊</span><span>Voice on</span></button>
       <button id="demo-camera-toggle" class="call-btn" aria-pressed="false"><span class="call-ico">📷</span><span>Camera</span></button>
       <button id="demo-captions" class="call-btn" aria-pressed="false"><span class="call-ico">💬</span><span>Captions off</span></button>
+      <button id="demo-create" class="call-btn"><span class="call-ico">✨</span><span>Create my Twin</span></button>
       </div>
     </div>
     <div class="call-controls" role="group" aria-label="Call controls">
@@ -934,6 +934,6 @@
 </nav>
 
 <script src="/vendor/mediapipe-pose/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk"></script>
-<script src="/app.js?v=30"></script>
+<script src="/app.js?v=31"></script>
 </body>
 </html>
