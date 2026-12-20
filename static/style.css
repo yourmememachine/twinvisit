@@ -865,3 +865,4 @@ body.clone-fullscreen #view-chat .chat-input-row {
   position: fixed; left: 12px; right: 12px; z-index: 10;
   bottom: calc(10px + var(--safe-bottom, 0px)); margin: 0;
 }
+body.clone-fullscreen header, body.clone-fullscreen .app-header { display: none !important; }
