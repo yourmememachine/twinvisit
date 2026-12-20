@@ -206,8 +206,16 @@ function show(view) {
   if (view === "talk") loadClones().then(() => renderTalkHistory());
   if (view === "connections") { loadConnections(); loadInbox(); }
   if (view === "settings") loadVault();
-  if (view === "live") loadLive();
-  if (view !== "live") stopRoomPolling();
+  if (view === "live") {
+    loadLive();
+    /* Returning to a still-open room resumes its polling (leaving
+       the view stopped it, and the room camera/show-&-tell with
+       it, like the chat/demo cameras); an ended room stays ended. */
+    if (roomState.room && roomState.room.status !== "ended" && !roomState.pollTimer) startRoomPolling();
+  } else {
+    stopRoomPolling();
+    stopRoomStreams();
+  }
 }
 
 document.querySelectorAll("[data-go]").forEach((btn) => {
@@ -1136,6 +1144,29 @@ function primeSpeech() {
   tick.onstart = tick.onend = () => { speechPrimed = true; };
   speechSynthesis.speak(tick);
 }
+/* Mouth pulse: one pending removal timer per figure, ever. Word
+   boundaries can arrive faster than the 110ms pulse; without this
+   each boundary stacked its own timeout and an early one cut a
+   later pulse short. clearMouthPulse is the stop/interrupt/end/
+   leave path, so no pulse outlives the voice that made it. */
+const mouthPulseTimers = new Map();
+function clearMouthPulse(id) {
+  const timer = mouthPulseTimers.get(id);
+  if (timer) { clearTimeout(timer); mouthPulseTimers.delete(id); }
+  const el = $(id);
+  if (el) el.classList.remove("mouth-pulse");
+}
+function pulseMouth(id) {
+  const el = $(id);
+  if (!el) return;
+  const old = mouthPulseTimers.get(id);
+  if (old) clearTimeout(old);
+  el.classList.add("mouth-pulse");
+  mouthPulseTimers.set(id, setTimeout(() => {
+    mouthPulseTimers.delete(id);
+    el.classList.remove("mouth-pulse");
+  }, 110));
+}
 function setVoiceOn(on) {
   voiceOn = on;
   [["demo-voice"], ["chat-voice"]].forEach(([id]) => {
@@ -1152,6 +1183,9 @@ function setVoiceOn(on) {
     stopCloneAudio();
     clearVoiceNotePoll();
     clearHearVoiceNote();
+    clearMouthPulse("chat-avatar");
+    clearMouthPulse("demo-avatar");
+    clearMouthPulse("chat-clone-video");
   }
   if (on) primeSpeech();
 }
@@ -1406,15 +1440,36 @@ $("talk-say").addEventListener("click", async () => {
   } catch (e) { $("talk-error").textContent = e.message; }
 });
 
+/* Download a blob without killing it in the same tick: Safari can
+   cancel the download if the object URL is revoked immediately
+   after click(). Keep the newest export URL alive for a minute,
+   revoke the previous one when a new export replaces it, and
+   always revoke eventually so exports never leak. */
+let pendingExportUrl = null;
+let pendingExportTimer = null;
+function downloadBlob(blob, filename) {
+  if (pendingExportTimer) { clearTimeout(pendingExportTimer); pendingExportTimer = null; }
+  if (pendingExportUrl) URL.revokeObjectURL(pendingExportUrl);
+  const url = URL.createObjectURL(blob);
+  pendingExportUrl = url;
+  const a = document.createElement("a");
+  a.href = url; a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  pendingExportTimer = setTimeout(() => {
+    URL.revokeObjectURL(url);
+    if (pendingExportUrl === url) pendingExportUrl = null;
+    pendingExportTimer = null;
+  }, 60000);
+}
+
 $("talk-export").addEventListener("click", async () => {
   const sel = $("talk-clone-select");
   if (!sel.value) return;
   try {
     const text = await api("/api/clones/" + sel.value + "/talks/export");
-    const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
-    const a = document.createElement("a");
-    a.href = url; a.download = "twinvisit-talks.txt"; a.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(new Blob([text], { type: "text/plain" }), "twinvisit-talks.txt");
   } catch (e) { $("talk-error").textContent = e.message; }
 });
 
@@ -1440,6 +1495,10 @@ const chatState = {
   cloneAudioResolve: null, // settles the play promise on interrupt
   voiceNoteTimer: null, // the one pending voice-note poll, if any
 };
+let chatTypingTimer = null; // single-instance; cleared on send/end/leave
+function clearChatTyping() {
+  if (chatTypingTimer) { clearTimeout(chatTypingTimer); chatTypingTimer = null; }
+}
 
 /* Stop cloned-voice audio now. pause() alone does not fire
    "ended", so the stored resolver is called by hand — that is
@@ -1542,14 +1601,34 @@ function scrollChatToEnd(listId) {
     last.getBoundingClientRect().bottom - region.getBoundingClientRect().bottom + 10;
 }
 
+/* Append one transcript line, keeping only the newest 500 in the
+   DOM (the saved talk/room history on the server is untouched) so
+   a long call cannot grow the page without bound. Auto-scroll
+   only when the reader is already near the bottom: someone who
+   scrolled up to re-read is never yanked back down. Chat/demo
+   scroll inside their .chat-scroll region; the room transcript
+   scrolls with the page. */
+const TRANSCRIPT_CAP = 500;
+function appendTranscript(list, li) {
+  const region = list.closest(".chat-scroll");
+  const nearBottom = region
+    ? region.scrollHeight - region.scrollTop - region.clientHeight < 120
+    : window.innerHeight + window.scrollY >=
+        document.documentElement.scrollHeight - 120;
+  list.appendChild(li);
+  while (list.children.length > TRANSCRIPT_CAP) list.firstElementChild.remove();
+  if (!nearBottom) return;
+  if (region) scrollChatToEnd(list.id);
+  else li.scrollIntoView({ block: "nearest" });
+}
+
 function chatBubble(text, mine) {
   const li = document.createElement("li");
   if (mine) li.className = "me";
   const span = document.createElement("span");
   span.textContent = text;
   li.appendChild(span);
-  $("chat-messages").appendChild(li);
-  scrollChatToEnd("chat-messages");
+  appendTranscript($("chat-messages"), li);
   return li;
 }
 
@@ -1570,7 +1649,9 @@ const chatSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
    watermark plate above it, avatar only as fallback. */
 let cloneVideoFor = null;
 let cloneVideoUrl = null; // blob URL behind the video src, revoked on swap
+let cloneVideoSeq = 0; // newest load wins; a stale fetch never lands
 function clearCloneVideo() {
+  cloneVideoSeq++; // any load still in flight is now stale
   const video = $("chat-clone-video");
   if (video) {
     try { video.pause(); } catch (e) { /* already stopped */ }
@@ -1591,18 +1672,22 @@ async function loadCloneVideo() {
     $("chat-avatar").classList.remove("hidden");
     return;
   }
-  if (cloneVideoFor === clone.id && video.src) return;
+  if (cloneVideoFor === clone.id && video.src) { cloneVideoSeq++; return; }
   // A different clone is selected: never keep showing the last one.
   if (cloneVideoFor !== null && cloneVideoFor !== clone.id) clearCloneVideo();
+  const seq = ++cloneVideoSeq;
   try {
     const res = await fetch("/api/clones/" + clone.id + "/clone-video", {
       headers: state.token ? { Authorization: "Bearer " + state.token } : {},
     });
+    if (seq !== cloneVideoSeq) return; // superseded while fetching
     if (!res.ok) { video.classList.add("hidden"); $("chat-avatar").classList.remove("hidden"); return; }
     const url = URL.createObjectURL(await res.blob());
     const current = cloneById($("chat-clone-select").value);
-    if (!current || current.id !== clone.id) {
-      // The selection moved on while this was fetching.
+    if (seq !== cloneVideoSeq || !current || current.id !== clone.id) {
+      // A newer load (or a selection change) won while this was
+      // fetching — even a re-selection of this same clone makes
+      // this copy stale. Revoke it and touch nothing on screen.
       URL.revokeObjectURL(url);
       return;
     }
@@ -1614,7 +1699,10 @@ async function loadCloneVideo() {
     video.classList.remove("hidden");
     $("chat-avatar").classList.add("hidden");
     video.play().catch(() => {});
-  } catch (e) { video.classList.add("hidden"); $("chat-avatar").classList.remove("hidden"); /* avatar stays */ }
+  } catch (e) {
+    if (seq !== cloneVideoSeq) return; // a stale failure hides nothing
+    video.classList.add("hidden"); $("chat-avatar").classList.remove("hidden"); /* avatar stays */
+  }
 }
 
 /* Returns a blob URL the caller owns and must revoke (directly,
@@ -1664,11 +1752,14 @@ async function speakSentenceCloned(sentence, clone, token) {
   }
   const video = $("chat-clone-video");
   if (video && !video.classList.contains("hidden")) {
+    clearMouthPulse("chat-clone-video"); // no stale timer may cut this short
     video.playbackRate = 1;
     video.classList.add("mouth-pulse");
   }
   await playCloneAudio(url); // revokes the URL when it ends/stops
-  if (video) { video.playbackRate = 0.65; video.classList.remove("mouth-pulse"); }
+  // Only the still-current reply restores the video; if this one was
+  // interrupted, interruptChat already did, and a newer reply owns it.
+  if (video && !stale()) { video.playbackRate = 0.65; clearMouthPulse("chat-clone-video"); }
   return true;
 }
 
@@ -1680,9 +1771,14 @@ async function speakSentenceCloned(sentence, clone, token) {
 function pollClonedVoiceNote(clone, key, token) {
   clearVoiceNotePoll();
   let tries = 0;
+  let inFlight = false; // a slow fetch skips ticks, never overlaps itself
   const timer = setInterval(async () => {
+    if (inFlight) return;
+    inFlight = true;
     tries++;
-    const url = await fetchVoiceAudio(clone.id, key);
+    let url;
+    try { url = await fetchVoiceAudio(clone.id, key); }
+    finally { inFlight = false; }
     if (chatState.voiceNoteTimer !== timer) {
       if (url) URL.revokeObjectURL(url);
       return;
@@ -1735,11 +1831,8 @@ async function chatSpeakReply(answer, clone, language, startedAt) {
       onStarted: () => hideHearButton("chat"),
       onBoundary: () => {
         // A word boundary from the device voice: a small mouth
-        // pulse in step with the speech itself.
-        const figure = $("chat-avatar");
-        if (!figure) return;
-        figure.classList.add("mouth-pulse");
-        setTimeout(() => figure.classList.remove("mouth-pulse"), 110);
+        // pulse in step with the speech itself (single timer).
+        pulseMouth("chat-avatar");
       },
     });
     if (token !== chatState.speakToken) return;
@@ -1762,10 +1855,17 @@ function interruptChat(clearHearNote) {
     chatState.mode === "speaking" || chatState.mode === "thinking";
   clearVoiceNotePoll();
   stopCloneAudio();
+  clearChatTyping();
+  clearMouthPulse("chat-avatar");
+  clearMouthPulse("chat-clone-video");
+  const video = $("chat-clone-video");
+  if (video) video.playbackRate = 0.65;
+  // Cancel the device voice even when idle: a tap-to-hear line can
+  // be playing then, and end/leave must not leave it talking.
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
   if (clearHearNote) clearHearVoiceNote();
   if (!wasSpeaking) return false;
   chatState.speakToken += 1;
-  if ("speechSynthesis" in window) speechSynthesis.cancel();
   setChatMode("listening");
   return true;
 }
@@ -1789,6 +1889,7 @@ async function chatSend(textOverride) {
   if (!clone) { $("chat-error").textContent = "Create your clone first — it takes a minute."; return; }
   const text = (textOverride !== undefined ? textOverride : $("chat-text").value).trim();
   if (!text) return;
+  clearChatTyping();
   if (textOverride === undefined) $("chat-text").value = "";
   userEmotion.chat = emotionFor(text);
   setEmotion("chat", userEmotion.chat);
@@ -1814,13 +1915,13 @@ $("chat-text").addEventListener("keydown", (ev) => { if (ev.key === "Enter") cha
 
 /* While the owner types, the clone nods along — listening, not
    frozen. It settles back a moment after they stop. */
-let chatTypingTimer = null;
 $("chat-text").addEventListener("input", () => {
-  if (chatState.mode === "speaking" || chatState.mode === "thinking") return;
+  if (chatState.mode === "speaking" || chatState.mode === "thinking") { clearChatTyping(); return; }
   setChatMode("listening");
   setEmotion("chat", emotionFor($("chat-text").value));
   clearTimeout(chatTypingTimer);
   chatTypingTimer = setTimeout(() => {
+    chatTypingTimer = null;
     if (chatState.mode === "listening" && !chatState.recognition) setChatMode("idle");
   }, 1600);
 });
@@ -1959,6 +2060,7 @@ const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
 if (SpeechRec) {
   $("chat-mic").classList.remove("hidden");
   $("chat-mic").addEventListener("click", () => {
+    if (micMuted) return; // disabled button is UI; this is the guard
     interruptChat();
     if (chatState.recognition) { chatState.recognition.stop(); return; }
     const rec = new SpeechRec();
@@ -1977,6 +2079,7 @@ if (SpeechRec) {
       if (finalText.trim()) chatSend(finalText);
     };
     const done = () => {
+      if (chatState.recognition !== rec) return; // a newer session owns the mic
       chatState.recognition = null;
       $("chat-mic").textContent = "🎤";
       if (chatState.mode === "listening") setChatMode("idle");
@@ -2049,6 +2152,10 @@ function demoReply(question) {
 }
 
 const demoState = { mode: "idle", speakToken: 0, cameraStream: null, recognition: null };
+let demoTypingTimer = null; // single-instance; cleared on send/end/leave
+function clearDemoTyping() {
+  if (demoTypingTimer) { clearTimeout(demoTypingTimer); demoTypingTimer = null; }
+}
 
 function setDemoMode(mode) {
   demoState.mode = mode;
@@ -2069,8 +2176,7 @@ function demoBubble(text, mine) {
   const span = document.createElement("span");
   span.textContent = text;
   li.appendChild(span);
-  $("demo-messages").appendChild(li);
-  scrollChatToEnd("demo-messages");
+  appendTranscript($("demo-messages"), li);
 }
 
 async function demoSpeakReply(answer, startedAt) {
@@ -2090,12 +2196,7 @@ async function demoSpeakReply(answer, startedAt) {
     await speakCloneLine(sentence, DEMO_CLONE, "en-US", emotionTuning("demo"), {
       onBlocked: () => showHearButton("demo"),
       onStarted: () => hideHearButton("demo"),
-      onBoundary: () => {
-        const figure = $("demo-avatar");
-        if (!figure) return;
-        figure.classList.add("mouth-pulse");
-        setTimeout(() => figure.classList.remove("mouth-pulse"), 110);
-      },
+      onBoundary: () => pulseMouth("demo-avatar"),
     });
     if (token !== demoState.speakToken) return;
     await chatSleep(140);
@@ -2104,9 +2205,13 @@ async function demoSpeakReply(answer, startedAt) {
 }
 
 function interruptDemo() {
+  clearDemoTyping();
+  clearMouthPulse("demo-avatar");
+  // As in interruptChat: a tap-to-hear line can play while idle,
+  // and end/leave must silence it too.
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
   if (demoState.mode !== "speaking" && demoState.mode !== "thinking") return false;
   demoState.speakToken += 1;
-  if ("speechSynthesis" in window) speechSynthesis.cancel();
   setDemoMode("listening");
   return true;
 }
@@ -2115,6 +2220,7 @@ function demoSend(textOverride) {
   primeSpeech(); // inside the tap: unlocks voice on iPhone Safari
   const text = (textOverride !== undefined ? textOverride : $("demo-text").value).trim();
   if (!text) return;
+  clearDemoTyping();
   if (textOverride === undefined) $("demo-text").value = "";
   userEmotion.demo = emotionFor(text);
   setEmotion("demo", userEmotion.demo);
@@ -2123,13 +2229,13 @@ function demoSend(textOverride) {
 }
 $("demo-send").addEventListener("click", () => demoSend());
 $("demo-text").addEventListener("keydown", (ev) => { if (ev.key === "Enter") demoSend(); });
-let demoTypingTimer = null;
 $("demo-text").addEventListener("input", () => {
-  if (demoState.mode === "speaking" || demoState.mode === "thinking") return;
+  if (demoState.mode === "speaking" || demoState.mode === "thinking") { clearDemoTyping(); return; }
   setDemoMode("listening");
   setEmotion("demo", emotionFor($("demo-text").value));
   clearTimeout(demoTypingTimer);
   demoTypingTimer = setTimeout(() => {
+    demoTypingTimer = null;
     if (demoState.mode === "listening" && !demoState.recognition) setDemoMode("idle");
   }, 1600);
 });
@@ -2178,6 +2284,7 @@ $("demo-camera-toggle").addEventListener("click", async () => {
 if (SpeechRec) {
   $("demo-mic").classList.remove("hidden");
   $("demo-mic").addEventListener("click", () => {
+    if (micMuted) return;
     interruptDemo();
     if (demoState.recognition) { demoState.recognition.stop(); return; }
     const rec = new SpeechRec();
@@ -2196,6 +2303,7 @@ if (SpeechRec) {
       if (finalText.trim()) demoSend(finalText);
     };
     const done = () => {
+      if (demoState.recognition !== rec) return;
       demoState.recognition = null;
       $("demo-mic").textContent = "🎤";
       if (demoState.mode === "listening") setDemoMode("idle");
@@ -2654,10 +2762,7 @@ $("vault-export").addEventListener("click", async () => {
     if (!answer) return;
     const pw = answer.password;
     const data = await api("/api/vault/export", { method: "POST", body: { password: pw } });
-    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
-    const a = document.createElement("a");
-    a.href = url; a.download = "twinvisit-vault.json"; a.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }), "twinvisit-vault.json");
   } catch (e) { $("export-error").textContent = e.message; }
 });
 
@@ -2870,6 +2975,9 @@ const roomState = {
   spokenSeqs: new Set(),
   pollTimer: null,
   heartbeatTimer: null,
+  pollInFlight: false, // a slow poll skips ticks, never overlaps itself
+  heartbeatInFlight: false,
+  pollSeq: 0, // bumped on stop/enter; a stale poll reply is dropped
   stream: null,     // own camera stream in the room (device-local)
   showStream: null, // show & tell rear camera (device-local)
   mood: null,
@@ -3070,22 +3178,58 @@ function enterRoom(view) {
   $("room-guest-tools").classList.toggle("hidden", view.you_are !== "guest");
   $("live-room").classList.remove("hidden");
   refreshRoomPanels();
+  startRoomPolling();
+}
+
+/* One poll timer and one heartbeat timer, ever: starting replaces
+   any previous pair (enterRoom, or returning to the live view). */
+function startRoomPolling() {
+  stopRoomPolling();
   pollRoom();
   roomState.pollTimer = setInterval(pollRoom, 1500);
-  const beat = async () => { try { const v = await api("/api/rooms/" + view.id + "/heartbeat", { method: "POST" }); if (roomState.room && roomState.room.id === v.id) { roomState.room = v; refreshRoomPanels(); } } catch (e) { /* next beat */ } };
-  beat();
-  roomState.heartbeatTimer = setInterval(beat, 5000);
+  beatRoom();
+  roomState.heartbeatTimer = setInterval(beatRoom, 5000);
+}
+
+async function beatRoom() {
+  if (roomState.heartbeatInFlight || !roomState.room) return;
+  roomState.heartbeatInFlight = true;
+  const roomId = roomState.room.id;
+  try {
+    const v = await api("/api/rooms/" + roomId + "/heartbeat", { method: "POST" });
+    if (roomState.room && roomState.room.id === v.id) { roomState.room = v; refreshRoomPanels(); }
+  } catch (e) { /* next beat */ }
+  finally { roomState.heartbeatInFlight = false; }
 }
 
 function stopRoomPolling() {
   if (roomState.pollTimer) clearInterval(roomState.pollTimer);
   if (roomState.heartbeatTimer) clearInterval(roomState.heartbeatTimer);
   roomState.pollTimer = null; roomState.heartbeatTimer = null;
+  roomState.pollSeq++; // a poll already in flight may not land now
+}
+
+/* The show-&-tell photo is a blob URL in the img's dataset:
+   revoke it and clear the element whenever it is replaced, the
+   camera takes over, or the room ends/is left/view is left. */
+function clearShowtellImage() {
+  const img = $("showtell-img");
+  if (!img) return;
+  if (img.dataset.blobUrl) {
+    URL.revokeObjectURL(img.dataset.blobUrl);
+    delete img.dataset.blobUrl;
+  }
+  img.removeAttribute("src");
+  img.classList.add("hidden");
 }
 
 /* Camera/mic must die with the room: stop every track, detach
    every video element, forget the streams. Leaving tracks live
-   after End/Leave keeps the camera light on — a privacy bug. */
+   after End/Leave keeps the camera light on — a privacy bug.
+   The room's voice dies with it too (device speech and any
+   cloned-voice audio), and so does the show-&-tell photo. Every
+   room exit funnels here: End, Leave, ended-by-poll, entering
+   another room, and leaving the live view. */
 function stopRoomStreams() {
   [roomState.stream, roomState.showStream].forEach((stream) => {
     if (stream) stream.getTracks().forEach((t) => t.stop());
@@ -3096,14 +3240,23 @@ function stopRoomStreams() {
     const v = $(id);
     if (v) v.srcObject = null;
   });
-  $("showtell-video").classList.add("hidden");
+  const showVideo = $("showtell-video");
+  if (showVideo) showVideo.classList.add("hidden");
+  clearShowtellImage();
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
+  stopCloneAudio();
 }
 
 async function pollRoom() {
   const r = roomState.room;
-  if (!r) return;
+  if (!r || roomState.pollInFlight) return; // skip the tick, never overlap
+  roomState.pollInFlight = true;
+  const seq = roomState.pollSeq;
   try {
     const out = await api("/api/rooms/" + r.id + "/events?after=" + roomState.lastSeq);
+    // Left, ended or re-entered while this was fetching: its events
+    // belong to a room screen that no longer exists — drop them.
+    if (seq !== roomState.pollSeq || !roomState.room || roomState.room.id !== r.id) return;
     roomState.room = out.room;
     for (const ev of out.events) {
       roomState.lastSeq = Math.max(roomState.lastSeq, ev.seq);
@@ -3118,6 +3271,7 @@ async function pollRoom() {
     refreshRoomPanels();
     if (out.room.status === "ended") { stopRoomPolling(); stopRoomStreams(); roomState.speakingSeq++; $("room-presence").textContent = "This room has ended."; }
   } catch (e) { /* a failed poll retries on the next tick */ }
+  finally { roomState.pollInFlight = false; }
 }
 
 /* Tap the clone's picture to interrupt its voice, like cutting
@@ -3157,7 +3311,7 @@ function renderRoomEvent(ev) {
   else if (ev.kind === "message") span.textContent = (mine ? "You: " : "Them: ") + ev.text;
   else span.textContent = ev.text;
   li.appendChild(span);
-  list.appendChild(li);
+  appendTranscript(list, li);
   if (ev.kind === "reaction" && ev.payload) {
     const figure = $("room-clone-figure");
     figure.classList.remove("reacting");
@@ -3300,17 +3454,17 @@ $("showtell-cam").addEventListener("click", async () => {
     roomState.showStream = freshShow;
     $("showtell-video").srcObject = roomState.showStream;
     $("showtell-video").classList.remove("hidden");
-    $("showtell-img").classList.add("hidden");
+    clearShowtellImage(); // the camera replaces the photo: revoke it
     $("showtell-note").textContent = "Your rear camera is showing here, on your device only.";
   } catch (e) { $("showtell-note").textContent = "Camera permission is needed to show your rear camera."; }
 });
 $("showtell-file").addEventListener("change", () => {
   const file = $("showtell-file").files[0];
   if (!file) return;
-  const oldShowtellUrl = $("showtell-img").dataset.blobUrl;
-  $("showtell-img").src = URL.createObjectURL(file);
-  $("showtell-img").dataset.blobUrl = $("showtell-img").src;
-  if (oldShowtellUrl) URL.revokeObjectURL(oldShowtellUrl);
+  const url = URL.createObjectURL(file);
+  clearShowtellImage(); // revoke the photo this one replaces
+  $("showtell-img").src = url;
+  $("showtell-img").dataset.blobUrl = url;
   $("showtell-img").classList.remove("hidden");
   $("showtell-video").classList.add("hidden");
   $("showtell-note").textContent = "That photo is showing here, on your device only — it is not uploaded.";
@@ -3475,7 +3629,17 @@ function setMicMuted(muted) {
       }
       const mic = $(micId);
       if (mic) mic.disabled = muted;
-      if (muted && st.recognition) { try { st.recognition.stop(); } catch (e) {} }
+      // No stream / no recognition running is a normal state, not
+      // an error: guard both, and make mute real where they exist.
+      // abort() (not stop()) so audio already captured is discarded
+      // instead of being recognised and sent after muting.
+      if (muted && st.recognition) {
+        try { st.recognition.abort(); }
+        catch (e) { try { st.recognition.stop(); } catch (e2) { /* not running */ } }
+      }
+      if (st.cameraStream) {
+        st.cameraStream.getAudioTracks().forEach((t) => { t.enabled = !muted; });
+      }
     });
 }
 $("demo-mute").addEventListener("click", () => setMicMuted(!micMuted));

@@ -26,13 +26,23 @@ _hits: dict = defaultdict(deque)
 # with. A bucket is provably dead once its newest hit is older
 # than that window — no future read of the scope can see it —
 # and the sweep below uses exactly that test, so a bucket whose
-# scope's window is unknown (only ever fed by note()) is kept.
+# scope's window is unknown is kept. That is the note()-only
+# trap: a scope fed only by note() WITHOUT window_seconds never
+# becomes sweepable and its buckets accumulate for the process's
+# life, so note() callers should pass the window their hits()
+# reads use.
 _scope_windows: dict = {}
 
 # Writes between sweeps: eviction is amortised, a few buckets at
 # a time over the process's life, never a scan per call.
 _SWEEP_EVERY = 128
 _writes_since_sweep = 0
+
+# Cardinality bound: past this many buckets a sweep is forced
+# (still growth-amortised, see _count_write) instead of waiting
+# for the regular write cadence.
+_MAX_BUCKETS = 20000
+_size_at_last_sweep = 0
 
 
 def _remember_window(scope: str, window_seconds: float) -> None:
@@ -41,7 +51,7 @@ def _remember_window(scope: str, window_seconds: float) -> None:
 
 
 def _sweep(now: float) -> None:
-    global _writes_since_sweep
+    global _writes_since_sweep, _size_at_last_sweep
     _writes_since_sweep = 0
     stale = [
         skey
@@ -51,12 +61,21 @@ def _sweep(now: float) -> None:
     ]
     for skey in stale:
         _hits.pop(skey, None)
+    _size_at_last_sweep = len(_hits)
 
 
 def _count_write(now: float) -> None:
     global _writes_since_sweep
     _writes_since_sweep += 1
     if _writes_since_sweep >= _SWEEP_EVERY:
+        _sweep(now)
+    elif (len(_hits) > _MAX_BUCKETS
+            and len(_hits) - _size_at_last_sweep >= _SWEEP_EVERY):
+        # Over the cardinality bound: sweep now rather than at
+        # the regular cadence. The growth condition keeps a
+        # flood of fresh (unsweepable) buckets from turning every
+        # write into a full scan — at most one forced sweep per
+        # _SWEEP_EVERY net new buckets.
         _sweep(now)
 
 
@@ -102,9 +121,17 @@ def hits(scope: str, key: str, window_seconds: float) -> int:
         return len(bucket)
 
 
-def note(scope: str, key: str) -> None:
-    """Record one hit in a (scope, key) bucket."""
+def note(scope: str, key: str,
+         window_seconds: float | None = None) -> None:
+    """Record one hit in a (scope, key) bucket.
+
+    Pass window_seconds (the window hits() will read this scope
+    with) whenever it is known: remembering it is what makes the
+    bucket sweepable once stale. Without it, a note()-only scope
+    has no known window and its buckets are kept indefinitely."""
     with _lock:
+        if window_seconds is not None:
+            _remember_window(scope, window_seconds)
         now = time.monotonic()
         _hits[(scope, key)].append(now)
         _count_write(now)
@@ -131,11 +158,12 @@ def allow(scope: str, key: str, default_max: int, window_seconds: float) -> bool
 
 
 def reset() -> None:
-    global _writes_since_sweep
+    global _writes_since_sweep, _size_at_last_sweep
     with _lock:
         _hits.clear()
         _scope_windows.clear()
         _writes_since_sweep = 0
+        _size_at_last_sweep = 0
 
 
 def clear(scope: str, key: str) -> None:

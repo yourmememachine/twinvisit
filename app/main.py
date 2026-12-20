@@ -20,10 +20,12 @@ Storage-minimal by design:
   it never appears in an API response.
 """
 import hashlib
+import ipaddress
 import json
 import logging
 import re
 import os
+import random
 import secrets
 import shutil
 import sqlite3
@@ -101,6 +103,130 @@ def max_checkins_per_account() -> int:
 _AUDIO_FTYP_BRANDS = (b"M4A ", b"M4B ", b"M4P ")
 
 
+def _ftyp_box_sane(data: bytes) -> bool:
+    """The ftyp box-size field must be plausible, not just the
+    brand: a real ftyp box holds size+type+major brand+minor
+    version (16 bytes) plus whole 4-byte compatible brands, and
+    in practice stays far under a kilobyte. The bound is a
+    plausibility cap, not ``size <= len(data)``: callers sniff
+    header slices (16-64 bytes) of files whose ftyp box is
+    legitimately larger than the slice, so requiring the box to
+    fit the slice would refuse real recordings. The special
+    size values 0 (box runs to EOF) and 1 (64-bit largesize)
+    are not valid for an ftyp box and fall under the floor."""
+    if len(data) < 12 or data[4:8] != b"ftyp":
+        return False
+    size = int.from_bytes(data[0:4], "big")
+    return 16 <= size <= 4096 and size % 4 == 0
+
+
+# MPEG audio frame-header tables (bitrates in kbps, by version
+# group and layer; index 0 is free-format, 15 is forbidden).
+_MPEG_BITRATES = {
+    # (is_mpeg1, layer) -> table; layer 1/2/3 as named, not bits.
+    (True, 1): (0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448),
+    (True, 2): (0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384),
+    (True, 3): (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320),
+    (False, 1): (0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256),
+    (False, 2): (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160),
+    (False, 3): (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160),
+}
+_MPEG_SAMPLE_RATES = {3: (44100, 48000, 32000), 2: (22050, 24000, 16000),
+                      0: (11025, 12000, 8000)}  # by version bits; 1 is reserved
+
+
+def _mpeg_frame(data: bytes, offset: int = 0):
+    """Parse one MPEG-audio / ADTS frame header at ``offset``.
+
+    Returns (kind, frame_length) where kind is ".mp3" or ".aac"
+    and frame_length is None only for free-format MP3 (whose
+    length the header does not carry), or None when the header
+    is not a valid frame start. A bare sync pattern is not
+    enough: version, layer, bitrate and sample-rate fields must
+    all hold legal values, so random 0xFFEx bytes in some other
+    file do not sniff as audio."""
+    if offset + 4 > len(data):
+        return None
+    b0, b1, b2 = data[offset], data[offset + 1], data[offset + 2]
+    if b0 != 0xFF or (b1 & 0xE0) != 0xE0:
+        return None
+    layer_bits = (b1 >> 1) & 0x03
+    if layer_bits == 0:
+        # Layer bits 00 are reserved in MPEG audio — this is an
+        # ADTS (AAC) header instead, and it must prove it: the
+        # sync is 12 bits, the profile is not the reserved
+        # value, and the sampling-frequency index is legal.
+        if (b1 & 0xF0) != 0xF0 or (b2 >> 6) == 3 or ((b2 >> 2) & 0x0F) == 15:
+            return None
+        if offset + 7 > len(data):
+            return ".aac", None
+        frame_length = (((data[offset + 3] & 0x03) << 11)
+                        | (data[offset + 4] << 3) | (data[offset + 5] >> 5))
+        if frame_length < 7:  # shorter than its own header
+            return None
+        return ".aac", frame_length
+    version_bits = (b1 >> 3) & 0x03
+    if version_bits == 1:  # reserved
+        return None
+    layer = 4 - layer_bits  # bits 11/10/01 name Layer I/II/III
+    bitrate_index = (b2 >> 4) & 0x0F
+    sample_index = (b2 >> 2) & 0x03
+    if bitrate_index == 15 or sample_index == 3:
+        return None
+    if bitrate_index == 0:
+        return ".mp3", None  # free format: no length in header
+    bitrate = _MPEG_BITRATES[(version_bits == 3, layer)][bitrate_index] * 1000
+    sample_rate = _MPEG_SAMPLE_RATES[version_bits][sample_index]
+    padding = (b2 >> 1) & 0x01
+    if layer == 1:
+        frame_length = (12 * bitrate // sample_rate + padding) * 4
+    elif layer == 2 or version_bits == 3:
+        frame_length = 144 * bitrate // sample_rate + padding
+    else:  # MPEG-2/2.5 Layer III carries half the samples
+        frame_length = 72 * bitrate // sample_rate + padding
+    if frame_length < 4:
+        return None
+    return ".mp3", frame_length
+
+
+def _mpeg_stream_ok(data: bytes, offset: int = 0):
+    """The sniff verdict for an MPEG/ADTS stream starting at
+    ``offset``: the first header must parse (see _mpeg_frame)
+    and, when the bytes at hand reach it, the NEXT frame sync
+    must sit exactly one computed frame length later — a lone
+    sync pattern inside other data does not repeat on frame
+    boundaries. Callers also sniff short header slices (the
+    voice-sample download reads 64 bytes), so a slice too short
+    to hold a second frame is judged on its first header alone;
+    a full upload at or over the voice-sample floor that ends
+    mid-frame, with no second sync where one belongs, is not
+    a recording. Free-format streams carry no length, so for
+    them the next sync is searched for instead."""
+    first = _mpeg_frame(data, offset)
+    if first is None:
+        return None
+    kind, frame_length = first
+    media = "audio/mpeg" if kind == ".mp3" else "audio/aac"
+    if frame_length is None:
+        if len(data) - offset < MIN_VOICE_SAMPLE_BYTES:
+            return kind, media
+        # Next-sync check: another valid header of the same kind
+        # must appear within a plausible frame span.
+        for pos in range(offset + 4, min(len(data) - 4, offset + 8192)):
+            nxt = _mpeg_frame(data, pos)
+            if nxt is not None and nxt[0] == kind:
+                return kind, media
+        return None
+    end = offset + frame_length
+    if end + 4 <= len(data):
+        nxt = _mpeg_frame(data, end)
+        if nxt is None or nxt[0] != kind:
+            return None
+    elif end > len(data) and len(data) - offset >= MIN_VOICE_SAMPLE_BYTES:
+        return None  # a full-size upload ending mid-first-frame
+    return kind, media
+
+
 def sniff_audio(data: bytes) -> tuple[str, str] | None:
     """Identify audio from its actual bytes, never from a client claim.
 
@@ -117,17 +243,28 @@ def sniff_audio(data: bytes) -> tuple[str, str] | None:
         return ".webm", "audio/webm"
     # ISO BMFF: the ftyp box alone identifies nothing — video
     # MP4s and HEIC/AVIF images share the container. The major
-    # brand decides: only the audio brands are a voice sample.
-    if len(data) >= 12 and data[4:8] == b"ftyp" and data[8:12] in _AUDIO_FTYP_BRANDS:
+    # brand decides: only the audio brands are a voice sample,
+    # and the box-size field must be sane (see _ftyp_box_sane).
+    if _ftyp_box_sane(data) and data[8:12] in _AUDIO_FTYP_BRANDS:
         return ".m4a", "audio/mp4"
-    if len(data) >= 3 and data[0:3] == b"ID3":
+    if len(data) >= 10 and data[0:3] == b"ID3":
+        # An ID3v2 tag in front of MPEG frames: version bytes
+        # are never 0xFF and the tag size is synchsafe (high bit
+        # clear in every byte). When the bytes at hand reach
+        # past the tag, real frames must follow it — "ID3" plus
+        # padding is not a voice sample. A header slice that
+        # ends inside the tag is judged on the tag header alone.
+        if data[3] == 0xFF or data[4] == 0xFF or any(b & 0x80 for b in data[6:10]):
+            return None
+        tag_size = ((data[6] << 21) | (data[7] << 14)
+                    | (data[8] << 7) | data[9])
+        frames_at = 10 + tag_size + (10 if data[5] & 0x10 else 0)
+        if frames_at + 4 <= len(data):
+            return _mpeg_stream_ok(data, frames_at)
+        if len(data) >= MIN_VOICE_SAMPLE_BYTES and frames_at + 4 > len(data):
+            return None  # a full-size upload that is tag and no frames
         return ".mp3", "audio/mpeg"
-    if len(data) >= 2 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0:
-        # MPEG frame sync. Layer bits 00 means an ADTS header instead.
-        if (data[1] & 0x06) == 0:
-            return ".aac", "audio/aac"
-        return ".mp3", "audio/mpeg"
-    return None
+    return _mpeg_stream_ok(data)
 
 
 # A voice sample has to be a plausible recording, not a stub: a
@@ -290,6 +427,63 @@ _SAMPLE_BODY_LIMIT = 6 * 1024 * 1024
 _VIDEO_BODY_LIMIT = 42 * 1024 * 1024  # 30s recording + multipart overhead
 
 
+# The one security-header list every response carries. It lives
+# here, above both middlewares, because two of them send
+# responses: security_headers decorates the app's answers, and
+# _RequestSizeLimitMiddleware answers 413 itself, before the app
+# (and, depending on middleware order, before security_headers)
+# ever sees the request. Both draw from this list so a refusal
+# can never quietly carry a weaker, divergent copy.
+_SECURITY_HEADERS = (
+    ("X-Content-Type-Options", "nosniff"),
+    ("X-Frame-Options", "DENY"),
+    ("Referrer-Policy", "no-referrer"),
+    # HSTS: once a browser has seen this app over HTTPS, it
+    # refuses plain HTTP for a year. (On a plain-HTTP local test
+    # copy the header is simply ignored by browsers.)
+    ("Strict-Transport-Security", "max-age=31536000; includeSubDomains"),
+    ("Content-Security-Policy",
+     "default-src 'self'; "
+     # The pose-tracking library is vendored under /vendor
+     # (pinned version, SRI-checked at the script tag): no
+     # third-party host is a script or connection source.
+     "script-src 'self'; "
+     "style-src 'self'; "
+     # Fonts and the install manifest are self-hosted too:
+     # the app makes no external request at runtime.
+     "font-src 'self'; "
+     "manifest-src 'self'; "
+     "img-src 'self' data: blob:; "
+     "media-src 'self' blob:; "
+     "connect-src 'self' blob:; "
+     "worker-src 'self' blob:; "
+     # form-action has no default-src fallback: without it an
+     # injected form could post wherever it liked even under
+     # this policy. The app's own forms post to itself.
+     "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; "
+     "form-action 'self'"),
+    # The camera and microphone are the app's own recording
+    # surfaces, so they stay available to this origin only;
+    # capabilities the app never uses are switched off outright
+    # instead of left at the browser default.
+    ("Permissions-Policy",
+     "camera=(self), microphone=(self), geolocation=(), "
+     "payment=(), usb=(), bluetooth=()"),
+)
+
+
+def _security_headers_for(path: str) -> tuple:
+    """The shared list plus the cache rule for this path: API
+    answers (account data) are never stored by any cache; the
+    service worker and manifest must revalidate so an updated
+    shell reaches installed apps promptly."""
+    if path.startswith("/api/"):
+        return (("Cache-Control", "no-store"),) + _SECURITY_HEADERS
+    if path in ("/sw.js", "/manifest.webmanifest"):
+        return (("Cache-Control", "no-cache"),) + _SECURITY_HEADERS
+    return _SECURITY_HEADERS
+
+
 class _BodyTooLarge(Exception):
     """Internal signal: a streamed (chunked) request body crossed
     the size limit mid-read. The middleware turns it into a 413."""
@@ -318,7 +512,7 @@ class _RequestSizeLimitMiddleware:
         headers = {name.lower(): value for name, value in scope.get("headers") or []}
         declared = headers.get(b"content-length", b"")
         if declared.isdigit() and int(declared) > limit:
-            return await self._too_large(send)
+            return await self._too_large(send, scope.get("path", ""))
         counted = 0
         state = {"overflow": False, "started": False, "answered_413": False,
                  "finished": False, "terminated": False}
@@ -368,7 +562,7 @@ class _RequestSizeLimitMiddleware:
                 # anyway (a body-parse 400, typically): whatever it
                 # sends is replaced by the one honest answer, 413.
                 state["answered_413"] = True
-                await self._too_large(send)
+                await self._too_large(send, scope.get("path", ""))
                 return
             if message["type"] == "http.response.start":
                 state["started"] = True
@@ -382,21 +576,29 @@ class _RequestSizeLimitMiddleware:
             if state["answered_413"] or state["terminated"]:
                 return
             if not state["started"]:
-                return await self._too_large(send)
+                return await self._too_large(send, scope.get("path", ""))
             await terminate_started()
             return
 
     @staticmethod
-    async def _too_large(send):
+    async def _too_large(send, path: str = ""):
         body = b'{"detail":"Request body too large"}'
+        # The same security headers every other response carries
+        # (see _SECURITY_HEADERS): a 413 is still an answer from
+        # this origin, and it is exactly the answer an attacker
+        # probing with oversized bodies receives.
+        headers = [
+            (b"content-type", b"application/json"),
+            (b"content-length", str(len(body)).encode()),
+        ] + [
+            (name.lower().encode(), value.encode())
+            for name, value in _security_headers_for(path)
+        ]
         await send(
             {
                 "type": "http.response.start",
                 "status": 413,
-                "headers": [
-                    (b"content-type", b"application/json"),
-                    (b"content-length", str(len(body)).encode()),
-                ],
+                "headers": headers,
             }
         )
         await send({"type": "http.response.body", "body": body})
@@ -408,49 +610,8 @@ app.add_middleware(_RequestSizeLimitMiddleware)
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     response = await call_next(request)
-    if request.url.path.startswith("/api/"):
-        # Account data must never sit in a browser or shared cache.
-        response.headers["Cache-Control"] = "no-store"
-    elif request.url.path in ("/sw.js", "/manifest.webmanifest"):
-        # The service worker and manifest must revalidate so an
-        # updated shell reaches installed apps promptly.
-        response.headers["Cache-Control"] = "no-cache"
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
-    response.headers["Referrer-Policy"] = "no-referrer"
-    # HSTS: once a browser has seen this app over HTTPS, it
-    # refuses plain HTTP for a year. (On a plain-HTTP local test
-    # copy the header is simply ignored by browsers.)
-    response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
-    response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; "
-        # The pose-tracking library is vendored under /vendor
-        # (pinned version, SRI-checked at the script tag): no
-        # third-party host is a script or connection source.
-        "script-src 'self'; "
-        "style-src 'self'; "
-        # Fonts and the install manifest are self-hosted too:
-        # the app makes no external request at runtime.
-        "font-src 'self'; "
-        "manifest-src 'self'; "
-        "img-src 'self' data: blob:; "
-        "media-src 'self' blob:; "
-        "connect-src 'self' blob:; "
-        "worker-src 'self' blob:; "
-        # form-action has no default-src fallback: without it an
-        # injected form could post wherever it liked even under
-        # this policy. The app's own forms post to itself.
-        "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; "
-        "form-action 'self'"
-    )
-    # The camera and microphone are the app's own recording
-    # surfaces, so they stay available to this origin only;
-    # capabilities the app never uses are switched off outright
-    # instead of left at the browser default.
-    response.headers["Permissions-Policy"] = (
-        "camera=(self), microphone=(self), geolocation=(), "
-        "payment=(), usb=(), bluetooth=()"
-    )
+    for name, value in _security_headers_for(request.url.path):
+        response.headers[name] = value
     return response
 
 
@@ -624,7 +785,32 @@ class TalkBody(BaseModel):
 # ---------- helpers ----------
 
 def _client_key(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
+    """The rate-limit / sign-in-notice identity of the caller:
+    the connection's peer address, always — unless the operator
+    has explicitly declared a trusted proxy in front of this
+    process with TWINVISIT_TRUST_PROXY=1.
+
+    A forwarding header is a claim any direct client can write
+    for itself, so trusting it by default would let one caller
+    rotate X-Forwarded-For values and multiply every per-source
+    limit (and forge the source named in sign-in notices). The
+    live deployment sits behind a Cloudflare tunnel, where the
+    peer is localhost for everyone and per-source limits would
+    otherwise be one shared bucket; there the operator sets the
+    flag, the tunnel is the only way in, and the first hop —
+    the address the tunnel saw — is the caller. The value must
+    still parse as an IP address, or the peer stands."""
+    peer = request.client.host if request.client else "unknown"
+    if os.environ.get("TWINVISIT_TRUST_PROXY") != "1":
+        return peer
+    forwarded = request.headers.get("x-forwarded-for", "")
+    first = forwarded.split(",", 1)[0].strip() if forwarded else ""
+    if not first:
+        return peer
+    try:
+        return str(ipaddress.ip_address(first))
+    except ValueError:
+        return peer
 
 
 _EMAIL_LOCAL_OK = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$")
@@ -1342,6 +1528,68 @@ def password_reset_verify(body: ResetVerifyBody, request: Request):
     return {"ok": True}
 
 
+# The current password-hash cost, mirrored from app.auth: a
+# stored hash below it (or in the first-release format with no
+# round count at all) is upgraded on the next successful
+# sign-in, the one moment the plain password is at hand.
+_CURRENT_PBKDF2_ROUNDS = 600_000
+
+
+def _password_needs_rehash(stored: str) -> bool:
+    parts = (stored or "").split("$")
+    if len(parts) == 2:
+        return True  # first-release format, legacy round count
+    if len(parts) != 3:
+        return False  # unrecognised: verification will refuse it
+    try:
+        return int(parts[0]) < _CURRENT_PBKDF2_ROUNDS
+    except ValueError:
+        return False
+
+
+def _verify_login_password(password: str, stored: str):
+    """Verify a sign-in password, reporting whether the stored
+    hash should be upgraded. Returns (ok, replacement_hash):
+    replacement_hash is a fresh hash to store when the password
+    is right and the stored one is legacy or under-cost, else
+    None. Uses auth.verify_password_with_status when auth
+    provides it, and falls back to the plain verifier plus a
+    format check here when it does not — either way a failed
+    verification costs exactly one verification, as before."""
+    with_status = getattr(auth, "verify_password_with_status", None)
+    if with_status is not None:
+        ok, needs_rehash = with_status(password, stored)
+        if not ok:
+            return False, None
+        return True, auth.hash_password(password) if needs_rehash else None
+    if not auth.verify_password(password, stored):
+        return False, None
+    if _password_needs_rehash(stored):
+        return True, auth.hash_password(password)
+    return True, None
+
+
+def _store_rehashed_password(user_id: int, old_hash: str, new_hash: str) -> None:
+    """Persist an upgraded hash, but only over the exact hash
+    that was just verified: a password change landing between
+    verification and this update must not be overwritten by a
+    rehash of the old password. Best-effort — the sign-in has
+    already succeeded, and a missed upgrade simply retries at
+    the next one."""
+    conn = db.connect()
+    try:
+        conn.execute(
+            "UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?",
+            (new_hash, user_id, old_hash),
+        )
+        conn.commit()
+    except sqlite3.Error:
+        conn.rollback()
+        _log.exception("password rehash on login failed for user %s", user_id)
+    finally:
+        conn.close()
+
+
 @app.post("/api/auth/login")
 def login(body: LoginBody, request: Request, background: BackgroundTasks):
     email = body.email.strip().lower()
@@ -1389,11 +1637,19 @@ def login(body: LoginBody, request: Request, background: BackgroundTasks):
         ratelimit.note("login_ip", ip)
         _note_login_failure(email, time.time())
         raise HTTPException(status_code=401, detail="Email or password is wrong")
-    if not auth.verify_password(body.password, row["password_hash"]):
+    password_ok, replacement_hash = _verify_login_password(
+        body.password, row["password_hash"])
+    if not password_ok:
         ratelimit.note("login_account", pair)
         ratelimit.note("login_ip", ip)
         _note_login_failure(email, time.time())
         raise HTTPException(status_code=401, detail="Email or password is wrong")
+    if replacement_hash is not None:
+        # The password is proven and the stored hash is legacy
+        # or under-cost: upgrade it now, before any step-up
+        # challenge, so the account does not keep the weaker
+        # hash just because this sign-in was challenged.
+        _store_rehashed_password(row["id"], row["password_hash"], replacement_hash)
     # The password is right — but the pair counter alone cannot
     # see a distributed guess: an attacker rotating source
     # addresses gets a fresh pair allowance from every address.
@@ -2663,7 +2919,9 @@ _VIDEO_FTYP_BRANDS = (
 def _sniff_video(data: bytes):
     if data[:4] == b"\x1a\x45\xdf\xa3":
         return ".webm", "video/webm"
-    if len(data) >= 12 and data[4:8] == b"ftyp" and data[8:12] in _VIDEO_FTYP_BRANDS:
+    # Same ftyp discipline as sniff_audio: an allowlisted major
+    # brand AND a sane box-size field (see _ftyp_box_sane).
+    if _ftyp_box_sane(data) and data[8:12] in _VIDEO_FTYP_BRANDS:
         return ".mp4", "video/mp4"
     return None
 
@@ -2686,35 +2944,66 @@ async def upload_clone_video(
         raise HTTPException(
             status_code=422,
             detail="Clone video must be recorded in the browser, not uploaded as a file")
-    data = bytearray()
-    while True:
-        chunk = await file.read(256 * 1024)
-        if not chunk:
-            break
-        data += chunk
-        if len(data) > MAX_CLONE_VIDEO_BYTES:
-            raise HTTPException(status_code=413, detail="Clone video is too large (40 MB max)")
-    sniffed = _sniff_video(bytes(data[:16]))
-    if sniffed is None or len(data) < 10000:
-        raise HTTPException(status_code=422, detail="That recording is not recognisable video")
-    suffix, _media = sniffed
     folder = db.uploads_dir(user["id"], clone_id)
-    target = folder / f"video{suffix}"
     tmp = folder / f".video-{secrets.token_hex(6)}.tmp"
-    tmp.write_bytes(bytes(data))
-    os.replace(tmp, target)
-    for old in folder.glob("video.*"):
-        if old != target:
-            old.unlink()
-    conn = db.connect()
+    renamed = False
     try:
-        conn.execute("UPDATE clones SET clone_video_path = ? WHERE id = ?",
-                     (str(target), clone_id))
-        conn.commit()
-        row = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
+        # Stream to a temp file in the target folder, a chunk
+        # at a time: a 40 MB recording is never held whole in
+        # memory, the size cap bites while it arrives (not
+        # after), and the header bytes the sniffer judges are
+        # kept from the first chunks. The temp file sits beside
+        # its target so the final rename is atomic — a reader
+        # sees the old video or the new one, never a half-
+        # written file — and any failure before the rename
+        # removes the temp file and leaves the old video as it
+        # was.
+        head = bytearray()
+        total = 0
+        with tmp.open("wb") as fh:
+            while True:
+                chunk = await file.read(256 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_CLONE_VIDEO_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail="Clone video is too large (40 MB max)")
+                if len(head) < 16:
+                    head += chunk[:16 - len(head)]
+                fh.write(chunk)
+        sniffed = _sniff_video(bytes(head))
+        if sniffed is None or total < 10000:
+            raise HTTPException(
+                status_code=422,
+                detail="That recording is not recognisable video")
+        suffix, _media = sniffed
+        target = folder / f"video{suffix}"
+        os.replace(tmp, target)
+        renamed = True
+        for old in folder.glob("video.*"):
+            if old != target:
+                old.unlink()
+        conn = db.connect()
+        try:
+            conn.execute("UPDATE clones SET clone_video_path = ? WHERE id = ?",
+                         (str(target), clone_id))
+            conn.commit()
+            row = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
+        finally:
+            conn.close()
+        if row is None:
+            # The clone was deleted while its video streamed in;
+            # do not leave the file behind for a clone that is
+            # gone (the deletion's own folder cleanup may have
+            # already run).
+            target.unlink(missing_ok=True)
+            raise HTTPException(status_code=404, detail="Clone not found")
+        return _clone_dict(row)
     finally:
-        conn.close()
-    return _clone_dict(row)
+        if not renamed:
+            tmp.unlink(missing_ok=True)
 
 
 @app.get("/api/clones/{clone_id}/clone-video")
@@ -2835,6 +3124,12 @@ def export_talks(clone_id: int, user: dict = Depends(auth.current_user)):
         headers={
             "Content-Disposition": f'attachment; filename="{_safe_export_name(clone_id)}"',
             "X-Content-Type-Options": "nosniff",
+            # Talk lines are account data leaving as a file: no
+            # cache, browser or shared, keeps a copy. (The
+            # security middleware sets this for every /api/
+            # answer; stated here too so the export carries it
+            # on its own.)
+            "Cache-Control": "no-store",
         },
     )
 
@@ -2901,13 +3196,25 @@ def _public_user(row) -> dict:
     return {"id": row["id"], "email": row["email"], "display_name": row["display_name"]}
 
 
-def _connection_view(row, user: dict) -> dict:
+def _connection_view(row, user: dict, conn=None) -> dict:
+    """One connection as the caller sees it. The other party is
+    read from the row itself when the query joined it in
+    (list_connections does, so a page costs one query, not one
+    connection per row), else on the caller's connection when
+    one is supplied, else on a short-lived one of its own."""
     other_id = row["addressee_id"] if row["requester_id"] == user["id"] else row["requester_id"]
-    conn = db.connect()
-    try:
+    if "other_email" in row.keys():
+        other = ({"id": other_id, "email": row["other_email"],
+                  "display_name": row["other_display_name"]}
+                 if row["other_email"] is not None else None)
+    elif conn is not None:
         other = conn.execute("SELECT * FROM users WHERE id = ?", (other_id,)).fetchone()
-    finally:
-        conn.close()
+    else:
+        own = db.connect()
+        try:
+            other = own.execute("SELECT * FROM users WHERE id = ?", (other_id,)).fetchone()
+        finally:
+            own.close()
     return {
         "id": row["id"],
         "status": row["status"],
@@ -3013,15 +3320,22 @@ def request_connection(body: ConnectionRequestBody, request: Request, user: dict
 def list_connections(user: dict = Depends(auth.current_user)):
     conn = db.connect()
     try:
+        # One query for the page AND the other party on each
+        # row: the view used to open a fresh connection per
+        # connection listed (500 rows, 500 connects).
         rows = conn.execute(
-            "SELECT * FROM connections WHERE (requester_id = ? OR addressee_id = ?) "
-            "AND status IN ('pending', 'accepted') ORDER BY updated_at DESC, id DESC "
-            "LIMIT 500",
-            (user["id"], user["id"]),
+            "SELECT c.*, u.email AS other_email, "
+            "u.display_name AS other_display_name FROM connections c "
+            "LEFT JOIN users u ON u.id = CASE WHEN c.requester_id = ? "
+            "THEN c.addressee_id ELSE c.requester_id END "
+            "WHERE (c.requester_id = ? OR c.addressee_id = ?) "
+            "AND c.status IN ('pending', 'accepted') "
+            "ORDER BY c.updated_at DESC, c.id DESC LIMIT 500",
+            (user["id"], user["id"], user["id"]),
         ).fetchall()
+        views = [_connection_view(r, user, conn) for r in rows]
     finally:
         conn.close()
-    views = [_connection_view(r, user) for r in rows]
     return {
         "circle": [v for v in views if v["status"] == "accepted"],
         "incoming": [v for v in views if v["status"] == "pending" and v["direction"] == "incoming"],
@@ -3029,12 +3343,12 @@ def list_connections(user: dict = Depends(auth.current_user)):
     }
 
 
-def _own_connection(connection_id: int, user: dict):
-    conn = db.connect()
-    try:
-        row = conn.execute("SELECT * FROM connections WHERE id = ?", (connection_id,)).fetchone()
-    finally:
-        conn.close()
+def _own_connection_on(conn, connection_id: int, user: dict):
+    """The connection row, when the caller is one of its two
+    parties, read on the caller's connection — the write paths
+    call this inside their BEGIN IMMEDIATE transaction, so the
+    row they check is the row their update acts on."""
+    row = conn.execute("SELECT * FROM connections WHERE id = ?", (connection_id,)).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="Connection not found")
     if user["id"] not in (row["requester_id"], row["addressee_id"]):
@@ -3060,18 +3374,20 @@ def _drop_lobby_confirms(conn, a_id: int, b_id: int) -> None:
 
 
 def _respond_connection(connection_id: int, user: dict, new_status: str):
-    row = _own_connection(connection_id, user)
-    if row["addressee_id"] != user["id"]:
-        raise HTTPException(status_code=403, detail="Only the person who received the request can answer it")
-    if row["status"] != "pending":
-        raise HTTPException(status_code=409, detail="That request has already been answered")
     conn = db.connect()
     try:
-        # The answer lands only if the request is STILL pending:
-        # the status check above ran on a row read a moment ago,
-        # and two answers racing each other must not both land —
-        # the second one finds rowcount 0 and gets the same 409
-        # the sequential double-answer gets.
+        # BEGIN IMMEDIATE, and every check re-read inside it:
+        # the addressee/status verdicts and the update they gate
+        # are one serial step, so an accept racing a decline (or
+        # a removal) cannot both pass a stale pending check —
+        # the loser re-reads the winner's committed status and
+        # gets the same 409 the sequential double-answer gets.
+        conn.execute("BEGIN IMMEDIATE")
+        row = _own_connection_on(conn, connection_id, user)
+        if row["addressee_id"] != user["id"]:
+            raise HTTPException(status_code=403, detail="Only the person who received the request can answer it")
+        if row["status"] != "pending":
+            raise HTTPException(status_code=409, detail="That request has already been answered")
         cur = conn.execute(
             "UPDATE connections SET status = ?, updated_at = datetime('now') "
             "WHERE id = ? AND status = 'pending'",
@@ -3083,9 +3399,12 @@ def _respond_connection(connection_id: int, user: dict, new_status: str):
             _drop_lobby_confirms(conn, row["requester_id"], row["addressee_id"])
         conn.commit()
         row = conn.execute("SELECT * FROM connections WHERE id = ?", (connection_id,)).fetchone()
+        return _connection_view(row, user, conn)
+    except BaseException:
+        conn.rollback()
+        raise
     finally:
         conn.close()
-    return _connection_view(row, user)
 
 
 @app.post("/api/connections/{connection_id}/accept")
@@ -3104,9 +3423,15 @@ def decline_connection(connection_id: int, request: Request, user: dict = Depend
 def remove_connection(connection_id: int, user: dict = Depends(auth.current_user)):
     """Either side can end a connection at any time. Removal is
     immediate: circle access stops with it."""
-    row = _own_connection(connection_id, user)
     conn = db.connect()
     try:
+        # BEGIN IMMEDIATE with the row re-read inside it, the
+        # same shape as _respond_connection: the removal and
+        # the lobby-confirm teardown it carries serialise
+        # against a racing accept/decline instead of acting on
+        # a row read before the other answer landed.
+        conn.execute("BEGIN IMMEDIATE")
+        row = _own_connection_on(conn, connection_id, user)
         conn.execute(
             "UPDATE connections SET status = 'removed', updated_at = datetime('now') WHERE id = ?",
             (connection_id,),
@@ -3115,6 +3440,9 @@ def remove_connection(connection_id: int, user: dict = Depends(auth.current_user
         # a later reconnection starts the lobby from scratch.
         _drop_lobby_confirms(conn, row["requester_id"], row["addressee_id"])
         conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
     finally:
         conn.close()
     return {"ok": True}
@@ -4976,15 +5304,24 @@ def _room_for_write(conn, room_id: int, user: dict, *, guest_circle: bool = Fals
     this same connection, so the transaction this opens is the
     one their mutation lands in."""
     conn.execute("BEGIN IMMEDIATE")
-    row = conn.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
-    if row is None or user["id"] not in (row["owner_id"], row["guest_id"]):
-        raise HTTPException(status_code=404, detail="Room not found")
-    if guest_circle and user["id"] == row["guest_id"]:
-        link = _connection_between(conn, row["owner_id"], row["guest_id"])
-        if link is None or link["status"] != "accepted":
+    try:
+        row = conn.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
+        if row is None or user["id"] not in (row["owner_id"], row["guest_id"]):
             raise HTTPException(status_code=404, detail="Room not found")
-    if row["status"] != "open":
-        raise HTTPException(status_code=409, detail="This room has ended")
+        if guest_circle and user["id"] == row["guest_id"]:
+            link = _connection_between(conn, row["owner_id"], row["guest_id"])
+            if link is None or link["status"] != "accepted":
+                raise HTTPException(status_code=404, detail="Room not found")
+        if row["status"] != "open":
+            raise HTTPException(status_code=409, detail="This room has ended")
+    except BaseException:
+        # A refusal here must not leave the caller holding an
+        # open write transaction (and its lock) until close:
+        # roll back before the refusal propagates. On success
+        # the transaction stays open on purpose — it is the
+        # caller's mutation transaction, and they commit it.
+        conn.rollback()
+        raise
     return row
 
 
@@ -5039,10 +5376,17 @@ def _append_event(conn, room_id: int, sender_id, kind: str, text: str = "",
     # separate connections can compute the same seq; the constraint
     # stops any duplicate from landing, but the losing post used to
     # fail outright. Retry the insert a bounded number of times
-    # (ten), recomputing seq on every attempt: a lost race becomes
-    # a slightly later sequence number instead of a lost message.
+    # (twenty-five), recomputing seq on every attempt: a lost race
+    # becomes a slightly later sequence number instead of a lost
+    # message. A small jittered pause between attempts keeps a
+    # burst of racing posters from re-colliding in lockstep; it
+    # stays in single-digit milliseconds because some callers
+    # hold the write lock while appending. Only the sequence
+    # race retries — any other integrity failure (a room deleted
+    # under the insert, say) would fail identically twenty-five
+    # times, so it surfaces at once.
     last_error = None
-    for _attempt in range(10):
+    for attempt in range(25):
         try:
             cur = conn.execute(
                 "INSERT INTO room_events (room_id, seq, sender_id, kind, text, language, payload) "
@@ -5053,7 +5397,11 @@ def _append_event(conn, room_id: int, sender_id, kind: str, text: str = "",
             row = conn.execute("SELECT * FROM room_events WHERE id = ?", (cur.lastrowid,)).fetchone()
             return _event_dict(row)
         except sqlite3.IntegrityError as exc:
+            if "UNIQUE" not in str(exc) or "room_events" not in str(exc):
+                raise
             last_error = exc
+            if attempt < 24:
+                time.sleep(random.uniform(0, min(0.01, 0.001 * (attempt + 1))))
     raise last_error
 
 
@@ -5145,32 +5493,42 @@ def lobby_confirm(clone_id: int, body: LobbyConfirmBody, user: dict = Depends(au
     and the first timestamp stands."""
     conn = db.connect()
     try:
+        # One connection, BEGIN IMMEDIATE: the clone read, the
+        # circle re-check and the confirmation write are a
+        # single serial step. The old shape checked the circle
+        # on connections that then closed and wrote on another,
+        # so a removal landing between check and write still
+        # recorded a confirmation earned outside the circle —
+        # and _drop_lobby_confirms, serialising on the same
+        # write lock, could run before the insert it was meant
+        # to clear. Under the lock the removal either lands
+        # first (the re-check refuses) or after (its teardown
+        # deletes this row).
+        conn.execute("BEGIN IMMEDIATE")
         clone = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
-    finally:
-        conn.close()
-    if clone is None:
-        raise HTTPException(status_code=404, detail="Clone not found")
-    if clone["user_id"] == user["id"]:
-        guest_id = body.other_id
-        if guest_id == user["id"]:
-            raise HTTPException(status_code=422, detail="The guest must be another person")
-        if not are_connected(user["id"], guest_id):
-            raise HTTPException(status_code=403, detail="Lobby confirmations are only for people in your circle")
-        column = "owner_confirmed_at"
-    else:
-        if body.other_id != clone["user_id"]:
-            raise HTTPException(status_code=422, detail="For a guest, the other person must be the clone's owner")
-        if not are_connected(clone["user_id"], user["id"]):
-            raise HTTPException(status_code=403, detail="Lobby confirmations are only for people in the owner's circle")
-        # The guest's half is an acknowledgement about meeting the
-        # clone; a draft clone has not completed its consent
-        # recording, so there is nothing to acknowledge yet — the
-        # same active gate the owner's surfaces apply.
-        _require_active(dict(clone))
-        guest_id = user["id"]
-        column = "guest_confirmed_at"
-    conn = db.connect()
-    try:
+        if clone is None:
+            raise HTTPException(status_code=404, detail="Clone not found")
+        if clone["user_id"] == user["id"]:
+            guest_id = body.other_id
+            if guest_id == user["id"]:
+                raise HTTPException(status_code=422, detail="The guest must be another person")
+            link = _connection_between(conn, user["id"], guest_id)
+            if link is None or link["status"] != "accepted":
+                raise HTTPException(status_code=403, detail="Lobby confirmations are only for people in your circle")
+            column = "owner_confirmed_at"
+        else:
+            if body.other_id != clone["user_id"]:
+                raise HTTPException(status_code=422, detail="For a guest, the other person must be the clone's owner")
+            link = _connection_between(conn, clone["user_id"], user["id"])
+            if link is None or link["status"] != "accepted":
+                raise HTTPException(status_code=403, detail="Lobby confirmations are only for people in the owner's circle")
+            # The guest's half is an acknowledgement about meeting the
+            # clone; a draft clone has not completed its consent
+            # recording, so there is nothing to acknowledge yet — the
+            # same active gate the owner's surfaces apply.
+            _require_active(dict(clone))
+            guest_id = user["id"]
+            column = "guest_confirmed_at"
         conn.execute(
             "INSERT INTO room_confirms (clone_id, guest_id) VALUES (?, ?) "
             "ON CONFLICT(clone_id, guest_id) DO NOTHING",
@@ -5182,6 +5540,9 @@ def lobby_confirm(clone_id: int, body: LobbyConfirmBody, user: dict = Depends(au
             (clone_id, guest_id),
         )
         conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
     finally:
         conn.close()
     return _confirm_state(clone_id, guest_id)
@@ -5277,6 +5638,13 @@ def create_room(body: RoomCreateBody, request: Request, user: dict = Depends(aut
                       "Room opened. The clone is on — the badge on its panel always shows it is an AI twin.")
         conn.commit()
         row = conn.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
+    except BaseException:
+        # A refusal (or failure) after BEGIN IMMEDIATE rolls the
+        # transaction back explicitly before the connection
+        # closes, releasing the write lock at once instead of
+        # leaving it to close-time cleanup.
+        conn.rollback()
+        raise
     finally:
         conn.close()
     return _room_view(row, user)
@@ -5400,6 +5768,13 @@ def join_room(room_id: int, body: RoomJoinBody, request: Request, user: dict = D
             conn.execute("UPDATE rooms SET guest_seen_at = datetime('now') WHERE id = ?", (room_id,))
         conn.commit()
         row = conn.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
+    except BaseException:
+        # A refusal (or failure) after BEGIN IMMEDIATE rolls the
+        # transaction back explicitly before the connection
+        # closes, releasing the write lock at once instead of
+        # leaving it to close-time cleanup.
+        conn.rollback()
+        raise
     finally:
         conn.close()
     return _room_view(row, user)
@@ -5807,13 +6182,21 @@ def end_room(room_id: int, user: dict = Depends(auth.current_user)):
                 "SELECT * FROM room_summaries WHERE room_id = ?", (room_id,)
             ).fetchone()
             if existing is not None:
+                conn.rollback()  # nothing to write; release the lock
                 return _summary_dict(existing)
             # Ended without a summary: only an interruption
             # between the two commits of the old end shape could
             # leave this behind. Complete it from the room's own
             # record — no second ending event, no overwriting
-            # who ended it.
-            summary = _make_summary(conn, fresh, fresh["ended_by"] or user["id"])
+            # who ended it. If the record does not say who ended
+            # it, say so with a conflict instead of attributing
+            # the ending to whoever happens to ask next: a
+            # summary naming the wrong person is worse than none.
+            if fresh["ended_by"] is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="This room has already ended")
+            summary = _make_summary(conn, fresh, fresh["ended_by"])
             conn.commit()
             return summary
         # The transition, the ending event and the summary are
@@ -5848,12 +6231,24 @@ def end_room(room_id: int, user: dict = Depends(auth.current_user)):
                 conn.rollback()
                 return _summary_dict(existing)
             fresh = conn.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
-            summary = _make_summary(conn, fresh, fresh["ended_by"] or user["id"])
+            if fresh is None or fresh["ended_by"] is None:
+                # As above: no recorded ender, no invented one.
+                raise HTTPException(
+                    status_code=409,
+                    detail="This room has already ended")
+            summary = _make_summary(conn, fresh, fresh["ended_by"])
             conn.commit()
             return summary
         row = conn.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
         summary = _make_summary(conn, row, user["id"])
         conn.commit()
+    except BaseException:
+        # A refusal (or failure) after BEGIN IMMEDIATE rolls the
+        # transaction back explicitly before the connection
+        # closes, releasing the write lock at once instead of
+        # leaving it to close-time cleanup.
+        conn.rollback()
+        raise
     finally:
         conn.close()
     return summary
@@ -5867,9 +6262,15 @@ def list_room_summaries(user: dict = Depends(auth.current_user)):
     conn = db.connect()
     try:
         rows = conn.execute(
+            # LEFT JOIN the guest: a summary is the owner's own
+            # record and must survive the guest's account being
+            # deleted — an inner join silently dropped the whole
+            # summary along with the person. The clone join
+            # stays inner: a deleted clone's summaries go with
+            # the clone, as its other records do.
             "SELECT s.*, u.email AS guest_email, u.display_name AS guest_name, "
             "cl.name AS clone_name FROM room_summaries s "
-            "JOIN users u ON u.id = s.guest_id JOIN clones cl ON cl.id = s.clone_id "
+            "LEFT JOIN users u ON u.id = s.guest_id JOIN clones cl ON cl.id = s.clone_id "
             "WHERE s.owner_id = ? ORDER BY s.id DESC LIMIT 50",
             (user["id"],),
         ).fetchall()
@@ -5881,8 +6282,14 @@ def list_room_summaries(user: dict = Depends(auth.current_user)):
     out = []
     for r in rows:
         item = _summary_dict(r)
-        if r["guest_id"] in still_connected:
-            item["guest"] = {"id": r["guest_id"], "email": r["guest_email"], "display_name": r["guest_name"]}
+        if r["guest_id"] in still_connected and r["guest_email"] is not None:
+            # Null guards only: an empty display name is a
+            # normal account state, not a missing person.
+            guest_name = r["guest_name"] if r["guest_name"] is not None else "Former connection"
+            item["guest"] = {"id": r["guest_id"], "email": r["guest_email"],
+                             "display_name": guest_name}
+            item["guest_email"] = r["guest_email"]
+            item["guest_name"] = guest_name
         else:
             # The summary itself is the owner's record of the call
             # (duration, counts, clone) and stays — but a person

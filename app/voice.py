@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import subprocess
 import threading
@@ -30,9 +31,25 @@ from pathlib import Path
 
 from . import db
 
+logger = logging.getLogger(__name__)
+
 _JOBS: dict[str, str] = {}  # cache key -> pending|failed
 _LOCK = threading.Lock()
 _F5_SEMAPHORE = threading.Semaphore(1)  # one local generation at a time
+_MAX_FAILED_JOBS = 500
+
+
+def _voice_concurrency() -> int:
+    try:
+        return max(1, int(os.environ.get(
+            "TWINVISIT_VOICE_CONCURRENCY", "4")))
+    except ValueError:
+        return 4
+
+
+# Bounds simultaneous synthesis jobs (threads beyond this wait).
+# Read once at import, like the other process-level limits.
+_VOICE_SEMAPHORE = threading.Semaphore(_voice_concurrency())
 
 
 def cache_dir() -> Path:
@@ -41,8 +58,70 @@ def cache_dir() -> Path:
     return folder
 
 
-def cache_key(clone_id: int, text: str) -> str:
-    return hashlib.sha256(f"{clone_id}\n{text.strip()}".encode()).hexdigest()[:32]
+def _sample_identity(sample_path: str | None) -> str:
+    """Identity of an F5 reference sample: a hash of its bytes, so
+    replacing the file at the same path still changes the key.
+    Falls back to the path string when the file cannot be read."""
+    if not sample_path:
+        return "sample:unspecified"
+    try:
+        digest = hashlib.sha256()
+        with open(sample_path, "rb") as handle:
+            for chunk in iter(lambda: handle.read(65536), b""):
+                digest.update(chunk)
+        return f"sample:{digest.hexdigest()}"
+    except OSError:
+        return f"sample-path:{sample_path}"
+
+
+def _provider_fingerprint(sample_path: str | None = None,
+                          ref_text: str = "") -> str:
+    """Provider + the voice/model config that shapes the audio.
+
+    Cached audio is only valid for the configuration that made it:
+    switching provider, voice, or model must not serve the old
+    voice from cache. Defaults mirror the _synth_* functions."""
+    which = provider() or "none"
+    if which == "elevenlabs":
+        parts = [which,
+                 os.environ.get("TWINVISIT_ELEVENLABS_VOICE_ID", ""),
+                 os.environ.get("TWINVISIT_ELEVENLABS_MODEL",
+                                "eleven_multilingual_v2")]
+    elif which == "cartesia":
+        parts = [which,
+                 os.environ.get("TWINVISIT_CARTESIA_VOICE_ID", ""),
+                 os.environ.get("TWINVISIT_CARTESIA_MODEL", "sonic-3.6")]
+    elif which == "gemini-tts":
+        parts = [which,
+                 os.environ.get("TWINVISIT_GEMINI_TTS_VOICE", "Kore"),
+                 os.environ.get("TWINVISIT_GEMINI_TTS_MODEL",
+                                "gemini-2.5-flash-preview-tts")]
+    elif which == "groq-tts":
+        parts = [which,
+                 os.environ.get("TWINVISIT_GROQ_TTS_VOICE", "tara"),
+                 os.environ.get("TWINVISIT_GROQ_TTS_MODEL",
+                                "canopylabs/orpheus-v1-english")]
+    elif which == "f5-local":
+        parts = [which, "F5TTS_v1_Base",
+                 hashlib.sha256(_F5_SCRIPT.encode()).hexdigest()[:16],
+                 _sample_identity(sample_path),
+                 hashlib.sha256((ref_text or "").encode()).hexdigest()]
+    else:
+        parts = [which]
+    return "\n".join(parts)
+
+
+def cache_key(clone_id: int, text: str,
+              sample_path: str | None = None,
+              ref_text: str = "") -> str:
+    # sample_path/ref_text only matter for f5-local (see
+    # _provider_fingerprint); request_voice passes both, so an F5
+    # sample change cannot serve stale audio. 32 hex chars, as
+    # voice_file validates.
+    fingerprint = _provider_fingerprint(sample_path, ref_text)
+    return hashlib.sha256(
+        f"{clone_id}\n{fingerprint}\n{text.strip()}".encode()
+    ).hexdigest()[:32]
 
 
 def _cached_file(clone_id: int, key: str) -> Path | None:
@@ -209,8 +288,27 @@ def _synth_f5(sample_path: str, ref_text: str, text: str, out: Path) -> None:
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def _prune_failed_jobs() -> None:
+    """Bound _JOBS: drop the oldest failed entries beyond the cap.
+    Pending entries are never pruned. Caller holds _LOCK; dict
+    order is insertion order, and failures re-insert at the end
+    (see _run_job_inner), so oldest-first is FIFO by failure."""
+    failed = [k for k, state in _JOBS.items() if state == "failed"]
+    for stale in failed[:max(0, len(failed) - _MAX_FAILED_JOBS)]:
+        _JOBS.pop(stale, None)
+
+
 def _run_job(clone_id: int, key: str, text: str,
              sample_path: str | None, ref_text: str) -> None:
+    # Bounded concurrent synthesis; the F5 semaphore (1) still
+    # serialises local generation inside this.
+    with _VOICE_SEMAPHORE:
+        _run_job_inner(clone_id, key, text, sample_path, ref_text)
+
+
+def _run_job_inner(clone_id: int, key: str, text: str,
+                   sample_path: str | None, ref_text: str) -> None:
+    which = None
     try:
         which = provider()
         if which == "elevenlabs":
@@ -233,15 +331,20 @@ def _run_job(clone_id: int, key: str, text: str,
             raise RuntimeError("no voice provider")
         with _LOCK:
             _JOBS.pop(key, None)
-    except Exception:
+    except Exception as exc:
+        # Provider name + exception type only: never keys or text.
+        logger.warning("voice provider %s failed: %s",
+                       which or "unknown", type(exc).__name__)
         with _LOCK:
+            _JOBS.pop(key, None)  # re-insert at end: FIFO by failure
             _JOBS[key] = "failed"
+            _prune_failed_jobs()
 
 
 def request_voice(clone_id: int, text: str,
                   sample_path: str | None, ref_text: str) -> dict:
     """Start (or find) cloned-voice audio for one reply."""
-    key = cache_key(clone_id, text)
+    key = cache_key(clone_id, text, sample_path, ref_text)
     if _cached_file(clone_id, key):
         return {"status": "ready", "key": key, "provider": provider()}
     if provider() is None:

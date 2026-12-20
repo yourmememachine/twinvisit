@@ -20,6 +20,10 @@ from . import db
 
 _PBKDF2_ROUNDS = 600_000
 _LEGACY_ROUNDS = 200_000
+# Sanity cap on rounds read back from storage: a crafted or
+# corrupted stored hash must not turn one sign-in attempt into
+# minutes of PBKDF2 work. Well above anything we write.
+_MAX_ROUNDS = 2_000_000
 
 
 def _session_ttl_days() -> float:
@@ -42,20 +46,37 @@ def hash_password(password: str) -> str:
 DUMMY_HASH = hash_password("throwaway-timing-equaliser")
 
 
-def verify_password(password: str, stored: str) -> bool:
+def verify_password_with_status(password: str,
+                                stored: str) -> tuple[bool, bool]:
+    """(ok, needs_rehash) for a stored password hash.
+
+    needs_rehash is True only when the password verified AND the
+    stored hash is in the legacy format or below the current
+    round count — the caller can then transparently rewrite it
+    with hash_password(). It is never True for a failed verify,
+    so a wrong password can never be rehashed into the record."""
     parts = stored.split("$")
     try:
         if len(parts) == 3:
             rounds, salt_hex, digest_hex = int(parts[0]), parts[1], parts[2]
+            legacy = False
         elif len(parts) == 2:  # first-release format: salt$digest at legacy rounds
             rounds, salt_hex, digest_hex = _LEGACY_ROUNDS, parts[0], parts[1]
+            legacy = True
         else:
-            return False
+            return False, False
+        if not 1 <= rounds <= _MAX_ROUNDS:
+            return False, False
         salt = bytes.fromhex(salt_hex)
     except ValueError:
-        return False
+        return False, False
     digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, rounds)
-    return hmac.compare_digest(digest.hex(), digest_hex)
+    ok = hmac.compare_digest(digest.hex(), digest_hex)
+    return ok, ok and (legacy or rounds < _PBKDF2_ROUNDS)
+
+
+def verify_password(password: str, stored: str) -> bool:
+    return verify_password_with_status(password, stored)[0]
 
 
 def _hash_token(token: str) -> str:

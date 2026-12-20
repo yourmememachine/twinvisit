@@ -110,8 +110,11 @@ def test_detail_loads_drop_stale_replies():
 
 def test_end_room_fallback_retakes_write_lock():
     body = MAIN[MAIN.index("def end_room("):MAIN.index('@app.get("/api/room-summaries")')]
-    rollback_at = body.index("conn.rollback()")
-    after = body[rollback_at:]
+    # The lost-race fallback rollback (round 3 added an earlier
+    # rollback on the existing-summary return, still under lock).
+    fallback = body[body.index("if cur.rowcount != 1:"):]
+    rollback_at = fallback.index("conn.rollback()")
+    after = fallback[rollback_at:]
     # After the rollback the fallback must BEGIN IMMEDIATE before
     # it re-reads the summary / room or synthesises a summary.
     begin_at = after.index('conn.execute("BEGIN IMMEDIATE")')

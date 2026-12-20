@@ -42,17 +42,18 @@ _SCRIPT_RANGES = [
 
 # Urdu-only letters inside the Arabic block (same rule as the
 # frontend detector); otherwise an Arabic-script run is Arabic.
-_URDU_MARKERS = set("ٹڈڑںھے")
+_URDU_MARKERS = frozenset("ٹڈڑںھے")
 _ARABIC_LO, _ARABIC_HI = 0x0600, 0x06FF
 
 # Common-word hints for Latin-script languages — the same small
-# sets the frontend detector uses, so both sides agree.
+# sets the frontend detector uses, so both sides agree. Frozen at
+# import so _latin_language does not rebuild sets on every call.
 _LATIN_WORD_HINTS = [
-    ("es-ES", "hola gracias el los las por para una del al es está muy buenos buenas señor señora también porque fiesta".split()),
-    ("fr-FR", "bonjour merci les des est je vous nous pour avec dans qui sur aux être mon mes très oui monsieur madame".split()),
-    ("de-DE", "und die das der den ist ich nicht ein eine mit für auf sich auch von zu haben danke wie wenn aber schon noch".split()),
-    ("it-IT", "il lo gli le di che un una per con sono del della questo questa anche come più grazie ciao buongiorno non ma".split()),
-    ("pt-PT", "o a os as de que um uma para com por do da dos das em é obrigado obrigada olá você não mais muito bom boa".split()),
+    ("es-ES", frozenset("hola gracias el los las por para una del al es está muy buenos buenas señor señora también porque fiesta".split())),
+    ("fr-FR", frozenset("bonjour merci les des est je vous nous pour avec dans qui sur aux être mon mes très oui monsieur madame".split())),
+    ("de-DE", frozenset("und die das der den ist ich nicht ein eine mit für auf sich auch von zu haben danke wie wenn aber schon noch".split())),
+    ("it-IT", frozenset("il lo gli le di che un una per con sono del della questo questa anche come più grazie ciao buongiorno non ma".split())),
+    ("pt-PT", frozenset("o a os as de que um uma para com por do da dos das em é obrigado obrigada olá você não mais muito bom boa".split())),
 ]
 
 _WORD_RE = re.compile(r"[^\W\d_]+", flags=re.UNICODE)
@@ -74,8 +75,7 @@ def _latin_language(text: str) -> str:
     words = _WORD_RE.findall(text.lower())
     best, best_score = languages.DEFAULT_LANGUAGE, 0
     for code, hints in _LATIN_WORD_HINTS:
-        hint_set = set(hints)
-        score = sum(1 for w in words if w in hint_set)
+        score = sum(1 for w in words if w in hints)
         if score > best_score:
             best, best_score = code, score
     return best

@@ -438,11 +438,11 @@ def test_append_event_retries_past_five_lost_races(client):
     finally:
         conn.close()
     assert event["text"] == "still landed"
-    # Ten lost races exhaust the bound and the error surfaces.
+    # Twenty-five lost races exhaust the bound and the error surfaces.
     conn = db.connect()
     try:
         with pytest.raises(sqlite3.IntegrityError):
-            _append_event(_FlakyEventInsert(conn, 10), room["id"], b_id,
+            _append_event(_FlakyEventInsert(conn, 25), room["id"], b_id,
                           "message", "never lands")
         conn.rollback()
     finally:
