@@ -41,7 +41,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
-from . import auth, db, languages, mailer, otp, passwords, phrases, ratelimit, segments
+from . import auth, brain, db, languages, mailer, otp, passwords, phrases, ratelimit, segments
 
 MAX_VOICE_SAMPLE_BYTES = 5 * 1024 * 1024  # 5 MB cap per sample, enforced while streaming
 
@@ -3341,6 +3341,45 @@ def chat_with_clone(
     _rate("ask_user", str(user["id"]), 60, 3600)
     _rate("ask_ip", _client_key(request), 60, 3600)
     clone = _own_clone(clone_id, user)
+    # Answer first, outside any transaction. A saved-memory match
+    # always wins (personal facts stay grounded); greetings stay
+    # local; anything else goes to the clone's brain when the owner
+    # has configured a free-tier key, else the honest warm fallback.
+    conn = db.connect()
+    try:
+        all_entries = conn.execute(
+            "SELECT * FROM memories WHERE clone_id = ? ORDER BY id ASC",
+            (clone_id,),
+        ).fetchall()
+    finally:
+        conn.close()
+    qa_entries = [e for e in all_entries if e["kind"] == "qa"]
+    match = _match_qa(qa_entries, body.question)
+    source = "memory"
+    if match is not None:
+        answer = match["answer"]
+        language = match["language"] or languages.DEFAULT_LANGUAGE
+        matched, memory_id = True, match["id"]
+    else:
+        smalltalk = _chat_smalltalk(body.question, clone["name"])
+        brain_answer = None
+        if smalltalk is None and brain.configured():
+            memory_lines = []
+            for e in all_entries:
+                if e["kind"] == "qa":
+                    memory_lines.append(f"Q: {e['question']} A: {e['answer']}")
+                elif e["body"]:
+                    memory_lines.append(
+                        (e["title"] + ": " if e["title"] else "") + e["body"])
+            brain_answer = brain.answer(
+                clone["name"], memory_lines, body.question)
+        if brain_answer:
+            answer, source = brain_answer, "brain"
+        else:
+            answer = smalltalk or _chat_warm_fallback(body.question, clone["name"])
+            source = "fallback"
+        language = languages.DEFAULT_LANGUAGE
+        matched, memory_id = False, None
     conn = db.connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -3377,20 +3416,6 @@ def chat_with_clone(
                 (user["id"], clone_id),
             )
             session_id = cur.lastrowid
-        entries = conn.execute(
-            "SELECT * FROM memories WHERE clone_id = ? AND kind = 'qa' ORDER BY id ASC",
-            (clone_id,),
-        ).fetchall()
-        match = _match_qa(entries, body.question)
-        if match is not None:
-            answer = match["answer"]
-            language = match["language"] or languages.DEFAULT_LANGUAGE
-            matched, memory_id = True, match["id"]
-        else:
-            smalltalk = _chat_smalltalk(body.question, fresh["name"])
-            answer = smalltalk or _chat_warm_fallback(body.question, fresh["name"])
-            language = languages.DEFAULT_LANGUAGE
-            matched, memory_id = False, None
         conn.execute(
             "INSERT INTO chat_messages (session_id, role, text) VALUES (?, 'you', ?)",
             (session_id, body.question),
@@ -3412,6 +3437,8 @@ def chat_with_clone(
         "matched": matched,
         "memory_id": memory_id,
         "session_id": session_id,
+        "source": source,
+        "brain_configured": brain.configured(),
     }
 
 

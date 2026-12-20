@@ -94,6 +94,25 @@ because the app is storage-minimal by design:
      `TWINVISIT_MAX_CLONES_PER_USER` (default 5),
      `TWINVISIT_MAX_SAMPLE_BYTES_PER_USER` (default 25 MB), and
      `TWINVISIT_RL_<SCOPE>_MAX` for rate limits.
+
+## Clone brain (optional, free tier)
+
+By default the clone answers only from saved memories. To let it
+answer any question — general knowledge plus today's headlines
+(fetched server-side from free BBC/CBC RSS) — set ONE free-tier
+key in the environment (never in code):
+
+- `GEMINI_API_KEY` — free key from Google AI Studio
+  (aistudio.google.com, "Get API key"). Free tier is rate-limited
+  per minute/day; no card required to start.
+- or `GROQ_API_KEY` — free key from console.groq.com.
+
+Optional: `TWINVISIT_LLM_PROVIDER=gemini|groq`,
+`TWINVISIT_GEMINI_MODEL` (default `gemini-2.5-flash`),
+`TWINVISIT_GROQ_MODEL` (default `llama-3.3-70b-versatile`).
+With a key set, each Talk question and the clone's saved memories
+are sent to that provider to form the answer (see PRIVACY.md).
+Without a key, nothing leaves the server.
    - Security headers are set by the app itself: a Content Security
      Policy that only allows scripts from the app and the one pinned,
      integrity-checked pose-tracking library, plus `nosniff` and

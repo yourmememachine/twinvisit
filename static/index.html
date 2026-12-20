@@ -13,13 +13,13 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TwinVisit">
-<link rel="stylesheet" href="/style.css?v=6">
+<link rel="stylesheet" href="/style.css?v=8">
 <link rel="preload" as="image" href="/avatar/maya.webp">
 <link rel="preload" as="image" href="/avatar/clone.webp">
 </head>
 <body>
 <header class="topbar">
-  <div class="brand"><img class="brand-logo" src="/logo.webp" alt="">TwinVisit</div>
+  <button id="brand-home" class="brand" aria-label="TwinVisit — go home"><img class="brand-logo" src="/logo.webp" alt="">TwinVisit</button>
   <div id="account-bar" class="account-bar hidden">
     <span id="account-email"></span>
     <button id="logout-btn" class="btn small ghost">Sign out</button>
@@ -124,9 +124,9 @@
     <h1>Meet Maya</h1>
     <p class="demo-label">Demo — a sample clone, not a real person</p>
     <div class="talk-stage" id="demo-stage" role="button" aria-label="Maya, the demo clone. Tap to interrupt while she is speaking.">
-      <span class="stage-name">Maya</span>
+      <span class="stage-name">Maya · Demo</span><span class="call-timer" id="demo-timer">00:00</span><span class="emo-label hidden" id="demo-emo"></span>
       <video id="demo-camera" class="chat-camera hidden" autoplay playsinline muted></video>
-      <div class="talk-avatar" data-character="maya" id="demo-avatar" aria-hidden="true"><img class="face face-base" src="/avatar/maya.webp" alt="" draggable="false"><img class="face face-smile" src="/avatar/maya-smile.webp" alt="" draggable="false"><img class="face face-talk" src="/avatar/maya-talk.webp" alt="" draggable="false"><img class="face face-blink" src="/avatar/maya-blink.webp" alt="" draggable="false"></div>
+      <div class="talk-avatar" data-character="maya" id="demo-avatar" aria-hidden="true"><img class="face face-base" src="/avatar/maya.webp" alt="" draggable="false"><img class="face face-smile" src="/avatar/maya-smile.webp" alt="" draggable="false"><img class="face face-talk" src="/avatar/maya-talk.webp" alt="" draggable="false"><img class="face face-laugh" src="/avatar/maya-laugh.webp" alt="" draggable="false"><img class="face face-concern" src="/avatar/maya-concern.webp" alt="" draggable="false"><img class="face face-blink" src="/avatar/maya-blink.webp" alt="" draggable="false"></div>
       <div class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></div>
       <p id="demo-caption" class="talk-caption">Hello! I'm Maya, a sample clone. Ask me something.</p>
       <p id="demo-hint" class="chat-hint hidden">Tap to interrupt</p>
@@ -134,16 +134,19 @@
       <span class="watermark">TwinVisit</span>
     </div>
     <div class="chat-scroll" id="demo-scroll">
-    <div class="row chat-tools">
-      <button id="demo-camera-toggle" class="btn small" aria-pressed="false">Show my camera</button>
-      <button id="demo-back" class="btn small ghost">Back</button>
-    </div>
-    <p class="fine">This is a demo with a made-up person — nothing you type here is saved or sent anywhere. In the real app, this would be your own clone, made by you, only for people you choose. Maya speaks with a device voice, and your camera is off unless you turn it on.</p>
+    <p class="fine">This is a demo with a made-up person — nothing you type here is saved or sent anywhere. In the real app, this would be your own clone, made by you, only for people you choose. Maya speaks with a device voice — tap Voice to mute her — and your camera is off unless you turn it on.</p>
     <div id="demo-starters" class="chat-starters" aria-label="Ways to start"></div>
     <ul id="demo-messages" class="list chat-list"></ul>
     <button id="demo-create" class="btn primary wide big">Create my clone</button>
     <p class="fine center">Demo — a sample clone, not a real person. Your own clone takes about a minute to make.</p>
     </div>
+    <div class="call-controls" role="group" aria-label="Call controls">
+      <button id="demo-mute" class="call-btn" aria-pressed="false"><span class="call-ico">🎤</span><span>Mic</span></button>
+      <button id="demo-voice" class="call-btn" aria-pressed="true"><span class="call-ico">🔊</span><span>Voice on</span></button>
+      <button id="demo-camera-toggle" class="call-btn" aria-pressed="false"><span class="call-ico">📷</span><span>Camera</span></button>
+      <button id="demo-back" class="call-btn end"><span class="call-ico">📞</span><span>End call</span></button>
+    </div>
+    <button id="demo-hear" class="btn primary wide hidden">🔊 Tap to hear Maya's voice</button>
     <div class="row chat-input-row">
       <input id="demo-text" type="text" placeholder="Talk to Maya…" maxlength="500" aria-label="Message to Maya, the demo clone">
       <button id="demo-mic" class="btn hidden" aria-label="Speak instead of typing">🎤</button>
@@ -242,9 +245,9 @@
   <section id="view-chat" class="view hidden">
     <h1>Talk to my clone</h1>
     <div class="talk-stage" id="chat-stage" role="button" aria-label="Your clone. Tap to interrupt while it is speaking.">
-      <span class="stage-name" id="chat-stage-name">Your clone</span>
+      <span class="stage-name" id="chat-stage-name">Your clone</span><span class="call-timer" id="chat-timer">00:00</span><span class="emo-label hidden" id="chat-emo"></span>
       <video id="chat-camera" class="chat-camera hidden" autoplay playsinline muted></video>
-      <div class="talk-avatar" data-character="clone" id="chat-avatar" aria-hidden="true"><img class="face face-base" src="/avatar/clone.webp" alt="" draggable="false"><img class="face face-smile" src="/avatar/clone-smile.webp" alt="" draggable="false"><img class="face face-talk" src="/avatar/clone-talk.webp" alt="" draggable="false"><img class="face face-blink" src="/avatar/clone-blink.webp" alt="" draggable="false"></div>
+      <div class="talk-avatar" data-character="clone" id="chat-avatar" aria-hidden="true"><img class="face face-base" src="/avatar/clone.webp" alt="" draggable="false"><img class="face face-smile" src="/avatar/clone-smile.webp" alt="" draggable="false"><img class="face face-talk" src="/avatar/clone-talk.webp" alt="" draggable="false"><img class="face face-laugh" src="/avatar/clone-laugh.webp" alt="" draggable="false"><img class="face face-concern" src="/avatar/clone-concern.webp" alt="" draggable="false"><img class="face face-blink" src="/avatar/clone-blink.webp" alt="" draggable="false"></div>
       <div class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></div>
       <p id="chat-caption" class="talk-caption">Hi. It's nice to see you.</p>
       <p id="chat-hint" class="chat-hint hidden">Tap to interrupt</p>
@@ -253,10 +256,9 @@
     </div>
     <div class="chat-scroll" id="chat-scroll">
     <div class="row chat-tools">
-      <button id="chat-camera-toggle" class="btn small" aria-pressed="false">Show my clone</button>
-      <button id="chat-new" class="btn small">New talk</button>
+      <button id="chat-new" class="btn small ghost">New talk</button>
     </div>
-    <p class="fine">Your clone answers from the memories you saved, in a device voice — not your cloned voice yet. Teach it more under My clones. Your camera is off unless you tap Show my clone, and it is never recorded.</p>
+    <p class="fine">Your clone answers from the memories you saved — and, once a free AI key is connected, any question about the world and today's news too. It speaks in a device voice, not your cloned voice yet. Teach it more under My clones. Your camera is off unless you tap Camera, and it is never recorded.</p>
     <label>Clone
       <select id="chat-clone-select"></select>
     </label>
@@ -269,6 +271,13 @@
       <ul id="chat-past" class="list"></ul>
     </details>
     </div>
+    <div class="call-controls" role="group" aria-label="Call controls">
+      <button id="chat-mute" class="call-btn" aria-pressed="false"><span class="call-ico">🎤</span><span>Mic</span></button>
+      <button id="chat-voice" class="call-btn" aria-pressed="true"><span class="call-ico">🔊</span><span>Voice on</span></button>
+      <button id="chat-camera-toggle" class="call-btn" aria-pressed="false"><span class="call-ico">📷</span><span>Camera</span></button>
+      <button id="chat-end" class="call-btn end"><span class="call-ico">📞</span><span>End call</span></button>
+    </div>
+    <button id="chat-hear" class="btn primary wide hidden">🔊 Tap to hear your clone's voice</button>
     <div class="row chat-input-row">
       <input id="chat-text" type="text" placeholder="Talk to your clone…" maxlength="500" aria-label="Message to your clone">
       <button id="chat-mic" class="btn hidden" aria-label="Speak instead of typing">🎤</button>
@@ -701,6 +710,8 @@
       <p>Every recording — mirror sessions and the consent camera recording alike — carries the TwinVisit watermark burned into the picture itself — a solid mark in the corner, a mark across the centre over the clone, and the name tiled faintly across the whole frame — painted into every frame while it records, so no single crop can strip every mark. It is always on, with no off switch: nothing in the app — no setting, no account option — can turn it off, hide it, or produce a recording without it, and a browser that cannot record the marked view is refused rather than allowed to record unmarked. Honestly stated: this stops removal through the app and casual cropping; it cannot stop a determined person editing video in outside software, and this notice does not claim that.</p>
       <h2>Who can see it</h2>
       <p>Only you, signed in to your account. Clones, samples and talk lines are checked against your account on every request; another account gets a refusal, not your data. Nothing is sold or shared, and your voice sample is used only for your own clone.</p>
+      <h2>World answers (only if a free AI key is connected)</h2>
+      <p>By default your clone answers only from memories saved in your account, and nothing you ask leaves this server. If the owner of this TwinVisit connects a free AI key (Google Gemini or Groq) so the clone can answer questions about the world and today's news, then each question — together with the clone's saved memories, so personal answers stay grounded — is sent to that provider to form the reply, and today's headlines are read from public news feeds. No key connected means none of that happens. Your voice sample is never sent.</p>
       <h2>Consent and age</h2>
       <p>Consent is a recorded attestation, not a voice verification. You record yourself in the browser speaking the clone's consent phrase and confirm that recording is you; the server checks that an in-browser recording arrived with the exact phrase text and that its bytes are real audio. The server cannot listen to the recording: it does not verify that the voice is yours or that the words spoken match the phrase, and a clone activates on that attestation. Server-side voice verification is a hard gate that must be built and passing before any future voice-cloning step may use stored samples — until then, samples are only stored, never used to build a voice. Accounts are for adults — you must confirm you are 18 or older to register. One trade-off, stated plainly: registering with an email that already has an account says so (HTTP 409), so sign-up can reveal whether an email is registered; that is accepted for this version, while sign-in returns one generic message and spends the same checking time either way.</p>
       <h2>Sessions</h2>
@@ -742,6 +753,6 @@
 </nav>
 
 <script src="/vendor/mediapipe-pose/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk"></script>
-<script src="/app.js?v=6"></script>
+<script src="/app.js?v=8"></script>
 </body>
 </html>

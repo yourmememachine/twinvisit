@@ -251,3 +251,15 @@ password.
   the one accepted exception, described under "Consent and age".)
 - A successful password reset replaces the password and signs the
   account out everywhere: every existing session is invalidated.
+
+
+## World answers (only if a free AI key is connected)
+
+By default the clone answers only from memories saved in the
+account, and nothing asked leaves the server. If the owner
+connects a free AI key (Google Gemini or Groq) so the clone can
+answer world questions and today's news, each question — together
+with the clone's saved memories, so personal answers stay
+grounded — is sent to that provider to form the reply, and
+headlines are read from public BBC/CBC RSS feeds. No key means
+none of that happens. Voice samples are never sent.

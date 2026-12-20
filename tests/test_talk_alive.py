@@ -190,7 +190,7 @@ def test_past_talks_die_with_clone_and_account(client):
 def test_stage_is_alive_interruptible_and_camera_optional():
     for present in ('id="chat-stage"', 'id="chat-status"', 'id="chat-hint"',
                     "Tap to interrupt", 'id="chat-camera-toggle"',
-                    "Show my clone", 'id="chat-starters"', 'id="chat-past"',
+                    "Camera", 'id="chat-end"', 'id="chat-starters"', 'id="chat-past"',
                     "Past talks", 'id="chat-new"'):
         assert present in HTML, present
     # Camera preview starts hidden and is never recorded.

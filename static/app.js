@@ -147,6 +147,7 @@ function show(view) {
   if (view === "create") prepareCreate();
   if (view === "clones") loadClones().then(renderCloneList);
   if (view === "mirror" || view === "talk" || view === "chat") loadClones().then(fillCloneSelects);
+  if (view === "demo" || view === "chat") startCallTimer(view); else stopCallTimer();
   if (view === "chat") { greetAvatar("chat-avatar"); loadClones().then(() => { renderChatStarters(); renderPastTalks(); }); }
   if (view === "demo") greetAvatar("demo-avatar");
   if (view !== "chat") { interruptChat(); stopChatCamera(); }
@@ -160,6 +161,11 @@ function show(view) {
 
 document.querySelectorAll("[data-go]").forEach((btn) => {
   btn.addEventListener("click", () => show(btn.dataset.go));
+});
+/* The wordmark is a home button, like every professional site:
+   Home when signed in, the landing when signed out. */
+$("brand-home").addEventListener("click", () => {
+  show(state.user ? "home" : "auth");
 });
 
 function emptyItem(list, text) {
@@ -259,12 +265,17 @@ $("auth-back").addEventListener("click", () => {
 });
 
 $("auth-submit").addEventListener("click", async () => {
+  const submitBtn = $("auth-submit");
+  if (submitBtn.disabled) return;
   $("auth-error").textContent = "";
   if (state.authMode === "register" && !$("auth-age").checked) {
     $("auth-error").textContent = "Please tick \u201CI am 18 or older\u201D to create your account.";
     $("auth-age").focus();
     return;
   }
+  submitBtn.disabled = true;
+  const submitLabel = submitBtn.textContent;
+  submitBtn.textContent = state.authMode === "login" ? "Signing in\u2026" : "Creating\u2026";
   try {
     const body = {
       email: $("auth-email").value,
@@ -300,6 +311,7 @@ $("auth-submit").addEventListener("click", async () => {
     $("otp-note").textContent = "";
     showAuthPanel("otp");
   } catch (e) { $("auth-error").textContent = e.message; }
+  finally { submitBtn.disabled = false; submitBtn.textContent = submitLabel; }
 });
 
 $("otp-verify").addEventListener("click", async () => {
@@ -1008,6 +1020,108 @@ if ("speechSynthesis" in window) {
   speechSynthesis.onvoiceschanged = loadVoices;
 }
 
+/* Voice on/off for the call screens, and the iOS unlock.
+   iPhone Safari silently drops speech that is not started inside
+   a tap: replies arrive after a thinking pause (and, for the real
+   clone, a network round trip), so the first speak() must happen
+   synchronously in the Send/chip tap itself. primeSpeech() speaks
+   a silent tick inside that tap; after it, later replies may speak
+   freely. If a reply still never starts, the call screen shows a
+   one-tap "Tap to hear voice" button instead of staying silent. */
+let voiceOn = true;
+let callTimerId = null;
+let speechPrimed = false;
+const lastReply = { demo: "", chat: "" };
+function primeSpeech() {
+  if (!("speechSynthesis" in window) || !voiceOn) return;
+  try { speechSynthesis.resume(); } catch (e) { /* older engines */ }
+  if (speechPrimed) return;
+  const tick = new SpeechSynthesisUtterance(".");
+  tick.volume = 0;
+  tick.onstart = tick.onend = () => { speechPrimed = true; };
+  speechSynthesis.speak(tick);
+}
+function setVoiceOn(on) {
+  voiceOn = on;
+  [["demo-voice"], ["chat-voice"]].forEach(([id]) => {
+    const btn = $(id);
+    if (!btn) return;
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+    btn.classList.toggle("off", !on);
+    setCallBtn(btn, on ? "\u{1F50A}" : "\u{1F507}", on ? "Voice on" : "Voice off");
+  });
+  if (!on && "speechSynthesis" in window) speechSynthesis.cancel();
+  if (on) primeSpeech();
+}
+function showHearButton(which) {
+  const btn = $(which + "-hear");
+  if (btn && lastReply[which]) btn.classList.remove("hidden");
+}
+function hideHearButton(which) {
+  const btn = $(which + "-hear");
+  if (btn) btn.classList.add("hidden");
+}
+/* Performed expressions. The clone reads the feeling of the
+   conversation (a small lexicon; the brain's reply text carries
+   its own tone) and its face + voice answer in kind — happy,
+   warm, playful, concerned, thoughtful, gentle-sad. These are
+   performed expressions by a labelled clone, never a claim of
+   real feelings. */
+const EMOTIONS = {
+  happy:     { rate: 1.04, pitch: 1.08, label: "Happy" },
+  warm:      { rate: 0.97, pitch: 1.03, label: "Warm" },
+  playful:   { rate: 1.08, pitch: 1.14, label: "Playful" },
+  concerned: { rate: 0.92, pitch: 0.96, label: "Concerned" },
+  thoughtful:{ rate: 0.94, pitch: 0.99, label: "Thoughtful" },
+  sad:       { rate: 0.88, pitch: 0.92, label: "Gentle" },
+  neutral:   { rate: 1,    pitch: 1,    label: "" },
+};
+const EMO_WORDS = [
+  ["sad", "sad crying cry tears missing lonely grief died death funeral hurt pain sick ill hospital scared afraid worried anxiety"],
+  ["concerned", "sorry problem trouble difficult hard struggle help worried concern unfortunately"],
+  ["playful", "haha lol funny joke laugh silly hilarious tease"],
+  ["happy", "happy great wonderful amazing love lovely beautiful congratulations yay excited joy glad fantastic awesome"],
+  ["warm", "thank thanks welcome home family mother father grandmother grandfather love care miss"],
+  ["thoughtful", "why how think meaning life future remember wonder question explain understand"],
+];
+function emotionFor(text) {
+  const t = " " + (text || "").toLowerCase().replace(/[^a-z ]+/g, " ") + " ";
+  for (const [emo, words] of EMO_WORDS) {
+    /* Whole words/phrases only: "still" must not read as "ill". */
+    if (words.split(" ").some((w) => t.includes(" " + w + " "))) return emo;
+  }
+  return "neutral";
+}
+let currentEmotion = { demo: "neutral", chat: "neutral" };
+let userEmotion = { demo: "neutral", chat: "neutral" };
+function setEmotion(which, emo) {
+  currentEmotion[which] = emo;
+  const stage = $(which + "-stage");
+  if (!stage) return;
+  Object.keys(EMOTIONS).forEach((e) => stage.classList.remove("emo-" + e));
+  if (emo !== "neutral") stage.classList.add("emo-" + emo);
+  const label = $(which + "-emo");
+  if (label) {
+    label.textContent = EMOTIONS[emo].label;
+    label.classList.toggle("hidden", !EMOTIONS[emo].label);
+  }
+}
+function emotionTuning(which) {
+  const e = EMOTIONS[currentEmotion[which]] || EMOTIONS.neutral;
+  return { rate: e.rate, pitch: e.pitch };
+}
+
+/* Call-button label: icon + words, built with textContent only. */
+function setCallBtn(btn, icon, label) {
+  if (!btn) return;
+  btn.textContent = "";
+  const ico = document.createElement("span");
+  ico.className = "call-ico"; ico.textContent = icon;
+  const lab = document.createElement("span");
+  lab.textContent = label;
+  btn.append(ico, lab);
+}
+
 /* Talk Mode languages. The codes are BCP-47 tags and mirror the
    server allowlist in app/languages.py exactly (a test keeps the
    two in step): the picker offers these, the server accepts only
@@ -1116,8 +1230,8 @@ function voiceForLanguage(lang) {
 
 function speak(text, clone, lang) {
   return new Promise((resolve) => {
-    if (!("speechSynthesis" in window)) { resolve(); return; }
-    speechSynthesis.cancel();
+    if (!("speechSynthesis" in window) || !voiceOn) { resolve(); return; }
+    if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
     if (!deviceVoices.length) loadVoices();
     const utter = new SpeechSynthesisUtterance(text);
     const useLang = lang || "en-US";
@@ -1264,6 +1378,8 @@ const chatSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
    stage or mic bumps speakToken and cancels the voice, so the
    rest of the reply simply never arrives. */
 async function chatSpeakReply(answer, clone, language, startedAt) {
+  lastReply.chat = answer;
+  setEmotion("chat", ["sad", "concerned"].includes(userEmotion.chat) ? userEmotion.chat : (emotionFor(answer) !== "neutral" ? emotionFor(answer) : userEmotion.chat));
   const token = ++chatState.speakToken;
   setChatMode("thinking");
   const elapsed = Date.now() - startedAt;
@@ -1275,7 +1391,9 @@ async function chatSpeakReply(answer, clone, language, startedAt) {
     if (token !== chatState.speakToken) return;
     chatBubble(sentence, false);
     $("chat-caption").textContent = sentence;
-    await speakCloneLine(sentence, clone, language, null, {
+    await speakCloneLine(sentence, clone, language, emotionTuning("chat"), {
+      onBlocked: () => showHearButton("chat"),
+      onStarted: () => hideHearButton("chat"),
       onBoundary: () => {
         // A word boundary from the device voice: a small mouth
         // pulse in step with the speech itself.
@@ -1300,12 +1418,15 @@ function interruptChat() {
 }
 
 async function chatSend(textOverride) {
+  primeSpeech(); // inside the tap: unlocks voice on iPhone Safari
   $("chat-error").textContent = "";
   const clone = cloneById($("chat-clone-select").value);
   if (!clone) { $("chat-error").textContent = "Create your clone first — it takes a minute."; return; }
   const text = (textOverride !== undefined ? textOverride : $("chat-text").value).trim();
   if (!text) return;
   if (textOverride === undefined) $("chat-text").value = "";
+  userEmotion.chat = emotionFor(text);
+  setEmotion("chat", userEmotion.chat);
   chatBubble(text, true);
   const startedAt = Date.now();
   setChatMode("thinking");
@@ -1331,6 +1452,7 @@ let chatTypingTimer = null;
 $("chat-text").addEventListener("input", () => {
   if (chatState.mode === "speaking" || chatState.mode === "thinking") return;
   setChatMode("listening");
+  setEmotion("chat", emotionFor($("chat-text").value));
   clearTimeout(chatTypingTimer);
   chatTypingTimer = setTimeout(() => {
     if (chatState.mode === "listening" && !chatState.recognition) setChatMode("idle");
@@ -1439,7 +1561,7 @@ function stopChatCamera() {
   video.srcObject = null;
   video.classList.add("hidden");
   const toggle = $("chat-camera-toggle");
-  toggle.textContent = "Show my clone";
+  setCallBtn(toggle, "\u{1F4F7}", "Camera");
   toggle.setAttribute("aria-pressed", "false");
 }
 $("chat-camera-toggle").addEventListener("click", async () => {
@@ -1453,7 +1575,7 @@ $("chat-camera-toggle").addEventListener("click", async () => {
     video.srcObject = stream;
     video.classList.remove("hidden");
     const toggle = $("chat-camera-toggle");
-    toggle.textContent = "Hide my clone";
+    setCallBtn(toggle, "\u{1F4F7}", "Camera on");
     toggle.setAttribute("aria-pressed", "true");
   } catch (e) {
     $("chat-error").textContent =
@@ -1583,6 +1705,8 @@ function demoBubble(text, mine) {
 }
 
 async function demoSpeakReply(answer, startedAt) {
+  lastReply.demo = answer;
+  setEmotion("demo", ["sad", "concerned"].includes(userEmotion.demo) ? userEmotion.demo : (emotionFor(answer) !== "neutral" ? emotionFor(answer) : userEmotion.demo));
   const token = ++demoState.speakToken;
   setDemoMode("thinking");
   const pause = 400 + Math.random() * 300;
@@ -1594,7 +1718,9 @@ async function demoSpeakReply(answer, startedAt) {
     if (token !== demoState.speakToken) return;
     demoBubble(sentence, false);
     $("demo-caption").textContent = sentence;
-    await speakCloneLine(sentence, DEMO_CLONE, "en-US", null, {
+    await speakCloneLine(sentence, DEMO_CLONE, "en-US", emotionTuning("demo"), {
+      onBlocked: () => showHearButton("demo"),
+      onStarted: () => hideHearButton("demo"),
       onBoundary: () => {
         const figure = $("demo-avatar");
         if (!figure) return;
@@ -1617,9 +1743,12 @@ function interruptDemo() {
 }
 
 function demoSend(textOverride) {
+  primeSpeech(); // inside the tap: unlocks voice on iPhone Safari
   const text = (textOverride !== undefined ? textOverride : $("demo-text").value).trim();
   if (!text) return;
   if (textOverride === undefined) $("demo-text").value = "";
+  userEmotion.demo = emotionFor(text);
+  setEmotion("demo", userEmotion.demo);
   demoBubble(text, true);
   demoSpeakReply(demoReply(text), Date.now());
 }
@@ -1629,6 +1758,7 @@ let demoTypingTimer = null;
 $("demo-text").addEventListener("input", () => {
   if (demoState.mode === "speaking" || demoState.mode === "thinking") return;
   setDemoMode("listening");
+  setEmotion("demo", emotionFor($("demo-text").value));
   clearTimeout(demoTypingTimer);
   demoTypingTimer = setTimeout(() => {
     if (demoState.mode === "listening" && !demoState.recognition) setDemoMode("idle");
@@ -1654,7 +1784,7 @@ function stopDemoCamera() {
   video.srcObject = null;
   video.classList.add("hidden");
   const toggle = $("demo-camera-toggle");
-  toggle.textContent = "Show my camera";
+  setCallBtn(toggle, "\u{1F4F7}", "Camera");
   toggle.setAttribute("aria-pressed", "false");
 }
 $("demo-camera-toggle").addEventListener("click", async () => {
@@ -1668,7 +1798,7 @@ $("demo-camera-toggle").addEventListener("click", async () => {
     video.srcObject = stream;
     video.classList.remove("hidden");
     const toggle = $("demo-camera-toggle");
-    toggle.textContent = "Hide my camera";
+    setCallBtn(toggle, "\u{1F4F7}", "Camera on");
     toggle.setAttribute("aria-pressed", "true");
   } catch (e) {
     $("demo-caption").textContent =
@@ -2161,8 +2291,9 @@ function splitSegments(text) {
 
 function speakOneSegment(text, clone, lang, tuning, hooks) {
   return new Promise((resolve) => {
-    if (!("speechSynthesis" in window)) { resolve(); return; }
+    if (!("speechSynthesis" in window) || !voiceOn) { resolve(); return; }
     if (!deviceVoices.length) loadVoices();
+    try { speechSynthesis.resume(); } catch (e) { /* older engines */ }
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = lang;
     const voice = voiceForLanguage(lang) || deviceVoices.find((v) => v.default) || deviceVoices[0];
@@ -2171,8 +2302,31 @@ function speakOneSegment(text, clone, lang, tuning, hooks) {
     utter.pitch = Math.min(2, Math.max(0, (clone ? clone.pitch : 1) * (t.pitch || 1)));
     utter.rate = Math.min(2, Math.max(0.5, (clone ? clone.speed : 1) * (t.rate || 1)));
     if (hooks && hooks.onBoundary) utter.onboundary = hooks.onBoundary;
-    utter.onend = utter.onerror = () => resolve();
+    let started = false, settled = false;
+    const settle = () => { if (!settled) { settled = true; resolve(); } };
+    utter.onstart = () => {
+      started = true; speechPrimed = true;
+      if (hooks && hooks.onStarted) hooks.onStarted();
+    };
+    utter.onend = settle;
+    utter.onerror = (ev) => {
+      if (!started && hooks && hooks.onBlocked &&
+          ev && (ev.error === "not-allowed" || ev.error === "synthesis-failed")) {
+        hooks.onBlocked();
+      }
+      settle();
+    };
     speechSynthesis.speak(utter);
+    /* Watchdog: a dropped utterance (the iOS failure) never fires
+       onstart/onend and would hang the reply. Surface the tap-to-
+       hear button and let the conversation continue in text. */
+    setTimeout(() => {
+      if (!started && !settled) {
+        if (hooks && hooks.onBlocked) hooks.onBlocked();
+        settle();
+      }
+    }, 1600);
+    setTimeout(settle, Math.max(6000, text.length * 220));
   });
 }
 
@@ -2181,10 +2335,14 @@ function speakOneSegment(text, clone, lang, tuning, hooks) {
    the line is a single segment, that language wins (a saved Q&A
    answer is spoken in the language it was saved with). */
 async function speakCloneLine(text, clone, lang, tuning, hooks) {
-  if (!("speechSynthesis" in window)) return;
+  if (!("speechSynthesis" in window) || !voiceOn) return;
   const segments = splitSegments(text);
   if (lang && segments.length === 1) segments[0].language = lang;
-  speechSynthesis.cancel();
+  if (speechSynthesis.speaking || speechSynthesis.pending) {
+    speechSynthesis.cancel();
+    /* iOS drops an utterance spoken in the same tick as cancel(). */
+    await new Promise((resolve) => setTimeout(resolve, 90));
+  }
   document.querySelectorAll(".clone-speaking").forEach((el) => el.classList.add("speaking"));
   for (const seg of segments) await speakOneSegment(seg.text, clone, seg.language, tuning, hooks);
   document.querySelectorAll(".clone-speaking").forEach((el) => el.classList.remove("speaking"));
@@ -2834,6 +2992,57 @@ async function boot() {
   }
 }
 boot();
+
+/* ---------- video-call controls + timer ---------- */
+let micMuted = false;
+function setMicMuted(muted) {
+  micMuted = muted;
+  [["demo-mute", demoState, "demo-mic"], ["chat-mute", chatState, "chat-mic"]]
+    .forEach(([id, st, micId]) => {
+      const btn = $(id);
+      if (btn) {
+        btn.setAttribute("aria-pressed", muted ? "true" : "false");
+        btn.classList.toggle("muted", muted);
+        setCallBtn(btn, muted ? "\u{1F507}" : "\u{1F3A4}", muted ? "Muted" : "Mic");
+      }
+      const mic = $(micId);
+      if (mic) mic.disabled = muted;
+      if (muted && st.recognition) { try { st.recognition.stop(); } catch (e) {} }
+    });
+}
+$("demo-mute").addEventListener("click", () => setMicMuted(!micMuted));
+$("chat-mute").addEventListener("click", () => setMicMuted(!micMuted));
+$("demo-voice").addEventListener("click", () => setVoiceOn(!voiceOn));
+$("chat-voice").addEventListener("click", () => setVoiceOn(!voiceOn));
+$("chat-end").addEventListener("click", () => {
+  interruptChat(); stopChatCamera(); show("home");
+});
+/* One tap, inside the gesture: prime, then speak the last reply. */
+$("demo-hear").addEventListener("click", () => {
+  primeSpeech(); hideHearButton("demo");
+  if (lastReply.demo) speakCloneLine(lastReply.demo, DEMO_CLONE, "en-US");
+});
+$("chat-hear").addEventListener("click", () => {
+  primeSpeech(); hideHearButton("chat");
+  const clone = cloneById($("chat-clone-select").value);
+  if (lastReply.chat) speakCloneLine(lastReply.chat, clone, null);
+});
+function startCallTimer(which) {
+  stopCallTimer();
+  const el = $(which + "-timer");
+  if (!el) return;
+  const t0 = Date.now();
+  const tick = () => {
+    const secs = Math.floor((Date.now() - t0) / 1000);
+    el.textContent = String(Math.floor(secs / 60)).padStart(2, "0") +
+      ":" + String(secs % 60).padStart(2, "0");
+  };
+  tick();
+  callTimerId = setInterval(tick, 1000);
+}
+function stopCallTimer() {
+  if (callTimerId) { clearInterval(callTimerId); callTimerId = null; }
+}
 
 /* ---------- real-app feel: keyboard, install, offline shell ---------- */
 /* When the phone keyboard opens, the bottom nav steps aside so it

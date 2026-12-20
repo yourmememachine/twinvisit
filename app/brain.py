@@ -1,0 +1,228 @@
+"""The clone's brain: world knowledge + today's headlines, in persona.
+
+Owner requirement: "My clone should know everything in the world
+right now what is happening. I will ask my clone any questions, it
+should answer."
+
+Route (no-spend): a free-tier LLM API key configured by the owner
+in the environment — never in code, never committed:
+
+  GEMINI_API_KEY   (or GOOGLE_API_KEY)  Google AI Studio free tier
+  GROQ_API_KEY                          Groq free tier
+
+Optional overrides: TWINVISIT_LLM_PROVIDER=gemini|groq,
+TWINVISIT_GEMINI_MODEL, TWINVISIT_GROQ_MODEL.
+
+With no key configured this module answers nothing and the chat
+falls back to today's memory-only replies, honestly labelled.
+With a key, personal answers stay grounded in the saved memories
+(the prompt forbids inventing personal facts), world questions are
+answered from the model's knowledge, and news-y questions get
+today's headlines fetched server-side from free RSS feeds.
+
+Privacy, stated plainly: when a key is configured, the question
+and the clone's saved memories are sent to that provider to form
+the answer. That is the owner's choice, made by setting the key.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+import urllib.request
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+
+_GEMINI_URL = (
+    "https://generativelanguage.googleapis.com/v1beta/models/"
+    "{model}:generateContent"
+)
+_GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+_DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+_DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
+_TIMEOUT = 25
+
+# Free headline feeds, no key needed. World + Canada (owner is in
+# Canada); both are plain RSS the server reads directly.
+_NEWS_FEEDS = (
+    "https://feeds.bbci.co.uk/news/world/rss.xml",
+    "https://www.cbc.ca/webfeed/rss/rss-topstories",
+)
+_NEWS_CACHE: dict = {"at": 0.0, "headlines": []}
+_NEWS_TTL = 600  # seconds
+
+_NEWS_WORDS = frozenset(
+    "news today happening happened latest current currently headline headlines "
+    "breaking election elections war attack attacked killed died death "
+    "president prime minister government parliament vote voted "
+    "score won win winner match game cricket hockey football soccer "
+    "market markets stock stocks price prices weather storm earthquake "
+    "flood fire crash launched announced announcement summit treaty".split()
+)
+
+
+def provider() -> str | None:
+    """Which free-tier provider is configured, if any."""
+    forced = os.environ.get("TWINVISIT_LLM_PROVIDER", "").strip().lower()
+    if forced == "gemini" and _gemini_key():
+        return "gemini"
+    if forced == "groq" and os.environ.get("GROQ_API_KEY"):
+        return "groq"
+    if _gemini_key():
+        return "gemini"
+    if os.environ.get("GROQ_API_KEY"):
+        return "groq"
+    return None
+
+
+def configured() -> bool:
+    return provider() is not None
+
+
+def _gemini_key() -> str | None:
+    return os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+
+
+def is_news_question(question: str) -> bool:
+    words = set(re.findall(r"[a-z]+", question.lower()))
+    return bool(words & _NEWS_WORDS)
+
+
+def _fetch_url(url: str, timeout: float = 8) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": "TwinVisit/1.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as res:
+        return res.read()
+
+
+def fetch_headlines(limit: int = 12) -> list[str]:
+    """Today's headlines from free RSS, cached ten minutes.
+    Returns [] on any failure — the clone then says it could not
+    check today's news rather than inventing it."""
+    now = time.time()
+    if _NEWS_CACHE["headlines"] and now - _NEWS_CACHE["at"] < _NEWS_TTL:
+        return _NEWS_CACHE["headlines"][:limit]
+    headlines: list[str] = []
+    for feed in _NEWS_FEEDS:
+        try:
+            root = ET.fromstring(_fetch_url(feed))
+        except Exception:
+            continue
+        for item in root.iter("item"):
+            title = (item.findtext("title") or "").strip()
+            desc = re.sub(r"<[^>]+>", "", item.findtext("description") or "").strip()
+            if title:
+                headlines.append(f"{title} — {desc}"[:240] if desc else title)
+            if len(headlines) >= limit:
+                break
+        if len(headlines) >= limit:
+            break
+    if headlines:
+        _NEWS_CACHE.update(at=now, headlines=headlines)
+    return headlines[:limit]
+
+
+def _post_json(url: str, payload: dict, headers: dict) -> dict:
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json", **headers},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=_TIMEOUT) as res:
+        return json.loads(res.read().decode())
+
+
+def _persona_prompt(clone_name: str, memories: list[str],
+                    headlines: list[str]) -> str:
+    today = datetime.now(timezone.utc).strftime("%A %d %B %Y")
+    lines = [
+        f"You are {clone_name}, a TwinVisit clone: a digital twin made "
+        "by your owner, with their consent, so the people they love can "
+        "talk with you. Speak in first person, warmly, like a person on "
+        "a video call. Keep answers short enough to say out loud: two "
+        "to four sentences unless asked for more. Answer in the "
+        "language the question was asked in.",
+        f"Today is {today}.",
+        "Rules you never break:",
+        "- You are a clone, not a human and not alive. If asked, say so "
+        "plainly and kindly. Never claim to be the real person.",
+        "- Personal facts about your owner, their family, or your own "
+        "past come ONLY from the saved memories below. If a personal "
+        "detail is not saved there, say you have not saved that yet — "
+        "never invent a memory, a relative, a date, or an event.",
+        "- Questions about the world — science, history, places, how "
+        "things work, advice — answer from your knowledge, weaving in "
+        "a saved memory only when it truly fits.",
+        "- For today's events, use only the headlines below when they "
+        "are given. If they do not cover the question, say you could "
+        "not check that today rather than guessing.",
+        "- When you are unsure, say so honestly. Never invent facts, "
+        "numbers, or quotes.",
+    ]
+    if memories:
+        lines.append("\nSaved memories (the only personal facts you know):")
+        lines.extend(f"- {m}" for m in memories)
+    else:
+        lines.append("\nNo memories are saved yet.")
+    if headlines:
+        lines.append("\nToday's headlines:")
+        lines.extend(f"- {h}" for h in headlines)
+    return "\n".join(lines)
+
+
+def _ask_gemini(system: str, question: str) -> str | None:
+    model = os.environ.get("TWINVISIT_GEMINI_MODEL", _DEFAULT_GEMINI_MODEL)
+    out = _post_json(
+        _GEMINI_URL.format(model=model),
+        {
+            "systemInstruction": {"parts": [{"text": system}]},
+            "contents": [{"role": "user", "parts": [{"text": question}]}],
+            "generationConfig": {"maxOutputTokens": 400, "temperature": 0.7},
+        },
+        {"x-goog-api-key": _gemini_key() or ""},
+    )
+    parts = (
+        out.get("candidates", [{}])[0]
+        .get("content", {})
+        .get("parts", [])
+    )
+    text = "".join(p.get("text", "") for p in parts).strip()
+    return text or None
+
+
+def _ask_groq(system: str, question: str) -> str | None:
+    model = os.environ.get("TWINVISIT_GROQ_MODEL", _DEFAULT_GROQ_MODEL)
+    out = _post_json(
+        _GROQ_URL,
+        {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": question},
+            ],
+            "max_tokens": 400,
+            "temperature": 0.7,
+        },
+        {"Authorization": f"Bearer {os.environ.get('GROQ_API_KEY', '')}"},
+    )
+    text = (
+        out.get("choices", [{}])[0].get("message", {}).get("content", "")
+    ).strip()
+    return text or None
+
+
+def answer(clone_name: str, memories: list[str], question: str) -> str | None:
+    """A world-knowledge answer in persona, or None when no key is
+    configured or the provider fails (caller falls back honestly)."""
+    which = provider()
+    if which is None:
+        return None
+    headlines = fetch_headlines() if is_news_question(question) else []
+    system = _persona_prompt(clone_name, memories[:40], headlines)
+    try:
+        if which == "gemini":
+            return _ask_gemini(system, question)
+        return _ask_groq(system, question)
+    except Exception:
+        return None

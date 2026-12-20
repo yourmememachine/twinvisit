@@ -106,7 +106,13 @@ main {
 .brand {
   font-weight: 700; font-size: 18px; color: var(--ivory);
   display: flex; align-items: center; gap: 10px; flex-shrink: 0;
+  background: none; border: none; cursor: pointer;
+  font-family: var(--font-ui); padding: 6px 8px 6px 0;
+  min-height: 48px; border-radius: 14px;
+  transition: transform 140ms ease-out, opacity 160ms ease;
 }
+.brand:active { transform: scale(.97); }
+.brand:hover { opacity: .88; }
 .brand-logo { height: 36px; width: auto; display: block; border-radius: 10px; }
 .account-bar { font-size: 13px; display: flex; gap: 8px; align-items: center; min-width: 0; flex-shrink: 1; }
 .account-bar .btn { white-space: nowrap; flex-shrink: 0; }
@@ -302,7 +308,7 @@ audio { width: 100%; margin: 12px 0; }
   min-height: 340px;
   display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
 }
-#chat-stage, #demo-stage { height: clamp(200px, 36dvh, 380px); min-height: 200px; }
+#chat-stage, #demo-stage { height: clamp(280px, 44dvh, 480px); min-height: 280px; }
 .stage-name {
   position: absolute; left: 16px; top: 14px; z-index: 3;
   font-size: 13px; font-weight: 600; color: var(--ivory);
@@ -376,7 +382,7 @@ audio { width: 100%; margin: 12px 0; }
 .talk-avatar .face-base { opacity: 1; }
 .talk-avatar .face-blink { animation: blink 4.8s ease-in-out infinite; }
 .talk-avatar.greeting .face-smile { opacity: 1; }
-#chat-stage .talk-avatar, #demo-stage .talk-avatar { --avatar-size: min(138px, 40vw); }
+#chat-stage .talk-avatar, #demo-stage .talk-avatar { --avatar-size: min(208px, 56vw); }
 @keyframes breathe {
   0%, 100% { transform: translateY(0) scale(1); }
   50% { transform: translateY(-2px) scale(1.012); }
@@ -459,7 +465,10 @@ body.chat-view.kb-open main { padding-bottom: calc(8px + var(--safe-bottom)); }
 #view-demo h1, #view-chat h1 { font-size: 24px; margin: 2px 0 6px; flex: none; }
 #view-demo .demo-label { flex: none; align-self: flex-start; }
 #chat-stage, #demo-stage { flex: none; margin: 8px 0; padding: 16px 16px 44px; }
-#chat-stage .talk-caption, #demo-stage .talk-caption { font-size: 15px; margin-top: 8px; }
+#chat-stage .talk-caption, #demo-stage .talk-caption {
+  font-size: 15px; margin-top: 8px;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
 .chat-scroll {
   flex: 1; min-height: 0; overflow-y: auto;
   -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
@@ -474,7 +483,7 @@ body.chat-view.kb-open main { padding-bottom: calc(8px + var(--safe-bottom)); }
 .chat-starters::-webkit-scrollbar { display: none; }
 .chat-starters .chip { flex: none; white-space: nowrap; }
 .chat-starters .chip, .chip {
-  min-height: 38px; padding: 8px 14px; border-radius: 20px;
+  min-height: 44px; padding: 10px 16px; border-radius: 22px;
   background: var(--nested); color: var(--ivory);
   border: 1px solid var(--border-soft);
   font-family: var(--font-ui); font-size: 13px; font-weight: 500;
@@ -512,10 +521,60 @@ body.chat-view.kb-open main { padding-bottom: calc(8px + var(--safe-bottom)); }
 #chat-past li { justify-content: space-between; }
 
 @media (max-height: 700px) {
-  #chat-stage, #demo-stage { height: clamp(150px, 30dvh, 240px); min-height: 150px; padding-bottom: 42px; }
-  #chat-stage .talk-avatar, #demo-stage .talk-avatar { --avatar-size: min(84px, 28vw); }
+  #chat-stage, #demo-stage { height: clamp(200px, 36dvh, 300px); min-height: 200px; padding-bottom: 42px; }
+  #chat-stage .talk-avatar, #demo-stage .talk-avatar { --avatar-size: min(150px, 44vw); }
   #chat-stage .talk-caption, #demo-stage .talk-caption { font-size: 14px; }
   #view-demo h1, #view-chat h1 { font-size: 20px; }
+}
+
+/* Video-call controls: round buttons under the stage, like a call. */
+.call-timer {
+  position: absolute; right: 16px; top: 14px; z-index: 3;
+  font-size: 13px; font-weight: 600; color: var(--ivory);
+  background: rgba(16, 47, 48, .55); padding: 5px 12px; border-radius: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.call-controls {
+  flex: none; display: flex; justify-content: center; gap: 14px;
+  padding: 10px 0 2px;
+}
+.call-btn {
+  width: 68px; min-height: 64px; border-radius: 20px;
+  background: var(--card); border: 1px solid var(--border-soft);
+  color: var(--ivory); font-family: var(--font-ui);
+  font-size: 11px; font-weight: 600; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  transition: transform 140ms ease-out, background 160ms ease, color 160ms ease;
+  touch-action: manipulation;
+}
+.call-btn:active { transform: scale(.95); }
+.call-btn .call-ico { font-size: 21px; line-height: 1.15; }
+.call-btn[aria-pressed="true"] { border-color: rgba(217, 184, 117, .55); color: var(--gold); }
+.call-btn.muted, .call-btn.off { background: rgba(209, 139, 114, .18); color: var(--terracotta); border-color: rgba(209, 139, 114, .5); }
+.call-btn.end { background: var(--terracotta); border-color: var(--terracotta); color: #2A140D; }
+#demo-hear, #chat-hear { flex: none; margin-top: 10px; }
+
+/* Performed expressions: the clone's face answers the feeling of
+   the moment. Smile/laugh/concern frames crossfade; thoughtful
+   and gentle use pose + light. Always a performed expression by
+   a labelled clone — never a claim of real feeling. */
+.talk-avatar .face-laugh, .talk-avatar .face-concern { opacity: 0; }
+.talk-stage.emo-happy .face-smile, .talk-stage.emo-warm .face-smile,
+.talk-stage.emo-playful .face-laugh { opacity: 1; }
+.talk-stage.emo-concerned .face-concern, .talk-stage.emo-sad .face-concern { opacity: 1; }
+.talk-stage.emo-playful .talk-avatar { animation: react-bounce .55s ease-in-out 2; }
+.talk-stage.emo-thoughtful .talk-avatar {
+  transform: rotate(-2deg) translateY(2px);
+  animation: think-gaze 3.2s ease-in-out infinite;
+}
+.talk-stage.emo-sad .talk-avatar { filter: saturate(.82) brightness(.96); }
+.talk-stage.emo-concerned .talk-avatar { animation: nod 2.2s ease-in-out infinite; }
+.talk-stage .face { transition: opacity .35s ease; }
+.emo-label {
+  position: absolute; left: 16px; top: 52px; z-index: 3;
+  font-size: 11px; font-weight: 600; letter-spacing: .05em;
+  color: var(--gold); background: rgba(16, 47, 48, .55);
+  padding: 4px 10px; border-radius: 20px; text-transform: capitalize;
 }
 
 /* ---------- home ---------- */
