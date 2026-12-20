@@ -226,14 +226,20 @@ def test_demo_is_labelled_no_signup_and_reaches_no_account_data():
     assert 'class="watermark">TwinVisit' in demo
     assert 'id="demo-create"' in demo and "Create my Twin" in demo
     assert 'id="demo-camera" class="chat-camera hidden"' in demo
-    # Replies are scripted on the device: the demo code makes no
-    # API call at all, so it needs no account and can reach no
-    # account data, and nothing a visitor types is stored.
+    # Replies are scripted on the device; the only network call is
+    # the public demo-voice route (server Piper audio, because
+    # iPhone drops device speech). No account API, no account data,
+    # and nothing a visitor types is stored.
     demo_js = JS[JS.index("DEMO_CLONE"):JS.index(
         "/* ---------- connections, memory, capsules, vault ---------- */")]
     assert "api(" not in demo_js
-    assert "fetch(" not in demo_js
-    assert "localStorage" not in demo_js and "sessionStorage" not in demo_js
+    assert demo_js.count("fetch(") == 4
+    assert 'fetch("/api/demo/voice"' in demo_js
+    assert 'fetch("/api/demo/voice-audio/"' in demo_js
+    assert "playCloneAudio(bytes)" in demo_js
+    assert "twinvisit-demo-token" in JS
+    assert 'fetch("/api/demo/memory"' in demo_js
+    assert "sessionStorage" not in demo_js
     for present in ("DEMO_MEMORIES", "DEMO_STARTERS", "interruptDemo",
                     "demoReply", "not a real person",
                     "your own clone, made by you"):
@@ -241,3 +247,103 @@ def test_demo_is_labelled_no_signup_and_reaches_no_account_data():
     # Demo needs no auth: it is reachable from the landing view
     # list, before any sign-in.
     assert '"demo"' in JS[JS.index("function show(view)"):JS.index("function show(view)") + 400]
+
+
+def test_demo_fullscreen_call_layout_and_keyboard():
+    # Maya demo = same full-screen call as Talk: edge-to-edge cover
+    # face, overlays, Talk/Type/End, caption+composer above keyboard.
+    assert 'id="demo-talk"' in HTML
+    assert 'document.body.classList.toggle("demo-fullscreen", view === "demo")' in JS
+    css = (ROOT / "static/style.css").read_text()
+    assert "body.demo-fullscreen #demo-stage" in css
+    assert "body.demo-fullscreen #demo-avatar .face { object-fit: cover" in css
+    assert "body.demo-fullscreen #view-demo .chat-input-row" in css
+    assert css.count("var(--kb, 0px)") >= 5
+    # Header logo is the finalized Mirror asset, crop-displayed larger.
+    assert 'class="brand-logo" src="/logo.webp"' in HTML
+    assert ".brand-logo { width: 44px; height: 44px; object-fit: cover" in css
+
+
+def test_demo_voice_route_is_public_piper_only(client, monkeypatch):
+    from app import voice as voice_mod
+    seen = {}
+    def fake(text, lang="en-US"):
+        seen.update(text=text, lang=lang)
+        return {"status": "ready", "key": "0" * 32, "provider": "clone-fast"}
+    monkeypatch.setattr(voice_mod, "request_demo_voice", fake)
+    r = client.post("/api/demo/voice", json={"text": "Hello Maya"})
+    assert r.status_code == 200 and r.json()["status"] == "ready"
+    assert seen == {"text": "Hello Maya", "lang": "en-US"}
+    assert client.get("/api/demo/voice-audio/" + "0" * 32).status_code == 404
+    assert client.get("/api/demo/voice-audio/nothex").status_code == 404
+
+
+def test_demo_memory_guest_roundtrip_and_clear(client):
+    h = {"X-Demo-Token": "guest-token-1234567890"}
+    r = client.get("/api/demo/memory", headers=h)
+    assert r.status_code == 200 and r.json()["returning"] is False
+    r = client.post("/api/demo/memory", headers=h, json={
+        "name": "Dilip", "language": "hi-IN",
+        "fact": "I like masala dosa", "visit": True})
+    assert r.json()["name"] == "Dilip"
+    assert r.json()["facts"] == ["I like masala dosa"]
+    # Second visit recalls.
+    r = client.get("/api/demo/memory", headers=h)
+    assert r.json()["returning"] is True and r.json()["name"] == "Dilip"
+    assert r.json()["language"] == "hi-IN"
+    # Another guest sees nothing.
+    r = client.get("/api/demo/memory",
+                   headers={"X-Demo-Token": "other-token-1234567890"})
+    assert r.json()["name"] == "" and r.json()["facts"] == []
+    # No token refused; clear deletes.
+    assert client.get("/api/demo/memory").status_code == 400
+    assert client.delete("/api/demo/memory", headers=h).json()["cleared"]
+    r = client.get("/api/demo/memory", headers=h)
+    assert r.json()["name"] == "" and r.json()["visits"] == 0
+
+
+def test_demo_chat_brain_memory_aware(client, monkeypatch):
+    from app import brain as brain_mod
+    seen = {}
+    def fake(name, memories, question, history=None, summary="", demo=False):
+        seen.update(name=name, memories=memories, q=question, demo=demo)
+        return "I remember, and here is today's answer."
+    monkeypatch.setattr(brain_mod, "answer", fake)
+    monkeypatch.setattr(brain_mod, "configured", lambda: True)
+    monkeypatch.setattr(brain_mod, "provider", lambda: "gemini")
+    h = {"X-Demo-Token": "brain-token-1234567890"}
+    client.post("/api/demo/memory", headers=h,
+                json={"name": "Dilip", "fact": "I like masala dosa"})
+    r = client.post("/api/demo/chat", headers=h,
+                    json={"question": "What is in the news today?"})
+    assert r.status_code == 200
+    assert r.json()["source"] == "brain"
+    assert seen["name"] == "Maya" and seen["demo"] is True
+    assert any("Dilip" in m for m in seen["memories"])
+    assert any("masala dosa" in m for m in seen["memories"])
+
+
+def test_demo_guest_five_minutes_then_signin_wall(client, monkeypatch):
+    from app import brain as brain_mod, db as db_mod
+    monkeypatch.setattr(brain_mod, "answer",
+                        lambda *a, **k: "A short answer for you today.")
+    monkeypatch.setattr(brain_mod, "configured", lambda: True)
+    monkeypatch.setattr(brain_mod, "provider", lambda: "gemini")
+    h = {"X-Demo-Token": "meter-token-1234567890"}
+    r = client.post("/api/demo/chat", headers=h,
+                    json={"question": "hello Maya"})
+    assert r.status_code == 200
+    assert r.json()["guest"] is True
+    assert 0 < r.json()["seconds_remaining"] < 300
+    # Exhaust the guest allowance server-side: refresh cannot reset.
+    conn = db_mod.connect()
+    try:
+        conn.execute("UPDATE demo_memory SET talk_seconds = 300"
+                     " WHERE owner_key LIKE 'guest:%'")
+        conn.commit()
+    finally:
+        conn.close()
+    r = client.post("/api/demo/chat", headers=h,
+                    json={"question": "hello again"})
+    assert r.status_code == 402
+    assert r.json()["detail"]["code"] == "demo_signin_required"

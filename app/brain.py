@@ -190,7 +190,7 @@ def _post_json(url: str, payload: dict, headers: dict) -> dict:
 
 def _persona_prompt(clone_name: str, memories: list[str],
                     headlines: list[str], history=None,
-                    summary: str = "") -> str:
+                    summary: str = "", demo: bool = False) -> str:
     today = datetime.now(timezone.utc).strftime("%A %d %B %Y")
     # The name sits in the instruction text itself, so it gets the
     # strictest treatment: one line, short, delimiters neutralised.
@@ -204,6 +204,11 @@ def _persona_prompt(clone_name: str, memories: list[str],
         "to four sentences unless asked for more. Answer in the "
         "language the question was asked in — always, whatever that language is, even if memories are saved in another language.",
         f"Today is {today}.",
+        ("You are Maya, the TwinVisit demo sample clone — a made-up "
+         "person for demonstration, not a real person. Answer any "
+         "question helpfully; only refuse what safety or law requires. "
+         "The visitor's saved demo memory below is what you know about "
+         "them; use it naturally." if demo else ""),
         "Rules you never break:",
         "- You are a clone, not a human and not alive. If asked, say so "
         "plainly and kindly. Never claim to be the real person.",
@@ -322,7 +327,7 @@ def _ask_local(system: str, question: str) -> str | None:
 
 
 def answer(clone_name: str, memories: list[str], question: str,
-           history=None, summary: str = "") -> str | None:
+           history=None, summary: str = "", demo: bool = False) -> str | None:
     """A world-knowledge answer in persona, or None when no key is
     configured or every provider fails (caller falls back
     honestly). Free providers rotate: if the first is capped or
@@ -336,7 +341,7 @@ def answer(clone_name: str, memories: list[str], question: str,
     question = _sanitize_field(question, 2000)
     headlines = fetch_headlines() if is_news_question(question) else []
     system = _persona_prompt(clone_name, memories[:40], headlines,
-                             history, summary)
+                             history, summary, demo=demo)
     order = [which] + [p for p in ("gemini", "groq") if p != which]
     if os.environ.get("TWINVISIT_LOCAL_BRAIN") == "1" and "local" not in order:
         order.append("local")

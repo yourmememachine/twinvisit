@@ -445,9 +445,9 @@ def _run_job_inner(clone_id: int, key: str, text: str,
         elif which == "groq-tts":
             audio = _synth_groq_tts(text)
             _write_wav_as_aac(clone_id, key, audio)
-        elif which == "clone-fast" and sample_path:
+        elif which == "clone-fast" and (sample_path or clone_id == 0):
             out = cache_dir() / f"clone{clone_id}-{key}.wav"
-            _synth_clone_fast(sample_path, text, lang, out)
+            _synth_clone_fast(sample_path or "", text, lang, out)
             _transcode_aac(out)
         elif which == "f5-local" and sample_path:
             out = cache_dir() / f"clone{clone_id}-{key}.wav"
@@ -510,7 +510,14 @@ def request_voice(clone_id: int, text: str,
 def voice_file(clone_id: int, key: str) -> Path | None:
     if not all(c in "0123456789abcdef" for c in key) or len(key) != 32:
         return None
-    return _cached_file(clone_id, key)
+    path = _cached_file(clone_id, key)
+    # A WAV whose AAC transcode is still running must not be served
+    # yet: iPhone Safari is unreliable with 22.05kHz WAV blobs.
+    if path is not None and path.suffix == ".wav":
+        with _LOCK:
+            if _JOBS.get(key) == "pending":
+                return None
+    return path
 
 
 def delete_clone_voice(clone_id: int) -> None:
@@ -519,3 +526,10 @@ def delete_clone_voice(clone_id: int) -> None:
             path.unlink()
         except OSError:
             pass
+
+
+def request_demo_voice(text: str, lang: str = "en-US") -> dict:
+    """Maya demo voice: Piper base only (clone_id 0), no sample,
+    no conversion. Cached like clone audio; public demo lines."""
+    return request_voice(0, text, None, "demo-piper", lang=lang,
+                         wait_seconds=25 if provider() == "clone-fast" else 0)

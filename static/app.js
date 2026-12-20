@@ -191,6 +191,7 @@ function show(view) {
      messages scroll, composer pinned bottom); every other view
      scrolls as a normal page. */
   document.body.classList.toggle("chat-view", view === "demo" || view === "chat");
+  document.body.classList.toggle("demo-fullscreen", view === "demo");
   document.body.classList.toggle(
     "nav-visible", !$("bottom-nav").classList.contains("hidden"));
   document.querySelectorAll("#bottom-nav [data-go]").forEach((b) => {
@@ -506,6 +507,7 @@ $("delete-account-btn").addEventListener("click", async () => {
 });
 
 function onSignedIn(newAccount) {
+  saveDemoMemory({}); // guest Maya memory carries into the account
   $("account-email").textContent = state.user.email;
   $("account-bar").classList.remove("hidden");
   $("bottom-nav").classList.remove("hidden");
@@ -2002,6 +2004,8 @@ function silentClip() {
 function setDiag(msg) {
   const el = $("chat-diag");
   if (el) el.textContent = msg;
+  const demo = $("demo-diag");
+  if (demo) demo.textContent = msg;
 }
 let streamSink = null; // WebAudio -> MediaStream -> <audio>
 function primeSpeech() {
@@ -2136,6 +2140,7 @@ const EMOTIONS = {
   playful:   { rate: 1.08, pitch: 1.14, label: "Playful" },
   concerned: { rate: 0.92, pitch: 0.96, label: "Concerned" },
   thoughtful:{ rate: 0.94, pitch: 0.99, label: "Thoughtful" },
+  surprised: { rate: 1.06, pitch: 1.12, label: "Surprised" },
   sad:       { rate: 0.88, pitch: 0.92, label: "Gentle" },
   neutral:   { rate: 1,    pitch: 1,    label: "" },
 };
@@ -2145,6 +2150,7 @@ const EMO_WORDS = [
   ["playful", "haha lol funny joke laugh silly hilarious tease"],
   ["happy", "happy great wonderful amazing love lovely beautiful congratulations yay excited joy glad fantastic awesome"],
   ["warm", "thank thanks welcome home family mother father grandmother grandfather love care miss"],
+  ["surprised", "wow really surprising surprise shocked unbelievable incredible"],
   ["thoughtful", "why how think meaning life future remember wonder question explain understand"],
 ];
 function emotionFor(text) {
@@ -3474,6 +3480,61 @@ if (SpeechRec) {
    data because it never calls the API at all. Same talk feel as
    Talk to my clone: alive stage, human pause, sentence by
    sentence, tap to interrupt, camera optional and off. */
+/* Maya memory: per signed-in user server-side, per guest device
+   token otherwise. Name/language/facts/summary across visits;
+   Forget me deletes it. Demo memory is never sold. */
+let demoMemory = { name: "", language: "en-US", facts: [], summary: "", visits: 0, returning: false };
+function demoToken() {
+  try {
+    let t = localStorage.getItem("twinvisit-demo-token");
+    if (!t) {
+      t = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
+      localStorage.setItem("twinvisit-demo-token", t);
+    }
+    return t;
+  } catch (e) { return "guest-device-token-0001"; }
+}
+function demoMemoryHeaders() {
+  const h = { "Content-Type": "application/json", "X-Demo-Token": demoToken() };
+  if (state.token) h.Authorization = "Bearer " + state.token;
+  return h;
+}
+async function loadDemoMemory() {
+  try {
+    const res = await fetch("/api/demo/memory", { headers: demoMemoryHeaders() });
+    if (res.ok) demoMemory = await res.json();
+  } catch (e) { /* memory is best-effort */ }
+  return demoMemory;
+}
+async function saveDemoMemory(patch) {
+  try {
+    const res = await fetch("/api/demo/memory", {
+      method: "POST", headers: demoMemoryHeaders(),
+      body: JSON.stringify(patch || {}),
+    });
+    if (res.ok) demoMemory = await res.json();
+  } catch (e) { /* best-effort */ }
+  return demoMemory;
+}
+function renderDemoRemaining(seconds, warning) {
+  const el = $("demo-remaining");
+  if (!el || seconds === null || seconds === undefined) return;
+  const m = Math.floor(seconds / 60), sec = String(seconds % 60).padStart(2, "0");
+  el.textContent = (warning ? "⚠️ " : "") + m + ":" + sec + " free";
+  if (seconds <= 0) showDemoWall();
+}
+function showDemoWall() { $("demo-wall").classList.remove("hidden"); }
+function learnFromDemoText(text, lang) {
+  const patch = { language: lang || "en-US",
+    summary: ((demoMemory.summary || "") + " Visitor: " + text).slice(-2000) };
+  const name = text.match(/my name is ([A-Za-z][A-Za-z'-]{0,30}(?: [A-Za-z][A-Za-z'-]{0,30})?)(?: and |,|\.|$)/i);
+  if (name) patch.name = name[1].trim().replace(/[.!?]+$/, "");
+  if (/\b(i like|i love|i live|i work|i am from|i'm from|my favourite|my favorite|my job|my family|i have a|i have an)\b/i.test(text)) {
+    patch.fact = text.trim().slice(0, 300);
+  }
+  saveDemoMemory(patch);
+}
+
 const DEMO_CLONE = { name: "Maya", pitch: 1.08, speed: 0.98 };
 const DEMO_STARTERS = [
   "What was your childhood like?",
@@ -3516,8 +3577,34 @@ const DEMO_FALLBACKS = [
   "Hmm, that one is beyond my demo memories, and I'd rather say so than make something up. Try one of the starters above — or create your own clone and teach it your answers.",
 ];
 
-function demoReply(question) {
+const DEMO_I18N = {
+  hi: ["नमस्ते! मैं माया हूँ, इस डेमो के लिए एक नमूना क्लोन। मुझसे मेरे बचपन या परिवार के बारे में पूछिए।", "यह बहुत अच्छा सवाल है। डेमो में मैं कुछ नमूना यादें ही जानती हूँ। आपका असली क्लोन आपकी बचाई यादों से जवाब देगा।"],
+  te: ["నమస్తే! నేను మాయ, ఈ డెమో కోసం ఒక నమూనా క్లోన్. నా బాల్యం లేదా కుటుంబం గురించి అడగండి.", "అది మంచి ప్రశ్న. డెమోలో నాకు కొన్ని నమూనా జ్ఞాపకాలు మాత్రమే తెలుసు. మీ అసలు క్లోన్ మీరు దాచిన జ్ఞాపకాల నుండి జవాబిస్తుంది."],
+  es: ["¡Hola! Soy Maya, un clon de muestra para esta demo. Pregúntame por mi infancia o mi familia.", "Es una pregunta preciosa. Como demo solo conozco algunos recuerdos de muestra. Tu clon real respondería desde tus recuerdos guardados."],
+  fr: ["Bonjour ! Je suis Maya, un clone d'exemple pour cette démo. Demandez-moi mon enfance ou ma famille.", "C'est une belle question. En démo, je ne connais que quelques souvenirs d'exemple. Votre vrai clone répondrait depuis vos souvenirs."],
+  zh: ["你好！我是玛雅，这个演示的样本克隆。问问我的童年或家人吧。", "这是个好问题。作为演示，我只知道几个样本记忆。你的真克隆会用你保存的记忆回答。"],
+  ar: ["مرحبًا! أنا مايا، نسخة تجريبية. اسألني عن طفولتي أو عائلتي.", "سؤال جميل. كنسخة تجريبية أعرف ذكريات قليلة فقط. نسختك الحقيقية ستجيب من ذكرياتك المحفوظة."],
+  ur: ["السلام علیکم! میں مایا ہوں، اس ڈیمو کے لیے نمونہ کلون۔ میرے بچپن یا خاندان کے بارے میں پوچھیں۔", "یہ خوبصورت سوال ہے۔ ڈیمو میں میں چند نمونہ یادیں جانتی ہوں۔ آپ کا اصل کلون آپ کی محفوظ یادوں سے جواب دے گا۔"],
+  pa: ["ਸਤਿ ਸ੍ਰੀ ਅਕਾਲ! ਮੈਂ ਮਾਇਆ ਹਾਂ, ਇਸ ਡੈਮੋ ਲਈ ਨਮੂਨਾ ਕਲੋਨ। ਮੇਰੇ ਬਚਪਨ ਜਾਂ ਪਰਿਵਾਰ ਬਾਰੇ ਪੁੱਛੋ।", "ਇਹ ਸੋਹਣਾ ਸਵਾਲ ਹੈ। ਡੈਮੋ ਵਿੱਚ ਮੈਂ ਕੁਝ ਨਮੂਨਾ ਯਾਦਾਂ ਜਾਣਦੀ ਹਾਂ। ਤੁਹਾਡਾ ਅਸਲੀ ਕਲੋਨ ਤੁਹਾਡੀਆਂ ਸੰਭਾਲੀਆਂ ਯਾਦਾਂ ਤੋਂ ਜਵਾਬ ਦੇਵੇਗਾ।"],
+  ta: ["வணக்கம்! நான் மாயா, இந்த டெமோவிற்கான மாதிரி குளோன். என் குழந்தைப் பருவம் அல்லது குடும்பம் பற்றி கேளுங்கள்.", "அது அழகான கேள்வி. டெமோவில் சில மாதிரி நினைவுகள் மட்டுமே தெரியும். உங்கள் உண்மையான குளோன் உங்கள் நினைவுகளிலிருந்து பதிலளிக்கும்."],
+  bn: ["নমস্কার! আমি মায়া, এই ডেমোর নমুনা ক্লোন। আমার শৈশব বা পরিবার সম্পর্কে জিজ্ঞাসা করুন।", "এটি সুন্দর প্রশ্ন। ডেমোতে আমি কয়েকটি নমুনা স্মৃতি জানি। আপনার আসল ক্লোন আপনার সংরক্ষিত স্মৃতি থেকে উত্তর দেবে।"],
+  pt: ["Olá! Sou a Maya, um clone de exemplo desta demo. Pergunte-me sobre a minha infância ou família.", "É uma pergunta linda. Como demo só conheço algumas memórias de exemplo. O seu clone real responderia das suas memórias guardadas."],
+  de: ["Hallo! Ich bin Maya, ein Beispiel-Klon für diese Demo. Frag mich nach meiner Kindheit oder Familie.", "Das ist eine schöne Frage. Als Demo kenne ich nur wenige Beispiel-Erinnerungen. Dein echter Klon würde aus deinen gespeicherten Erinnerungen antworten."],
+};
+function demoReply(question, lang) {
+  const base = (lang || "en").split("-")[0];
+  if (DEMO_I18N[base]) {
+    const greet = /hello|hi|hey|namaste|hola|bonjour|你好|مرحب|سلام|ਸਤਿ|வணக்கம்|নমস্কার|olá|hallo|नमस्ते|నమస్తే/i.test(question);
+    return DEMO_I18N[base][greet ? 0 : 1];
+  }
   const q = " " + question.toLowerCase() + " ";
+  if (/what is my name|do you remember me|what do you remember|who am i/.test(q)) {
+    const bits = [];
+    if (demoMemory.name) bits.push("your name is " + demoMemory.name);
+    (demoMemory.facts || []).slice(-3).forEach((f) => bits.push("you told me: " + f));
+    if (bits.length) return "Of course I remember you. " + bits.join(". ") + ".";
+    return "We are just meeting, so I do not know your name yet. Tell me your name and I will remember it for next time.";
+  }
   let best = null, bestScore = 0;
   for (const memory of DEMO_MEMORIES) {
     const score = memory.keys.filter((k) => q.includes(k)).length;
@@ -3555,7 +3642,30 @@ function demoBubble(text, mine) {
   appendTranscript($("demo-messages"), li, true);
 }
 
-async function demoSpeakReply(answer, startedAt) {
+/* Maya speaks with server-generated audio (Piper base, no clone)
+   through the same WebAudio -> MediaStreamDestination -> <audio>
+   route as the clone voice: iPhone Safari drops device speech,
+   so speechSynthesis is only a labelled backup here. */
+async function fetchDemoSentence(sentence, lang) {
+  try {
+    const res = await fetch("/api/demo/voice", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: sentence, language: lang || "en-US" }),
+    });
+    if (!res.ok) return null;
+    const job = await res.json();
+    const deadline = Date.now() + 30000;
+    while (Date.now() < deadline) {
+      const audio = await fetch("/api/demo/voice-audio/" + job.key);
+      if (audio.ok) return await audio.arrayBuffer();
+      if (job.status === "failed" || job.status === "unavailable") return null;
+      await chatSleep(400);
+    }
+  } catch (e) { /* backup voice below, labelled */ }
+  return null;
+}
+
+async function demoSpeakReply(answer, startedAt, lang) {
   lastReply.demo = answer;
   setEmotion("demo", ["sad", "concerned"].includes(userEmotion.demo) ? userEmotion.demo : (emotionFor(answer) !== "neutral" ? emotionFor(answer) : userEmotion.demo));
   const token = ++demoState.speakToken;
@@ -3564,16 +3674,54 @@ async function demoSpeakReply(answer, startedAt) {
   const elapsed = Date.now() - startedAt;
   if (elapsed < pause) await chatSleep(pause - elapsed);
   if (token !== demoState.speakToken) return;
+  const sentences = splitSentences(answer);
+  let prefetched = sentences.length && voiceOn
+    ? fetchDemoSentence(sentences[0], lang).catch(() => null) : null;
   setDemoMode("speaking");
-  for (const sentence of splitSentences(answer)) {
+  for (let i = 0; i < sentences.length; i++) {
+    const sentence = sentences[i];
     if (token !== demoState.speakToken) return;
     demoBubble(sentence, false);
     $("demo-caption").textContent = sentence;
-    await speakCloneLine(sentence, DEMO_CLONE, "en-US", emotionTuning("demo"), {
-      onBlocked: () => showHearButton("demo"),
-      onStarted: () => hideHearButton("demo"),
-      onBoundary: (w) => pulseMouth("demo-avatar", w),
-    });
+    const sentEmo = emotionFor(sentence);
+    if (sentEmo !== "neutral") setEmotion("demo", sentEmo);
+    const current = prefetched;
+    prefetched = voiceOn && i + 1 < sentences.length
+      ? fetchDemoSentence(sentences[i + 1], lang).catch(() => null) : null;
+    let bytes = null;
+    const fillerTimer = setTimeout(async () => {
+      if (token !== demoState.speakToken || bytes) return;
+      setDemoMode("thinking");
+      const filler = await fetchDemoSentence("Hmm.", lang);
+      if (filler && token === demoState.speakToken && !bytes) {
+        setDemoMode("speaking");
+        await playCloneAudio(filler);
+      }
+    }, 1300);
+    try { bytes = current ? await current : null; } catch (e) { bytes = null; }
+    clearTimeout(fillerTimer);
+    if (token !== demoState.speakToken) return;
+    if (bytes && voiceOn) {
+      hideHearButton("demo");
+      setDemoMode("speaking");
+      const t0 = Date.now();
+      const mouth = setInterval(() => {
+        const pos = Math.floor((Date.now() - t0) / 1000 * 13);
+        const ch = (sentence[pos] || " ").toLowerCase();
+        $("demo-avatar").dataset.viseme = "aeiou".includes(ch) ? "open"
+          : "pbm".includes(ch) ? "closed" : "owu".includes(ch) ? "round" : "mid";
+        pulseMouth("demo-avatar", sentence.slice(pos, pos + 6) || "hello");
+      }, 90);
+      try { await playCloneAudio(bytes); } finally { clearInterval(mouth); clearMouthPulse("demo-avatar"); }
+    } else if (voiceOn) {
+      setDemoMode("speaking");
+      $("demo-status").textContent = "Speaking in backup voice…";
+      await speakCloneLine(sentence, DEMO_CLONE, "en-US", emotionTuning("demo"), {
+        onBlocked: () => showHearButton("demo"),
+        onStarted: () => hideHearButton("demo"),
+        onBoundary: (w) => pulseMouth("demo-avatar", w),
+      });
+    }
     if (token !== demoState.speakToken) return;
     await chatSleep(140);
   }
@@ -3581,6 +3729,7 @@ async function demoSpeakReply(answer, startedAt) {
 }
 
 function interruptDemo() {
+  stopCloneAudio();
   clearDemoTyping();
   clearMouthPulse("demo-avatar");
   // As in interruptChat: a tap-to-hear line can play while idle,
@@ -3601,7 +3750,22 @@ function demoSend(textOverride) {
   userEmotion.demo = emotionFor(text);
   setEmotion("demo", userEmotion.demo);
   demoBubble(text, true);
-  demoSpeakReply(demoReply(text), Date.now());
+  const picked = $("demo-language") ? $("demo-language").value : "en-US";
+  const lang = /[\u0900-\uFFFF]/.test(text) ? detectLanguage(text) : picked;
+  learnFromDemoText(text, lang);
+  setDemoMode("thinking");
+  (async () => {
+    let answer = null, answerLang = lang;
+    try {
+      const res = await fetch("/api/demo/chat", {
+        method: "POST", headers: demoMemoryHeaders(),
+        body: JSON.stringify({ question: text }),
+      });
+      if (res.status === 402) { showDemoWall(); setDemoMode("idle"); return; }
+      if (res.ok) { const out = await res.json(); answer = out.answer; answerLang = out.language || lang; renderDemoRemaining(out.seconds_remaining, out.warning); }
+    } catch (e) { /* scripted fallback below */ }
+    demoSpeakReply(answer || demoReply(text, lang), Date.now(), answerLang);
+  })();
 }
 $("demo-send").addEventListener("click", () => demoSend());
 $("demo-text").addEventListener("keydown", (ev) => { if (ev.key === "Enter") demoSend(); });
@@ -3695,7 +3859,53 @@ if (SpeechRec) {
   });
 }
 
-$("welcome-demo").addEventListener("click", () => show("demo"));
+$("welcome-demo").addEventListener("click", async () => {
+  primeSpeech(); // inside the tap: unlocks audio on iPhone Safari
+  show("demo");
+  const mem = await loadDemoMemory();
+  $("demo-memory-indicator").textContent = "Memory on";
+  if (!state.token) renderDemoRemaining(mem.guest_seconds_remaining, mem.guest_seconds_remaining <= 60);
+  if (mem.language && $("demo-language")) $("demo-language").value = mem.language;
+  saveDemoMemory({ visit: true, language: mem.language || "en-US" });
+  const fact = (mem.facts || []).slice(-1)[0];
+  const greet = mem.returning || mem.name
+    ? "Welcome back" + (mem.name ? ", " + mem.name : "") + "! It's Maya." +
+      (fact ? " Last time you told me: " + fact + "." : "") + " Ask me something."
+    : "Hello! I'm Maya, a sample clone. Ask me something.";
+  demoSpeakReply(greet, Date.now(), mem.language || "en-US");
+});
+$("demo-type").addEventListener("click", () => {
+  const panel = $("demo-composer");
+  panel.classList.toggle("hidden");
+  if (!panel.classList.contains("hidden")) $("demo-text").focus();
+});
+$("demo-more").addEventListener("click", () => {
+  const sheet = $("demo-more-sheet");
+  const opening = sheet.classList.contains("hidden");
+  sheet.classList.toggle("hidden", !opening);
+  $("demo-more").setAttribute("aria-expanded", opening ? "true" : "false");
+});
+(function () {
+  const sheet = $("demo-more-sheet");
+  if (sheet) { sheet.appendChild($("demo-forget")); sheet.appendChild($("demo-diag")); }
+})();
+$("demo-wall-signin").addEventListener("click", () => {
+  $("demo-wall").classList.add("hidden");
+  show("auth");
+  $("auth-card").classList.remove("hidden");
+  $("auth-welcome").classList.add("hidden");
+});
+$("demo-wall-close").addEventListener("click", () => $("demo-wall").classList.add("hidden"));
+$("demo-forget").addEventListener("click", async () => {
+  try {
+    await fetch("/api/demo/memory", { method: "DELETE", headers: demoMemoryHeaders() });
+  } catch (e) { /* still clear locally */ }
+  demoMemory = { name: "", language: "en-US", facts: [], summary: "", visits: 0, returning: false };
+  $("demo-caption").textContent = "Forgotten. Maya's demo memory of you is deleted.";
+  $("demo-memory-indicator").textContent = "Memory off";
+  setDemoMode("idle");
+});
+$("demo-talk").addEventListener("click", () => { const mic = $("demo-mic"); if (!mic.classList.contains("hidden")) mic.click(); else $("demo-text").focus(); });
 $("demo-back").addEventListener("click", () => show("auth"));
 $("demo-create").addEventListener("click", () => {
   show("auth");
@@ -5110,7 +5320,7 @@ $("chat-talk").addEventListener("click", () => {
 /* One tap, inside the gesture: prime, then speak the last reply. */
 $("demo-hear").addEventListener("click", () => {
   primeSpeech(); hideHearButton("demo");
-  if (lastReply.demo) speakCloneLine(lastReply.demo, DEMO_CLONE, "en-US");
+  if (lastReply.demo) demoSpeakReply(lastReply.demo, Date.now());
 });
 $("chat-hear").addEventListener("click", () => {
   primeSpeech(); hideHearButton("chat");

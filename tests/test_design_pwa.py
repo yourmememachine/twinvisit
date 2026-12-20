@@ -122,7 +122,7 @@ def test_voice_primed_in_tap_and_call_controls_present():
     # handlers prime speech synchronously, and a blocked reply
     # surfaces a one-tap hear button instead of silence.
     assert "function primeSpeech()" in JS
-    assert JS.count("primeSpeech(); // inside the tap") == 2
+    assert JS.count("primeSpeech(); // inside the tap") == 3
     assert "onBlocked" in JS and "showHearButton" in JS
     for present in ('id="demo-hear"', 'id="chat-hear"',
                     'id="demo-voice"', 'id="chat-voice"',

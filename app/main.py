@@ -2518,6 +2518,7 @@ def delete_account(
             )
             conn.execute("DELETE FROM login_challenges WHERE user_id = ?", (uid,))
             conn.execute("DELETE FROM talk_usage WHERE user_id = ?", (uid,))
+            conn.execute("DELETE FROM demo_memory WHERE owner_key = ?", (f"user:{uid}",))
             conn.execute("DELETE FROM clones WHERE user_id = ?", (uid,))
             conn.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
             conn.execute("DELETE FROM password_resets WHERE user_id = ?", (uid,))
@@ -3188,6 +3189,243 @@ def voice_audio(clone_id: int, key: str,
         headers={"X-Content-Type-Options": "nosniff",
                  "Content-Disposition": "inline",
                  "Accept-Ranges": "bytes"})
+
+
+@app.post("/api/demo/voice")
+def demo_voice(body: VoiceReplyBody, request: Request):
+    """Maya demo speaks with a server-generated base voice (no
+    clone, no account): iPhone Safari drops device speech, so the
+    demo uses the same audio-file route as the clone call."""
+    _rate("demo_voice_ip", request.client.host if request.client else "?",
+          240, 3600)
+    lang = body.language if languages.is_allowed(body.language) else "en-US"
+    return voice.request_demo_voice(body.text[:500], lang=lang)
+
+
+@app.get("/api/demo/voice-audio/{key}")
+def demo_voice_audio(key: str):
+    path = voice.voice_file(0, key)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Voice audio not ready")
+    return FileResponse(
+        path,
+        media_type={".m4a": "audio/mp4", ".mp3": "audio/mpeg"}.get(
+            path.suffix, "audio/wav"),
+        headers={"X-Content-Type-Options": "nosniff",
+                 "Content-Disposition": "inline",
+                 "Accept-Ranges": "bytes"})
+
+
+class DemoMemoryBody(BaseModel):
+    name: str = Field(default="", max_length=80)
+    language: str = Field(default="", max_length=16)
+    fact: str = Field(default="", max_length=300)
+    summary: str = Field(default="", max_length=2000)
+    visit: bool = False
+
+
+def _demo_memory_key(request: Request) -> str:
+    """Signed-in user wins; guests use a device token (hashed)."""
+    authz = request.headers.get("authorization", "")
+    if authz.startswith("Bearer "):
+        try:
+            user = auth.current_user(authz)
+            return f"user:{user['id']}"
+        except Exception:
+            pass
+    token = request.headers.get("x-demo-token", "").strip()
+    if len(token) < 16 or len(token) > 128:
+        raise HTTPException(status_code=400,
+                            detail="Demo memory needs a device token")
+    import hashlib as _hl
+    return "guest:" + _hl.sha256(token.encode()).hexdigest()
+
+
+def _demo_memory_row(key: str) -> dict:
+    conn = db.connect()
+    try:
+        row = conn.execute(
+            "SELECT * FROM demo_memory WHERE owner_key = ?", (key,)
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        return {"name": "", "language": "en-US", "facts": [],
+                "summary": "", "visits": 0, "returning": False,
+                "talk_seconds": 0, "guest_seconds_remaining": 300}
+    import json as _json
+    try:
+        facts = _json.loads(row["facts"] or "[]")
+    except ValueError:
+        facts = []
+    used = int(row["talk_seconds"] or 0) if "talk_seconds" in row.keys() else 0
+    return {"name": row["name"], "language": row["language"],
+            "facts": facts, "summary": row["summary"],
+            "visits": row["visits"], "returning": row["visits"] > 0,
+            "talk_seconds": used,
+            "guest_seconds_remaining": max(0, 300 - used)}
+
+
+def _demo_user(request: Request):
+    authz = request.headers.get("authorization", "")
+    if authz.startswith("Bearer "):
+        try:
+            return auth.current_user(authz)
+        except Exception:
+            return None
+    return None
+
+
+def _demo_debit(key: str, seconds: int) -> int:
+    conn = db.connect()
+    try:
+        conn.execute(
+            "INSERT INTO demo_memory (owner_key, talk_seconds)"
+            " VALUES (?, ?) ON CONFLICT(owner_key) DO UPDATE SET"
+            " talk_seconds = talk_seconds + excluded.talk_seconds,"
+            " updated_at = datetime('now')", (key, int(seconds)))
+        conn.commit()
+        row = conn.execute(
+            "SELECT talk_seconds FROM demo_memory WHERE owner_key = ?",
+            (key,)).fetchone()
+    finally:
+        conn.close()
+    return int(row[0]) if row else int(seconds)
+
+
+def _demo_allowance(request: Request) -> dict:
+    """Guest: 5 talk minutes per device (+ IP cap). Signed-in:
+    plan minutes, owner exempt."""
+    user = _demo_user(request)
+    if user is not None:
+        plan = billing.plan_view(user)
+        return {"user": user, "remaining": plan["talk_seconds_remaining"],
+                "exempt": plan["exempt"], "guest": False}
+    key = _demo_memory_key(request)
+    used = _demo_memory_row(key)["talk_seconds"]
+    import hashlib as _hl
+    ip = request.client.host if request.client else "?"
+    ip_key = "ip:" + _hl.sha256(ip.encode()).hexdigest()
+    ip_used = _demo_memory_row(ip_key)["talk_seconds"]
+    remaining = max(0, min(300 - used, 900 - ip_used))
+    return {"user": None, "remaining": remaining, "exempt": False,
+            "guest": True, "key": key, "ip_key": ip_key}
+
+
+@app.get("/api/demo/memory")
+def demo_memory_get(request: Request):
+    return _demo_memory_row(_demo_memory_key(request))
+
+
+@app.post("/api/demo/memory")
+def demo_memory_save(body: DemoMemoryBody, request: Request):
+    _rate("demo_memory_ip",
+          request.client.host if request.client else "?", 600, 3600)
+    key = _demo_memory_key(request)
+    import json as _json
+    cur = _demo_memory_row(key)
+    if key.startswith("user:"):
+        token = request.headers.get("x-demo-token", "").strip()
+        if 16 <= len(token) <= 128:
+            import hashlib as _hl
+            guest = _demo_memory_row(
+                "guest:" + _hl.sha256(token.encode()).hexdigest())
+            if guest["name"] or guest["facts"]:
+                cur = {**cur,
+                       "name": cur["name"] or guest["name"],
+                       "facts": list(dict.fromkeys(
+                           guest["facts"] + cur["facts"]))[-50:],
+                       "summary": cur["summary"] or guest["summary"]}
+    facts = cur["facts"]
+    fact = body.fact.strip()
+    if fact and fact not in facts:
+        facts = (facts + [fact])[-50:]
+    lang = body.language if languages.is_allowed(body.language) \
+        else cur["language"]
+    conn = db.connect()
+    try:
+        conn.execute(
+            "INSERT INTO demo_memory (owner_key, name, language, facts,"
+            " summary, visits, updated_at) VALUES (?, ?, ?, ?, ?, ?,"
+            " datetime('now')) ON CONFLICT(owner_key) DO UPDATE SET"
+            " name = excluded.name, language = excluded.language,"
+            " facts = excluded.facts, summary = excluded.summary,"
+            " visits = excluded.visits, updated_at = datetime('now')",
+            (key, body.name.strip() or cur["name"], lang,
+             _json.dumps(facts),
+             body.summary.strip()[-2000:] or cur["summary"],
+             cur["visits"] + (1 if body.visit else 0)))
+        conn.commit()
+    finally:
+        conn.close()
+    return _demo_memory_row(key)
+
+
+@app.delete("/api/demo/memory")
+def demo_memory_clear(request: Request):
+    key = _demo_memory_key(request)
+    conn = db.connect()
+    try:
+        conn.execute("DELETE FROM demo_memory WHERE owner_key = ?", (key,))
+        conn.commit()
+    finally:
+        conn.close()
+    db.checkpoint()
+    return {"ok": True, "cleared": True}
+
+
+class DemoChatBody(BaseModel):
+    question: str = Field(min_length=1, max_length=1000)
+
+
+@app.post("/api/demo/chat")
+def demo_chat(body: DemoChatBody, request: Request):
+    """Maya answers anything: same brain as the clone (any question,
+    news grounding, any language), persona Maya demo, memory-aware."""
+    _rate("demo_chat_ip",
+          request.client.host if request.client else "?", 240, 3600)
+    allow = _demo_allowance(request)
+    if not allow["exempt"] and allow["remaining"] is not None \
+            and allow["remaining"] <= 0:
+        raise HTTPException(status_code=402, detail={
+            "code": "demo_signin_required",
+            "message": "Your 5 free minutes with Maya are used up. "
+                       "Sign in free to keep talking — she will "
+                       "remember you."})
+    mem = _demo_memory_row(_demo_memory_key(request))
+    lines = []
+    if mem["name"]:
+        lines.append(f"The visitor's name is {mem['name']}.")
+    lines.extend(mem["facts"])
+    answer = None
+    source = "fallback"
+    if brain.provider() is not None:
+        answer = brain.answer("Maya", lines, body.question,
+                              summary=mem["summary"], demo=True)
+        source = "brain" if answer else source
+    if not answer and brain.is_news_question(body.question):
+        heads = brain.fetch_headlines(limit=5)
+        if heads:
+            answer = ("Here is what is happening today: " +
+                      " ".join(h.rstrip(".") + "." for h in heads[:3]))
+            source = "headlines"
+    if not answer and brain.configured():
+        answer = brain.answer("Maya", lines, body.question,
+                              summary=mem["summary"], demo=True)
+        source = "brain" if answer else source
+    seconds = billing.estimate_talk_seconds(answer or body.question)
+    remaining = allow["remaining"]
+    if allow["guest"]:
+        used = _demo_debit(allow["key"], seconds)
+        _demo_debit(allow["ip_key"], seconds)
+        remaining = max(0, 300 - used)
+    elif allow["user"] is not None and not allow["exempt"]:
+        billing.debit_talk(allow["user"]["id"], seconds)
+        remaining = billing.plan_view(allow["user"])["talk_seconds_remaining"]
+    return {"answer": answer, "language": languages.detect(body.question),
+            "source": source, "brain_configured": brain.configured(),
+            "guest": allow["guest"], "seconds_remaining": remaining,
+            "warning": bool(remaining is not None and 0 < remaining <= 60)}
 
 
 # ---------- talk lines ----------

@@ -120,6 +120,14 @@ def target_se(sample_path: str):
 def synth(text: str, lang: str, sample_path: str, out_path: str) -> dict:
     started = time.time()
     base, voice = piper_voice(lang)
+    if not sample_path:
+        # Demo voice: Piper base only, no clone conversion.
+        with wave.open(out_path, "wb") as wf:
+            voice.synthesize_wav(text, wf)
+        import soundfile as sf
+        info = sf.info(out_path)
+        return {"ok": True, "seconds": round(time.time() - started, 2),
+                "duration": round(info.duration, 2), "lang": base}
     tmp = out_path + ".base.wav"
     with wave.open(tmp, "wb") as wf:
         voice.synthesize_wav(text, wf)
@@ -164,7 +172,7 @@ def main() -> None:
         try:
             req = json.loads(line)
             out = synth(req["text"], req.get("lang", "en-US"),
-                        req["sample_path"], req["out_path"])
+                        req.get("sample_path") or "", req["out_path"])
         except Exception as exc:
             out = {"ok": False, "error": type(exc).__name__}
         print(json.dumps(out), flush=True)

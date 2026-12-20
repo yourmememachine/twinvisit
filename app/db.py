@@ -308,6 +308,18 @@ CREATE TABLE IF NOT EXISTS talk_usage (
     PRIMARY KEY (user_id, day)
 );
 -- Payment webhook events already applied (idempotency ledger).
+-- Maya demo memory: per signed-in user or per guest device token
+-- (hashed). Deletable by the visitor; never sold, never training.
+CREATE TABLE IF NOT EXISTS demo_memory (
+    owner_key TEXT PRIMARY KEY,
+    name TEXT NOT NULL DEFAULT '',
+    language TEXT NOT NULL DEFAULT 'en-US',
+    facts TEXT NOT NULL DEFAULT '[]',
+    summary TEXT NOT NULL DEFAULT '',
+    visits INTEGER NOT NULL DEFAULT 0,
+    talk_seconds INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 CREATE TABLE IF NOT EXISTS billing_events (
     id TEXT PRIMARY KEY,
     type TEXT NOT NULL DEFAULT '',
@@ -364,6 +376,7 @@ _MIGRATIONS = {
     # and then covered by a unique index, so a pair of accounts
     # can only ever have one connection row between them.
     "connections": {"pair_low": "INTEGER", "pair_high": "INTEGER"},
+    "demo_memory": {"talk_seconds": "INTEGER NOT NULL DEFAULT 0"},
 }
 
 

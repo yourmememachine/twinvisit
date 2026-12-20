@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TwinVisit">
-<link rel="stylesheet" href="/style.css?v=28">
+<link rel="stylesheet" href="/style.css?v=29">
 <link rel="preload" as="image" href="/avatar/maya.webp">
 <link rel="preload" as="image" href="/avatar/clone.webp">
 </head>
@@ -178,33 +178,51 @@
     <h1>Meet Maya</h1>
     <p class="demo-label">Demo — a sample clone, not a real person</p>
     <div class="talk-stage" id="demo-stage" role="button" aria-label="Maya, the demo clone. Tap to interrupt while she is speaking.">
-      <span class="stage-name">Maya · Demo</span><span class="call-timer hidden" id="demo-timer" aria-hidden="true">00:00</span><span class="emo-label hidden" id="demo-emo"></span>
+      <div class="demo-topbar"><span class="demo-pill">MAYA · DEMO</span><span id="demo-memory-indicator" class="demo-pill ghost">Memory on</span><span id="demo-remaining" class="demo-pill ghost">5:00 free</span><select id="demo-language" aria-label="Maya language"><option value="en-US">English</option><option value="hi-IN">हिन्दी</option><option value="te-IN">తెలుగు</option><option value="es-ES">Español</option><option value="fr-FR">Français</option><option value="zh-CN">中文</option></select><button id="demo-more" class="demo-pill btnlike" aria-expanded="false">More</button></div>
+      <span class="stage-name">Maya</span><span class="call-timer hidden" id="demo-timer" aria-hidden="true">00:00</span><span class="emo-label hidden" id="demo-emo"></span>
       <video id="demo-camera" class="chat-camera hidden" autoplay playsinline muted></video>
       <div class="talk-avatar" data-character="maya" id="demo-avatar" aria-hidden="true"><img class="face face-base" src="/avatar/maya.webp" alt="" draggable="false"><img class="face face-smile" src="/avatar/maya-smile.webp" alt="" draggable="false"><img class="face face-talk" src="/avatar/maya-talk.webp" alt="" draggable="false"><img class="face face-laugh" src="/avatar/maya-laugh.webp" alt="" draggable="false"><img class="face face-concern" src="/avatar/maya-concern.webp" alt="" draggable="false"><img class="face face-blink" src="/avatar/maya-blink.webp" alt="" draggable="false"></div>
       <div class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></div>
       <p id="demo-caption" class="talk-caption">Hello! I'm Maya, a sample clone. Ask me something.</p>
       <p id="demo-hint" class="chat-hint hidden">Tap to interrupt</p>
+      <p class="demo-helper">Ask anything — news, advice, any language. Demo clone, not a real person.</p>
       <p id="demo-status" class="chat-status" aria-live="polite">Here with you</p>
+      <p id="demo-diag" class="chat-diag" aria-hidden="true"></p>
       <span class="watermark">TwinVisit</span>
     </div>
     <div class="chat-scroll" id="demo-scroll">
-    <p class="fine">This is a demo with a made-up person — nothing you type here is saved or sent anywhere. In the real app, this would be your own clone, made by you, only for people you choose. Maya speaks with a device voice — tap Voice to mute her — and your camera is off unless you turn it on.</p>
+    <p class="fine">This is a demo with a made-up person — Maya remembers only what you share here (name, language, facts) so she can greet you next visit — deletable any time with Forget me, never sold. In the real app, this would be your own clone, made by you, only for people you choose. Maya speaks with a device voice — tap Voice to mute her — and your camera is off unless you turn it on.</p>
     <div id="demo-starters" class="chat-starters" aria-label="Ways to start"></div>
     <ul id="demo-messages" class="list chat-list"></ul>
-    <button id="demo-create" class="btn primary wide big">Create my Twin</button>
     <p class="fine center">Demo — a sample clone, not a real person. Your own clone takes about a minute to make.</p>
     </div>
-    <div class="call-controls" role="group" aria-label="Call controls">
+    <button id="demo-create" class="btn primary">Create my Twin</button>
+    <button id="demo-forget" class="btn small ghost">Forget me</button>
+    <div id="demo-more-sheet" class="more-sheet hidden">
+      <div class="more-grid">
       <button id="demo-mute" class="call-btn" aria-pressed="false"><span class="call-ico">🎤</span><span>Mute</span></button>
       <button id="demo-voice" class="call-btn" aria-pressed="true"><span class="call-ico">🔊</span><span>Voice on</span></button>
       <button id="demo-camera-toggle" class="call-btn" aria-pressed="false"><span class="call-ico">📷</span><span>Camera</span></button>
-      <button id="demo-back" class="call-btn end"><span class="call-ico">📞</span><span>End call</span></button>
+      </div>
+    </div>
+    <div class="call-controls" role="group" aria-label="Call controls">
+      <button id="demo-talk" class="call-btn talk-big"><span class="call-ico">🎤</span><span>Talk</span></button>
+      <button id="demo-type" class="call-btn"><span class="call-ico">⌨️</span><span>Type</span></button>
+      <button id="demo-back" class="call-btn end"><span class="call-ico">📞</span><span>End</span></button>
     </div>
     <button id="demo-hear" class="btn primary wide hidden">🔊 Tap to hear Maya's voice</button>
-    <div class="row chat-input-row">
+    <div class="row chat-input-row hidden" id="demo-composer">
       <input id="demo-text" type="text" placeholder="Talk to Maya…" maxlength="500" aria-label="Message to Maya, the demo clone">
       <button id="demo-mic" class="btn hidden" aria-label="Speak instead of typing">🎤</button>
       <button id="demo-send" class="btn primary">Send</button>
+    </div>
+      <div id="demo-wall" class="demo-wall hidden" role="dialog" aria-label="Sign in to keep talking with Maya">
+      <div class="demo-wall-card">
+        <h2>Keep talking with Maya</h2>
+        <p>Your 5 free minutes are used up. Sign in free with a 5-digit email code to continue — Maya will remember you.</p>
+        <button id="demo-wall-signin" class="btn primary wide big">Sign in free</button>
+        <button id="demo-wall-close" class="btn ghost wide">Not now</button>
+      </div>
     </div>
   </section>
 
@@ -914,6 +932,6 @@
 </nav>
 
 <script src="/vendor/mediapipe-pose/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk"></script>
-<script src="/app.js?v=28"></script>
+<script src="/app.js?v=29"></script>
 </body>
 </html>

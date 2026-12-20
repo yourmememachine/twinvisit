@@ -895,9 +895,9 @@ body.clone-fullscreen #chat-stage{height:calc(100dvh - var(--kb,0px));min-height
 body.clone-fullscreen #view-chat .chat-input-row{bottom:calc(10px + var(--kb,0px) + var(--safe-bottom,0px))}
 body.clone-fullscreen #view-chat .call-controls{bottom:calc(92px + var(--kb,0px) + var(--safe-bottom,0px))}
 body.clone-fullscreen #chat-hear{bottom:calc(172px + var(--kb,0px) + var(--safe-bottom,0px))}
-body.clone-fullscreen #chat-caption{bottom:calc(252px + var(--kb,0px) + var(--safe-bottom,0px))}
-body.clone-fullscreen #chat-status{bottom:calc(224px + var(--kb,0px) + var(--safe-bottom,0px))}
-body.clone-fullscreen #chat-stage .watermark{bottom:calc(224px + var(--kb,0px) + var(--safe-bottom,0px))}
+body.clone-fullscreen #chat-caption{bottom:calc(252px + var(--safe-bottom,0px))}
+body.clone-fullscreen #chat-status{bottom:calc(224px + var(--safe-bottom,0px))}
+body.clone-fullscreen #chat-stage .watermark{bottom:calc(224px + var(--safe-bottom,0px))}
 body.kb-open #bottom-nav{display:none !important}
 
 .chat-diag { position:absolute; left:16px; bottom:36px; z-index:3; margin:0;
@@ -1000,3 +1000,133 @@ body.clone-fullscreen #chat-test-sound { position: static; width: auto; }
 @media (max-width: 760px) { .pricing-grid.three { grid-template-columns: 1fr; } }
 .price-card .plan-buy { margin-top: 10px; }
 .plan-line.warning { background: rgba(209,127,120,.25); border: 1.5px solid rgba(209,127,120,.8); }
+
+/* Demo Maya: same full-screen call layout as Talk. Face edge-to-edge
+   cover (no side pillars), overlays only, composer/controls/caption
+   ride above the iOS keyboard via --kb (visualViewport inset). */
+.brand-logo { width: 44px; height: 44px; object-fit: cover; object-position: 55% 38%; }
+body.demo-fullscreen header, body.demo-fullscreen #bottom-nav { display: none !important; }
+body.demo-fullscreen #view-demo h1 { display: none; }
+body.demo-fullscreen #view-demo .chat-scroll { display: none; }
+body.demo-fullscreen #demo-stage {
+  position: fixed; inset: 0; z-index: 5; width: 100vw;
+  height: calc(100dvh - var(--kb, 0px)); min-height: calc(100dvh - var(--kb, 0px));
+  margin: 0; padding: 0; border: none; border-radius: 0;
+}
+body.demo-fullscreen #demo-avatar {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  aspect-ratio: auto; margin: 0; border: none; border-radius: 0; box-shadow: none;
+}
+body.demo-fullscreen #demo-avatar .face { object-fit: cover; object-position: center 18%; }
+body.demo-fullscreen #demo-stage .stage-name { top: calc(14px + var(--safe-top, 0px)); font-size: 15px; padding: 7px 14px; }
+body.demo-fullscreen #view-demo .demo-label {
+  position: fixed; z-index: 10; left: 16px; margin: 0;
+  top: calc(58px + var(--safe-top, 0px)); font-size: 12px; padding: 5px 12px;
+}
+body.demo-fullscreen #demo-create {
+  position: fixed; z-index: 10; right: 16px; width: auto; min-height: 48px;
+  top: calc(14px + var(--safe-top, 0px)); padding: 10px 16px; border-radius: 999px;
+}
+body.demo-fullscreen #demo-camera { top: calc(110px + var(--safe-top, 0px)); width: 92px; }
+body.demo-fullscreen #demo-caption {
+  position: absolute; left: 16px; right: 16px; z-index: 3; max-width: none;
+  bottom: calc(252px + var(--safe-bottom, 0px));
+  max-height: 96px; overflow: hidden;
+  background: rgba(16, 47, 48, .55); border-radius: 14px; padding: 8px 12px;
+}
+body.demo-fullscreen #demo-status {
+  left: 16px; right: auto; max-width: 62vw; white-space: normal; text-align: left;
+  bottom: calc(224px + var(--safe-bottom, 0px)); z-index: 3;
+  background: rgba(16, 47, 48, .55); border-radius: 12px; padding: 4px 10px;
+}
+body.demo-fullscreen #demo-stage .watermark {
+  bottom: calc(224px + var(--safe-bottom, 0px)); right: 16px; z-index: 3;
+}
+body.demo-fullscreen #demo-hint {
+  position: absolute; left: 0; right: 0; z-index: 3;
+  bottom: calc(348px + var(--safe-bottom, 0px));
+}
+body.demo-fullscreen #view-demo .call-controls {
+  position: fixed; left: 12px; right: 12px; z-index: 10; gap: 8px; padding: 0;
+  bottom: calc(92px + var(--kb, 0px) + var(--safe-bottom, 0px));
+}
+body.demo-fullscreen #view-demo .call-controls .call-btn { flex: 1; width: auto; min-height: 68px; }
+body.demo-fullscreen #demo-talk { flex: 1.4; font-size: 15px; background: var(--gold); color: #102F30; border-color: var(--gold); }
+body.demo-fullscreen #demo-hear {
+  position: fixed; left: 16px; right: 16px; z-index: 10; width: auto; margin: 0;
+  bottom: calc(172px + var(--kb, 0px) + var(--safe-bottom, 0px));
+}
+body.demo-fullscreen #view-demo .chat-input-row {
+  position: fixed; left: 12px; right: 12px; z-index: 10; margin: 0;
+  bottom: calc(10px + var(--kb, 0px) + var(--safe-bottom, 0px));
+}
+
+body.demo-fullscreen #demo-diag { left: 16px; bottom: calc(196px + var(--safe-bottom, 0px)); z-index: 3; }
+
+/* Maya expressive talking: expression frames crossfade by emotion,
+   mouth follows her real server-voice level (--mouth-level from the
+   analyser) + viseme class, head sway + blink while speaking. */
+body.demo-fullscreen #demo-stage.speaking #demo-avatar { animation: mayaSway 2.6s ease-in-out infinite alternate; }
+@keyframes mayaSway { from { transform: rotate(-.5deg) translateY(0) scale(1.01); } to { transform: rotate(.5deg) translateY(-4px) scale(1.025); } }
+body.demo-fullscreen #demo-stage.listening #demo-avatar { animation: nod 1.15s ease-in-out infinite; }
+body.demo-fullscreen #demo-stage.thinking #demo-avatar { animation: think-gaze 2.6s ease-in-out infinite; }
+body.demo-fullscreen #demo-avatar .face-talk {
+  opacity: calc(var(--mouth-level, 0) * 1.6);
+  transform-origin: 50% 62%;
+  transform: scaleY(calc(1 + var(--mouth-level, 0) * .035));
+}
+body.demo-fullscreen #demo-avatar[data-viseme="open"] .face-talk { transform: scaleY(calc(1.02 + var(--mouth-level, 0) * .05)); }
+body.demo-fullscreen #demo-avatar[data-viseme="closed"] .face-talk { opacity: 0; }
+body.demo-fullscreen #demo-avatar[data-viseme="round"] .face-talk { transform: scale(calc(.995 + var(--mouth-level, 0) * .01), calc(1.01 + var(--mouth-level, 0) * .03)); }
+#demo-stage.emo-surprised .face-talk { opacity: .85; }
+#demo-stage.emo-surprised #demo-avatar { animation: react-bounce .55s ease-in-out 2; }
+body.demo-fullscreen #demo-forget {
+  position: fixed; z-index: 10; left: 16px; width: auto; min-height: 40px;
+  top: calc(94px + var(--safe-top, 0px)); padding: 6px 14px; border-radius: 999px;
+  background: rgba(16,47,48,.55); color: var(--ivory);
+}
+
+/* Maya redesign: gradient overlays, top bar, glass caption, 3 controls */
+body.demo-fullscreen #demo-stage::before, body.demo-fullscreen #demo-stage::after {
+  content: ""; position: absolute; left: 0; right: 0; z-index: 2; pointer-events: none;
+}
+body.demo-fullscreen #demo-stage::before { top: 0; height: 180px;
+  background: linear-gradient(to bottom, rgba(10,34,35,.72), transparent); }
+body.demo-fullscreen #demo-stage::after { bottom: 0; height: 320px;
+  background: linear-gradient(to top, rgba(10,34,35,.82), transparent); }
+body.demo-fullscreen #demo-avatar .face { object-position: center 38%; }
+.demo-topbar { position: absolute; z-index: 6; left: 12px; right: 12px;
+  top: calc(12px + var(--safe-top, 0px)); display: flex; gap: 8px; align-items: center; }
+.demo-pill { background: rgba(16,47,48,.72); color: var(--ivory); border: 1px solid rgba(217,184,117,.55);
+  border-radius: 999px; padding: 7px 12px; font-size: 12px; font-weight: 800; letter-spacing: .06em;
+  backdrop-filter: blur(10px); }
+.demo-pill.ghost { font-weight: 600; letter-spacing: 0; }
+.demo-topbar select { margin-left: auto; width: auto; min-height: 36px; padding: 6px 10px;
+  border-radius: 999px; background: rgba(16,47,48,.72); color: var(--ivory); font-size: 14px; }
+.demo-topbar .btnlike { cursor: pointer; font-family: var(--font-ui); }
+body.demo-fullscreen #demo-stage .stage-name { top: calc(58px + var(--safe-top, 0px)); font-size: 26px;
+  font-family: var(--font-serif); background: none; padding: 0; }
+body.demo-fullscreen #view-demo .demo-label { top: calc(96px + var(--safe-top, 0px)); }
+body.demo-fullscreen #demo-create { top: calc(58px + var(--safe-top, 0px)); }
+body.demo-fullscreen #demo-caption { background: rgba(16,47,48,.58); backdrop-filter: blur(14px);
+  border: 1px solid rgba(244,239,229,.18); border-radius: 20px; padding: 14px 16px; font-size: 17px; }
+.demo-helper { position: absolute; z-index: 3; left: 16px; right: 16px; margin: 0; text-align: center;
+  color: rgba(244,239,229,.85); font-size: 13px;
+  bottom: calc(172px + var(--safe-bottom, 0px)); }
+body.demo-fullscreen #demo-diag { position: static; margin-top: 8px; }
+body.demo-fullscreen #demo-forget { position: static; margin-top: 10px; }
+body.demo-fullscreen #demo-more-sheet { position: fixed; left: 12px; right: 12px; z-index: 11;
+  bottom: calc(168px + var(--kb, 0px) + var(--safe-bottom, 0px)); margin: 0; }
+body.demo-fullscreen #view-demo .call-controls { bottom: calc(24px + var(--kb, 0px) + var(--safe-bottom, 0px)); }
+body.demo-fullscreen #view-demo .chat-input-row { bottom: calc(104px + var(--kb, 0px) + var(--safe-bottom, 0px)); }
+body.demo-fullscreen #demo-caption { bottom: calc(252px + var(--safe-bottom, 0px)); }
+.demo-wall { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;
+  background: rgba(10,34,35,.72); backdrop-filter: blur(8px); padding: 20px; }
+.demo-wall.hidden { display: none; }
+.demo-wall-card { background: var(--card); border: 1px solid rgba(217,184,117,.6); border-radius: 26px;
+  padding: 28px 24px; max-width: 380px; text-align: center; box-shadow: var(--shadow-card); }
+.demo-wall-card h2 { margin: 0 0 10px; }
+.demo-wall-card .btn { margin-top: 12px; }
+.demo-topbar { flex-wrap: nowrap; }
+.demo-pill { white-space: nowrap; font-size: 11px; padding: 7px 9px; }
+.demo-topbar select { max-width: 96px; font-size: 13px; padding: 6px 6px; }
