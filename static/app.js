@@ -1181,7 +1181,19 @@ let speechPrimed = false;
 let audioCtx = null;
 let unlockedAudio = null; // one <audio> unlocked inside a tap, reused
 const lastReply = { demo: "", chat: "" };
-const SILENT_WAV = "data:audio/mpeg;base64,//uQxAAAAAAAAAAAAAAAAAAAAAAAWGluZwAAAA8AAAACAAACcQCAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg12239";
+/* Silent unlock clip as a blob: URL — the page CSP allows
+   media-src blob: but blocks data:, so a data: clip never plays
+   and the element never unlocks on iPhone Safari. */
+let silentClipUrl = null;
+function silentClip() {
+  if (silentClipUrl) return silentClipUrl;
+  const b64 = "//uQxAAAAAAAAAAAAAAAAAAAAAAAWGluZwAAAA8AAAACAAACcQCAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg12239";
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  silentClipUrl = URL.createObjectURL(new Blob([bytes], { type: "audio/mpeg" }));
+  return silentClipUrl;
+}
 function primeSpeech() {
   if (!voiceOn) return;
   /* WebAudio unlock: resume + one silent buffer inside the tap. */
@@ -1199,9 +1211,22 @@ function primeSpeech() {
   /* Reusable <audio> unlock for cloned-voice playback: iOS only
      lets an element play later if it first played in a gesture. */
   try {
-    if (!unlockedAudio) { unlockedAudio = new Audio(); unlockedAudio.preload = "auto"; }
-    if (unlockedAudio.paused && !chatState.cloneAudio) {
-      unlockedAudio.src = SILENT_WAV;
+    if (!unlockedAudio) {
+      unlockedAudio = new Audio();
+      unlockedAudio.preload = "auto";
+      unlockedAudio.playsInline = true;
+    }
+    unlockedAudio.muted = false;
+    unlockedAudio.volume = 1;
+    /* Re-unlock on every tap while paused — even if a blocked
+       reply left this element tracked as cloneAudio. */
+    if (unlockedAudio.paused) {
+      if (chatState.cloneAudio === unlockedAudio) {
+        chatState.cloneAudio = null;
+        chatState.cloneAudioUrl = null;
+        chatState.cloneAudioResolve = null;
+      }
+      unlockedAudio.src = silentClip();
       const p = unlockedAudio.play();
       if (p && p.catch) p.catch(() => {});
     }
@@ -1601,8 +1626,7 @@ function stopCloneAudio() {
     audio.onended = null;
     audio.onerror = null;
     try { audio.pause(); } catch (e) { /* already stopped */ }
-    audio.removeAttribute("src");
-    try { audio.load(); } catch (e) { /* nothing loaded */ }
+    audio.removeAttribute("src"); // no load(): it can re-lock on iOS
   }
   if (url) URL.revokeObjectURL(url);
   stopAmplitudeMouth();
@@ -1638,8 +1662,30 @@ function playCloneAudio(url) {
     chatState.cloneAudioResolve = done;
     audio.onended = done;
     audio.onerror = done;
+    audio.muted = false;
+    audio.volume = 1;
     startAmplitudeMouth(audio);
-    audio.play().catch(done);
+    const played = audio.play();
+    if (played && played.catch) played.catch(() => {
+      /* iOS refused outside a tap: keep the audio and offer a
+         one-tap hear button instead of silent failure. */
+      if (chatState.cloneAudio === audio) {
+        chatState.cloneAudio = null;
+        chatState.cloneAudioUrl = null;
+        chatState.cloneAudioResolve = null;
+      }
+      settled = true;
+      const btn = $("chat-hear");
+      if (btn && !btn.dataset.cloneVoiceUrl) {
+        btn.dataset.cloneVoiceUrl = url;
+        btn.textContent = "\u{1F50A} Tap to hear your clone's voice";
+        btn.classList.remove("hidden", "hear-ready");
+        setChatMode("idle", "Tap to hear your clone's voice");
+      } else {
+        URL.revokeObjectURL(url);
+      }
+      resolve();
+    });
   });
 }
 
@@ -1650,6 +1696,10 @@ let amplitudeRaf = null;
 let analyserNode = null;
 function startAmplitudeMouth(audio) {
   stopAmplitudeMouth();
+  /* Routing the element through WebAudio on iPhone Safari can
+     mute it entirely when the context suspends; mouth pulse
+     there is driven by the speaking state instead. */
+  if (/iPhone|iPad|iPod/.test(navigator.userAgent)) return;
   try {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
@@ -1974,15 +2024,18 @@ async function chatSpeakReply(answer, clone, language, startedAt) {
   clearVoiceNotePoll();
   clearHearVoiceNote();
   setChatMode("thinking");
+  /* Request the cloned voice at once, before the human pause:
+     a stray stage tap during the pause must never stop the
+     voice request from firing. */
+  const sentences = splitSentences(answer);
+  let prefetched = clone.has_voice_sample && sentences.length
+    ? fetchClonedSentence(sentences[0], clone, language).catch(() => null)
+    : null;
   const elapsed = Date.now() - startedAt;
   const pause = 400 + Math.random() * 300; // 400–700ms, like a person
   if (elapsed < pause) await chatSleep(pause - elapsed);
   if (token !== chatState.speakToken) return;
   setChatMode("speaking");
-  const sentences = splitSentences(answer);
-  let prefetched = clone.has_voice_sample && sentences.length
-    ? fetchClonedSentence(sentences[0], clone, language).catch(() => null)
-    : null;
   for (let i = 0; i < sentences.length; i++) {
     const sentence = sentences[i];
     if (token !== chatState.speakToken) return;
@@ -2025,7 +2078,12 @@ async function chatSpeakReply(answer, clone, language, startedAt) {
    polls are torn down even when idle — a hear-note can be
    playing or pending then — but only a speaking/thinking reply
    is "interrupted" into listening mode. */
-function interruptChat(clearHearNote) {
+function interruptChat(clearHearNote, force) {
+  /* A tap while thinking must not kill the reply before its
+     voice request fires (ghost tap after Send on iPhone).
+     Only a speaking reply is interrupted by a stage tap;
+     clearHearNote (end/leave/new talk) forces a full stop. */
+  if (chatState.mode === "thinking" && !clearHearNote && !force) return false;
   const wasSpeaking =
     chatState.mode === "speaking" || chatState.mode === "thinking";
   clearVoiceNotePoll();
@@ -2237,7 +2295,7 @@ if (SpeechRec) {
   $("chat-mic").classList.remove("hidden");
   $("chat-mic").addEventListener("click", () => {
     if (micMuted) return; // disabled button is UI; this is the guard
-    interruptChat();
+    interruptChat(false, true);
     if (chatState.recognition) { chatState.recognition.stop(); return; }
     const rec = new SpeechRec();
     chatState.recognition = rec;

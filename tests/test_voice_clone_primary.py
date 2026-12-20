@@ -67,3 +67,42 @@ def test_ios_unlock_robust():
 def test_status_line_never_silent():
     assert 'speaking: "Speaking…"' in APP_JS
     assert "Your cloned voice is preparing" not in APP_JS
+
+
+def test_ios_unlock_clip_is_csp_safe_blob():
+    # CSP media-src allows blob: but blocks data: — a data: unlock
+    # clip never plays on iPhone Safari, so the element never
+    # unlocks and the cloned voice is silently refused later.
+    assert "data:audio" not in APP_JS
+    assert "silentClip()" in APP_JS
+    assert "URL.createObjectURL(new Blob" in APP_JS
+
+
+def test_voice_request_fires_before_thinking_pause():
+    speak = APP_JS.split("async function chatSpeakReply")[1] \
+        .split("function interruptChat")[0]
+    assert speak.index("fetchClonedSentence(sentences[0]") < \
+        speak.index("await chatSleep(pause - elapsed)")
+
+
+def test_stage_tap_while_thinking_cannot_kill_reply():
+    interrupt = APP_JS.split("function interruptChat")[1] \
+        .split("async function resumeTalk")[0]
+    assert 'chatState.mode === "thinking"' in interrupt
+    assert "interruptChat(false, true)" in APP_JS  # mic forces
+
+
+def test_play_rejection_offers_tap_to_hear():
+    play = APP_JS.split("function playCloneAudio")[1] \
+        .split("/* Mouth sync")[0]
+    assert "played.catch" in play
+    assert "Tap to hear your clone's voice" in play
+    assert "audio.load()" not in play
+
+
+def test_no_webaudio_routing_on_ios():
+    mouth = APP_JS.split("function startAmplitudeMouth")[1] \
+        .split("function stopAmplitudeMouth")[0]
+    assert "iPhone|iPad|iPod" in mouth
+    assert mouth.index("iPhone|iPad|iPod") < \
+        mouth.index("createMediaElementSource")
