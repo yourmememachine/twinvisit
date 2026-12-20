@@ -182,3 +182,28 @@ def test_brain_rotates_providers_at_cap(monkeypatch):
                         lambda s, q: (_ for _ in ()).throw(RuntimeError("429")))
     monkeypatch.setattr(brain, "_ask_groq", lambda s, q: "Groq answer.")
     assert brain.answer("Me", [], "Why is the sky blue?") == "Groq answer."
+
+
+def test_voice_audio_range_request(client, auth, monkeypatch):
+    """iOS Safari probes media with Range; route must answer 206
+    with Content-Range/Accept-Ranges (FileResponse range support)."""
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "test-key")
+    monkeypatch.setenv("TWINVISIT_ELEVENLABS_VOICE_ID", "voice123")
+    monkeypatch.setattr(voice, "_synth_elevenlabs", lambda text: b"MP3DATA")
+    clone = _clone(client, auth)
+    r = client.post(f"/api/clones/{clone['id']}/voice-reply",
+                    json={"text": "Range check."}, headers=auth)
+    key = r.json()["key"]
+    for _ in range(50):
+        got = client.get(
+            f"/api/clones/{clone['id']}/voice-audio/{key}", headers=auth)
+        if got.status_code == 200:
+            break
+    assert got.status_code == 200
+    assert got.headers.get("accept-ranges") == "bytes"
+    part = client.get(
+        f"/api/clones/{clone['id']}/voice-audio/{key}",
+        headers={**auth, "Range": "bytes=0-3"})
+    assert part.status_code == 206, part.text
+    assert part.content == b"MP3D"
+    assert part.headers["content-range"] == "bytes 0-3/7"

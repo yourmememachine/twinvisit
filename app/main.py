@@ -3055,7 +3055,8 @@ def voice_audio(clone_id: int, key: str,
         media_type={".m4a": "audio/mp4", ".mp3": "audio/mpeg"}.get(
             path.suffix, "audio/wav"),
         headers={"X-Content-Type-Options": "nosniff",
-                 "Content-Disposition": "inline"})
+                 "Content-Disposition": "inline",
+                 "Accept-Ranges": "bytes"})
 
 
 # ---------- talk lines ----------

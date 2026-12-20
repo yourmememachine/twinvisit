@@ -1610,9 +1610,11 @@ const chatState = {
   recognition: null,
   cloneAudio: null, // the cloned-voice <audio> now playing, if any
   cloneAudioUrl: null, // its blob URL, revoked when it stops
+  cloneSource: null, // WebAudio BufferSource now playing, if any
   cloneAudioResolve: null, // settles the play promise on interrupt
   voiceNoteTimer: null, // the one pending voice-note poll, if any
 };
+let hearVoiceBytes = null; // cloned audio waiting on the hear button
 let chatTypingTimer = null; // single-instance; cleared on send/end/leave
 function clearChatTyping() {
   if (chatTypingTimer) { clearTimeout(chatTypingTimer); chatTypingTimer = null; }
@@ -1624,6 +1626,12 @@ function clearChatTyping() {
    for audio nobody can hear any more. The blob URL is revoked
    and the element emptied so nothing keeps playing or leaks. */
 function stopCloneAudio() {
+  const source = chatState.cloneSource;
+  chatState.cloneSource = null;
+  if (source) {
+    source.onended = null;
+    try { source.stop(); } catch (e) { /* already ended */ }
+  }
   const audio = chatState.cloneAudio;
   const url = chatState.cloneAudioUrl;
   const resolve = chatState.cloneAudioResolve;
@@ -1645,11 +1653,51 @@ function stopCloneAudio() {
    interrupt, a new reply, leaving the view or voice-off can stop
    it. The URL is revoked when the sound ends, errors or is
    stopped — ownership of the URL passes to this function. */
-function playCloneAudio(url) {
+/* Play one cloned-voice reply. Primary path is WebAudio:
+   the reply bytes are decoded and played through a BufferSource
+   on the context unlocked inside the tap — iOS Safari allows
+   this after an async gap where element play() is refused.
+   Blob-element playback is the fallback, and a refused play
+   keeps the bytes on the tap-to-hear button, never silence. */
+async function playCloneAudio(bytes) {
   stopCloneAudio();
-  return new Promise((resolve) => {
-    /* Reuse the tap-unlocked element: a fresh Audio() created
-       after an async gap is exactly what iOS refuses to play. */
+  if (!bytes) return;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) throw new Error("no-webaudio");
+    if (!audioCtx) audioCtx = new AC();
+    if (audioCtx.state === "suspended") await audioCtx.resume();
+    if (audioCtx.state !== "running") throw new Error("ctx-" + audioCtx.state);
+    const buffer = await audioCtx.decodeAudioData(bytes.slice(0));
+    await new Promise((resolve) => {
+      const source = audioCtx.createBufferSource();
+      source.buffer = buffer;
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 512;
+      source.connect(analyser);
+      analyser.connect(audioCtx.destination);
+      chatState.cloneSource = source;
+      chatState.cloneAudioResolve = resolve;
+      source.onended = () => {
+        setDiag("audio: finished (webaudio)");
+        if (chatState.cloneSource === source) {
+          chatState.cloneSource = null;
+          chatState.cloneAudioResolve = null;
+        }
+        stopAmplitudeMouth();
+        resolve();
+      };
+      startAmplitudeMouth(analyser);
+      source.start(0);
+      setDiag("audio: playing (webaudio)");
+    });
+    return;
+  } catch (e) {
+    setDiag("webaudio: " + (e && e.name || e) + " — element fallback");
+  }
+  /* Blob element fallback through the tap-unlocked element. */
+  const url = URL.createObjectURL(new Blob([bytes], { type: "audio/mp4" }));
+  await new Promise((resolve) => {
     const audio = unlockedAudio || new Audio();
     unlockedAudio = audio;
     audio.src = url;
@@ -1676,30 +1724,25 @@ function playCloneAudio(url) {
     };
     audio.muted = false;
     audio.volume = 1;
-    startAmplitudeMouth(audio);
     const played = audio.play();
     if (played && played.then) played.then(
-      () => setDiag("audio: play() accepted"),
-      () => {});
+      () => setDiag("audio: play() accepted"), () => {});
     if (played && played.catch) played.catch((err) => {
       setDiag("play error: " + (err && err.name || err) +
         " — tap Test sound / hear button");
-      /* iOS refused outside a tap: keep the audio and offer a
-         one-tap hear button instead of silent failure. */
       if (chatState.cloneAudio === audio) {
         chatState.cloneAudio = null;
         chatState.cloneAudioUrl = null;
         chatState.cloneAudioResolve = null;
       }
       settled = true;
+      URL.revokeObjectURL(url);
       const btn = $("chat-hear");
-      if (btn && !btn.dataset.cloneVoiceUrl) {
-        btn.dataset.cloneVoiceUrl = url;
+      if (btn && !hearVoiceBytes) {
+        hearVoiceBytes = bytes;
         btn.textContent = "\u{1F50A} Tap to hear your clone's voice";
         btn.classList.remove("hidden", "hear-ready");
         setChatMode("idle", "Tap to hear your clone's voice");
-      } else {
-        URL.revokeObjectURL(url);
       }
       resolve();
     });
@@ -1710,30 +1753,15 @@ function playCloneAudio(url) {
    playing element drives the mouth pulse + head sway by real
    amplitude, so the face moves with the voice, not a timer. */
 let amplitudeRaf = null;
-let analyserNode = null;
-function startAmplitudeMouth(audio) {
+function startAmplitudeMouth(analyser) {
   stopAmplitudeMouth();
-  /* Routing the element through WebAudio on iPhone Safari can
-     mute it entirely when the context suspends; mouth pulse
-     there is driven by the speaking state instead. */
-  if (/iPhone|iPad|iPod/.test(navigator.userAgent)) return;
+  if (!analyser) return;
   try {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return;
-    if (!audioCtx) audioCtx = new AC();
-    if (audioCtx.state === "suspended") audioCtx.resume();
-    if (!analyserNode) {
-      const src = audioCtx.createMediaElementSource(audio);
-      analyserNode = audioCtx.createAnalyser();
-      analyserNode.fftSize = 512;
-      src.connect(analyserNode);
-      analyserNode.connect(audioCtx.destination);
-    }
-    const data = new Uint8Array(analyserNode.frequencyBinCount);
+    const data = new Uint8Array(analyser.frequencyBinCount);
     const video = $("chat-clone-video");
     const avatar = $("chat-avatar");
     const tick = () => {
-      analyserNode.getByteTimeDomainData(data);
+      analyser.getByteTimeDomainData(data);
       let sum = 0;
       for (let i = 0; i < data.length; i++) {
         const v = (data[i] - 128) / 128;
@@ -1771,10 +1799,7 @@ function clearVoiceNotePoll() {
 function clearHearVoiceNote() {
   const btn = $("chat-hear");
   if (!btn) return;
-  if (btn.dataset.cloneVoiceUrl) {
-    URL.revokeObjectURL(btn.dataset.cloneVoiceUrl);
-    delete btn.dataset.cloneVoiceUrl;
-  }
+  hearVoiceBytes = null;
   btn.textContent = "\u{1F50A} Tap to hear your clone's voice";
   btn.classList.remove("hear-ready");
   btn.classList.add("hidden");
@@ -1925,15 +1950,14 @@ async function loadCloneVideo() {
   }
 }
 
-/* Returns a blob URL the caller owns and must revoke (directly,
-   or by handing it to playCloneAudio / the hear button), or null
-   when the cloned audio is not ready yet. */
+/* Returns the cloned audio bytes (ArrayBuffer for WebAudio
+   decode), or null when not ready yet. */
 async function fetchVoiceAudio(cloneId, key) {
   try {
     const res = await fetch("/api/clones/" + cloneId + "/voice-audio/" + key,
       { headers: state.token ? { Authorization: "Bearer " + state.token } : {} });
     if (!res.ok) return null;
-    return URL.createObjectURL(await res.blob());
+    return await res.arrayBuffer();
   } catch (e) { return null; }
 }
 
@@ -1947,14 +1971,14 @@ async function fetchClonedSentence(sentence, clone, language) {
   const job = await api("/api/clones/" + clone.id + "/voice-reply",
     { method: "POST", body: { text: sentence, language: language || "en-US" } });
   if (job.status === "ready") {
-    const url = await fetchVoiceAudio(clone.id, job.key);
-    if (url) return url;
+    const bytes = await fetchVoiceAudio(clone.id, job.key);
+    if (bytes) return bytes;
   }
   if (job.status === "pending") {
     const deadline = Date.now() + 30000;
     while (Date.now() < deadline) {
-      const url = await fetchVoiceAudio(clone.id, job.key);
-      if (url) return url;
+      const bytes = await fetchVoiceAudio(clone.id, job.key);
+      if (bytes) return bytes;
       await chatSleep(400);
     }
   }
@@ -1966,23 +1990,20 @@ async function speakSentenceCloned(sentence, clone, token, language, prefetched)
   if (stale()) return true;
   if (!clone.has_voice_sample) return false;
   setChatMode("speaking");
-  let url = null;
+  let bytes = null;
   try {
-    url = prefetched ? await prefetched
+    bytes = prefetched ? await prefetched
       : await fetchClonedSentence(sentence, clone, language);
-  } catch (e) { url = null; }
-  if (stale()) {
-    if (url) URL.revokeObjectURL(url);
-    return true;
-  }
-  if (!url) return false; // caller falls back, clearly labelled
+  } catch (e) { bytes = null; }
+  if (stale()) return true;
+  if (!bytes) return false; // caller falls back, clearly labelled
   const video = $("chat-clone-video");
   if (video && !video.classList.contains("hidden")) {
     clearMouthPulse("chat-clone-video");
     video.playbackRate = 1;
     video.classList.add("mouth-pulse");
   }
-  await playCloneAudio(url); // revokes the URL when it ends/stops
+  await playCloneAudio(bytes);
   if (video && !stale()) { video.playbackRate = 0.65; clearMouthPulse("chat-clone-video"); }
   return true;
 }
@@ -2001,28 +2022,22 @@ function pollClonedVoiceNote(clone, key, token) {
     if (inFlight) return;
     inFlight = true;
     tries++;
-    let url;
-    try { url = await fetchVoiceAudio(clone.id, key); }
+    let bytes;
+    try { bytes = await fetchVoiceAudio(clone.id, key); }
     finally { inFlight = false; }
-    if (chatState.voiceNoteTimer !== timer) {
-      if (url) URL.revokeObjectURL(url);
-      return;
-    }
-    if (url || tries > 180) { // local voice can take many minutes
+    if (chatState.voiceNoteTimer !== timer) return;
+    if (bytes || tries > 180) { // local voice can take many minutes
       clearVoiceNotePoll();
       chatState.clonedNotePending = false;
-      if (!url) return;
-      if (token !== undefined && token !== chatState.speakToken) {
-        URL.revokeObjectURL(url);
-        return;
-      }
+      if (!bytes) return;
+      if (token !== undefined && token !== chatState.speakToken) return;
       const btn = $("chat-hear");
-      if (!btn) { URL.revokeObjectURL(url); return; }
-      clearHearVoiceNote(); // revoke any note this one replaces
+      if (!btn) return;
+      clearHearVoiceNote(); // drop any note this one replaces
       btn.textContent = "\u{1F50A} Hear it in my voice";
       btn.classList.remove("hidden");
       btn.classList.add("hear-ready");
-      btn.dataset.cloneVoiceUrl = url;
+      hearVoiceBytes = bytes;
       setChatMode(chatState.mode,
         "Your cloned voice is ready — tap Hear it in my voice");
     }
@@ -3960,13 +3975,11 @@ $("demo-hear").addEventListener("click", () => {
 $("chat-hear").addEventListener("click", () => {
   primeSpeech(); hideHearButton("chat");
   const hearBtn = $("chat-hear");
-  if (hearBtn.dataset.cloneVoiceUrl) {
-    const url = hearBtn.dataset.cloneVoiceUrl;
-    delete hearBtn.dataset.cloneVoiceUrl;
+  if (hearVoiceBytes) {
+    const bytes = hearVoiceBytes;
+    hearVoiceBytes = null;
     hearBtn.textContent = "🔊 Tap to hear your clone's voice";
-    // Tracked playback: an interrupt or voice-off stops it, and
-    // its blob URL is revoked when it ends, errors or is stopped.
-    playCloneAudio(url);
+    playCloneAudio(bytes);
     return;
   }
   const clone = cloneById($("chat-clone-select").value);
@@ -3993,9 +4006,9 @@ $("chat-test-sound").addEventListener("click", async () => {
   if (clone && clone.has_voice_sample) {
     setDiag("test: clone voice loading…");
     try {
-      const url = await fetchClonedSentence(
+      const bytes = await fetchClonedSentence(
         "Hello, this is your clone. Can you hear me?", clone, "en-US");
-      if (url) { await playCloneAudio(url); }
+      if (bytes) { await playCloneAudio(bytes); }
       else setDiag("test: clone voice not ready");
     } catch (e) { setDiag("test clone error: " + (e && e.name || e)); }
   }

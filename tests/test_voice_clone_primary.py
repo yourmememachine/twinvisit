@@ -32,7 +32,7 @@ def test_cloned_voice_primary_frontend():
     fn = APP_JS.split("async function speakSentenceCloned")[1] \
         .split("/* One poll at a time")[0]
     assert "fetchClonedSentence" in fn
-    assert "playCloneAudio(url)" in fn
+    assert "playCloneAudio(bytes)" in fn
     # No instant device-voice shortcut around the clone any more.
     assert 'job.provider === "f5-local"' not in APP_JS
     assert "Speaking in backup voice" in APP_JS  # fallback is labelled
@@ -41,7 +41,10 @@ def test_cloned_voice_primary_frontend():
 
 def test_amplitude_mouth_sync():
     assert "startAmplitudeMouth" in APP_JS
-    assert "createMediaElementSource" in APP_JS
+    # Analyser sits on the WebAudio BufferSource, direct to
+    # destination — no media-element routing to mute on iOS.
+    assert "createMediaElementSource" not in APP_JS
+    assert "source.connect(analyser)" in APP_JS
     assert "--mouth-level" in APP_JS and "--mouth-level" in STYLE
     assert "mouth-open" in STYLE
 
@@ -100,9 +103,12 @@ def test_play_rejection_offers_tap_to_hear():
     assert "audio.load()" not in play
 
 
-def test_no_webaudio_routing_on_ios():
-    mouth = APP_JS.split("function startAmplitudeMouth")[1] \
-        .split("function stopAmplitudeMouth")[0]
-    assert "iPhone|iPad|iPod" in mouth
-    assert mouth.index("iPhone|iPad|iPod") < \
-        mouth.index("createMediaElementSource")
+def test_webaudio_decode_path_supersedes_element_routing():
+    # Gemini iOS route: decodeAudioData + BufferSource on the
+    # tap-unlocked context plays after async gaps where element
+    # play() is refused; blob element remains fallback only.
+    play = APP_JS.split("async function playCloneAudio")[1] \
+        .split("/* Mouth sync")[0]
+    assert "decodeAudioData" in play and "createBufferSource" in play
+    assert play.index("decodeAudioData") < play.index("unlockedAudio || new Audio()")
+    assert "hearVoiceBytes = bytes" in play  # tap-to-hear kept
