@@ -82,7 +82,9 @@ async function api(path, options = {}) {
         ? "Something went wrong on our side. Please try again in a moment."
         : "That didn't go through. Please check and try again.";
     }
-    throw new Error(msg);
+    const err = new Error(msg);
+    err.status = res.status;
+    throw err;
   }
   const type = res.headers.get("content-type") || "";
   return type.includes("application/json") ? res.json() : res.text();
@@ -181,7 +183,7 @@ function greetAvatar(id) {
 
 function show(view) {
   if (view === "talk") view = "chat"; // declutter: Talk means the video call
-  ["auth", "demo", "home", "create", "chat", "mirror", "talk", "clones", "privacy", "connections", "settings", "live"].forEach((v) => {
+  ["auth", "demo", "home", "create", "chat", "mirror", "talk", "clones", "privacy", "connections", "settings", "live", "plans"].forEach((v) => {
     $("view-" + v).classList.toggle("hidden", v !== view);
   });
   window.scrollTo(0, 0);
@@ -212,7 +214,9 @@ function show(view) {
   if (view !== "demo") { interruptDemo(); stopDemoCamera(); }
   if (view === "talk") loadClones().then(() => renderTalkHistory());
   if (view === "connections") { loadConnections(); loadInbox(); }
-  if (view === "settings") loadVault();
+  if (view === "settings") { loadVault(); loadPlan(); }
+  if (view === "plans") loadPlan();
+  if (view === "home" || view === "chat") loadPlan();
   if (view === "live") {
     loadLive();
     /* Returning to a still-open room resumes its polling (leaving
@@ -1200,6 +1204,7 @@ function applyGuideLanguage(code, persist) {
     GUIDE_STOP_NOTE[code] || GUIDE_STOP_NOTE["en-US"];
   const landingSel = $("landing-language");
   if (landingSel) landingSel.value = code;
+  if (typeof applyPricingLanguage === "function") applyPricingLanguage(code);
   if (persist) {
     try { localStorage.setItem(GUIDE_LANG_KEY, code); } catch (e) { /* private mode */ }
     if (state.draft && state.draft.language !== code) {
@@ -3267,11 +3272,13 @@ async function chatSend(textOverride) {
     chatState.sessionId = res.session_id;
     try { localStorage.setItem("twinvisit-talk-" + clone.id, String(res.session_id)); } catch (e) {}
     chatState.lang = res.language || chatState.lang;
+    if (res.billing) renderPlan(res.billing);
     await chatSpeakReply(res.answer, clone, res.language, startedAt);
     renderPastTalks();
   } catch (e) {
     setChatMode("idle");
     $("chat-error").textContent = e.message;
+    if (e.status === 402) { loadPlan(); show("plans"); }
   }
 }
 $("chat-send").addEventListener("click", () => chatSend());
@@ -5264,3 +5271,139 @@ refreshInstallHint();
   vv.addEventListener("scroll", apply);
   apply();
 })();
+
+/* ---------- plans: Free 10 minutes, Plus, Legacy Family ---------- */
+const PRICE_I18N = {
+  "en-US": ["Start free. Continue for $5/month billed annually.", "🎁 10 minutes free — talk with your Twin, no card needed"],
+  "hi-IN": ["मुफ़्त शुरू कीजिए। सालाना भुगतान पर $5/माह से जारी रखिए।", "🎁 10 मिनट मुफ़्त — अपने Twin से बात कीजिए, कार्ड नहीं चाहिए"],
+  "te-IN": ["ఉచితంగా ప్రారంభించండి. వార్షిక చెల్లింపుతో నెలకు $5 తో కొనసాగండి.", "🎁 10 నిమిషాలు ఉచితం — మీ Twin తో మాట్లాడండి, కార్డు అవసరం లేదు"],
+  "es-ES": ["Empieza gratis. Continúa por $5/mes con pago anual.", "🎁 10 minutos gratis — habla con tu Twin, sin tarjeta"],
+  "fr-FR": ["Commencez gratuitement. Continuez pour 5 $/mois en paiement annuel.", "🎁 10 minutes gratuites — parlez avec votre Twin, sans carte"],
+  "ar-SA": ["ابدأ مجانًا. تابع مقابل 5 دولارات شهريًا بالدفع السنوي.", "🎁 10 دقيقة مجانًا — تحدث مع توأمك، بدون بطاقة"],
+  "ur-PK": ["مفت شروع کریں۔ سالانہ ادائیگی پر $5/ماہ سے جاری رکھیں۔", "🎁 10 منٹ مفت — اپنے Twin سے بات کریں، کارڈ نہیں چاہیے"],
+  "pa-IN": ["ਮੁਫ਼ਤ ਸ਼ੁਰੂ ਕਰੋ। ਸਾਲਾਨਾ ਭੁਗਤਾਨ 'ਤੇ $5/ਮਹੀਨਾ ਨਾਲ ਜਾਰੀ ਰੱਖੋ।", "🎁 10 ਮਿੰਟ ਮੁਫ਼ਤ — ਆਪਣੇ Twin ਨਾਲ ਗੱਲ ਕਰੋ, ਕਾਰਡ ਨਹੀਂ ਚਾਹੀਦਾ"],
+  "ta-IN": ["இலவசமாகத் தொடங்குங்கள். ஆண்டு கட்டணத்தில் மாதம் $5 இல் தொடருங்கள்.", "🎁 10 நிமிடங்கள் இலவசம் — உங்கள் Twin உடன் பேசுங்கள், அட்டை தேவையில்லை"],
+  "bn-IN": ["ফ্রি শুরু করুন। বার্ষিক পেমেন্টে মাসে $5 দিয়ে চালিয়ে যান।", "🎁 10 মিনিট ফ্রি — আপনার Twin-এর সঙ্গে কথা বলুন, কার্ড লাগবে না"],
+  "pt-PT": ["Comece grátis. Continue por $5/mês com pagamento anual.", "🎁 10 minutos grátis — fale com o seu Twin, sem cartão"],
+  "de-DE": ["Kostenlos starten. Weiter für $5/Monat bei jährlicher Zahlung.", "🎁 10 Minuten gratis — sprechen Sie mit Ihrem Twin, keine Karte nötig"],
+  "zh-CN": ["免费开始。年付每月仅需 $5 继续使用。", "🎁 免费 10 分钟 — 和你的 Twin 聊天，无需银行卡"],
+  "zh-TW": ["免費開始。年付每月僅需 $5 繼續使用。", "🎁 免費 10 分鐘 — 和你的 Twin 聊天，無需銀行卡"],
+};
+function applyPricingLanguage(code) {
+  const t = PRICE_I18N[code] || PRICE_I18N["en-US"];
+  if ($("pricing-heading")) $("pricing-heading").textContent = t[0];
+  if ($("plans-heading")) $("plans-heading").textContent = t[0];
+  if ($("pricing-free-banner")) $("pricing-free-banner").textContent = t[1];
+  if ($("plans-free-banner")) $("plans-free-banner").textContent = t[1];
+  const dir = GUIDE_RTL.has(code) ? "rtl" : "ltr";
+  ["pricing-free-banner", "plans-free-banner"].forEach((id) => {
+    if ($(id)) $(id).setAttribute("dir", dir);
+  });
+}
+
+function planLineText(plan) {
+  if (!plan) return "";
+  if (plan.exempt) return "Unlimited talk — this account is never charged.";
+  const mins = plan.talk_minutes_remaining;
+  const name = plan.plan_name || "Free";
+  if (mins <= 0)
+    return "Your talk minutes are used up — continue for $5/month billed annually.";
+  const scope = plan.talk_period === "month" ? " left this month" : " free minutes left";
+  const warn = plan.talk_warning ? "⚠️ Only " : "";
+  return warn + mins + scope + " · " + name +
+    (plan.plan === "free" ? " · Plus from $5/month billed annually" : "");
+}
+
+function renderPlan(plan) {
+  state.plan = plan;
+  const line = planLineText(plan);
+  if ($("home-plan-line")) $("home-plan-line").textContent = line;
+  if ($("settings-plan-line")) $("settings-plan-line").textContent = line;
+  const chatLine = $("chat-plan-line");
+  if (chatLine) {
+    chatLine.textContent = "";
+    chatLine.append(document.createTextNode(line + " "));
+    if (plan && !plan.exempt) {
+      const btn = document.createElement("button");
+      btn.className = "linklike";
+      btn.textContent = "See plans";
+      btn.addEventListener("click", () => show("plans"));
+      chatLine.appendChild(btn);
+    }
+    chatLine.classList.toggle("hidden", !plan);
+    chatLine.classList.toggle("warning", !!(plan && plan.talk_warning));
+  }
+  if ($("plans-status"))
+    $("plans-status").textContent = plan
+      ? "You are on " + (plan.plan_name || "Free") + ". " + line
+      : "Sign in to see your plan.";
+  if ($("plan-free-remaining"))
+    $("plan-free-remaining").textContent = plan && plan.plan === "free"
+      ? plan.talk_minutes_remaining + " of 10 free minutes left."
+      : "";
+  document.querySelectorAll(".plan-buy").forEach((btn) => {
+    const current = plan && btn.dataset.plan === plan.plan;
+    btn.disabled = !!current;
+    if (current) btn.textContent = "Your current plan";
+    else if (plan && !plan.payments_open) {
+      if (!btn.dataset.label) btn.dataset.label = btn.textContent;
+      btn.textContent = "Payments opening soon";
+    } else if (btn.dataset.label) btn.textContent = btn.dataset.label;
+  });
+  const cancel = $("plan-cancel");
+  if (cancel) cancel.classList.toggle(
+    "hidden", !(plan && plan.plan !== "free" && !plan.exempt
+                && plan.plan_status !== "canceling"));
+}
+
+async function loadPlan() {
+  if (!state.token) { renderPlan(null); return; }
+  try { renderPlan(await api("/api/billing/me")); }
+  catch (e) { /* plan line simply stays as-is */ }
+}
+
+$("home-plan")?.addEventListener("click", () => show("plans"));
+$("pricing-start-free")?.addEventListener("click", () => {
+  if (state.user) show("create"); else setAuthMode("register");
+});
+$("pricing-get-plus")?.addEventListener("click", () => {
+  if (state.user) show("plans"); else setAuthMode("register");
+});
+$("pricing-get-legacy")?.addEventListener("click", () => {
+  if (state.user) show("plans"); else setAuthMode("register");
+});
+document.querySelectorAll(".plan-buy").forEach((btn) => {
+  btn.addEventListener("click", async () => {
+    $("plan-error").textContent = "";
+    try {
+      const res = await api("/api/billing/checkout", {
+        method: "POST",
+        body: { plan: btn.dataset.plan, interval: btn.dataset.interval },
+      });
+      if (res.url) window.location.href = res.url;
+    } catch (e) { $("plan-error").textContent = e.message; }
+  });
+});
+$("plan-cancel")?.addEventListener("click", async () => {
+  const ok = await confirmInApp(
+    "Cancel your plan? It stays on until the period you paid for ends, then you return to Free. Nothing is deleted.",
+    "Cancel plan");
+  if (!ok) return;
+  $("plan-error").textContent = "";
+  try {
+    renderPlan(await api("/api/billing/cancel", { method: "POST", body: {} }));
+    toast("Plan cancelled — it stays on until your period ends.");
+  } catch (e) { $("plan-error").textContent = e.message; }
+});
+
+/* Returning from hosted checkout. */
+(function billingReturn() {
+  const q = window.location.hash;
+  if (q !== "#billing-success" && q !== "#billing-cancelled") return;
+  history.replaceState(null, "", window.location.pathname);
+  if (q === "#billing-success")
+    setTimeout(() => toast("Thank you — your plan is on. 🎉", 5000), 600);
+  else if (q === "#billing-cancelled")
+    setTimeout(() => toast("No charge made. Your free minutes are still here."), 600);
+})();
+applyPricingLanguage(state.guideLanguage || "en-US");

@@ -299,6 +299,20 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 CREATE INDEX IF NOT EXISTS idx_chat_sessions_user_clone ON chat_sessions(user_id, clone_id, updated_at);
 CREATE INDEX IF NOT EXISTS idx_chat_sessions_clone ON chat_sessions(clone_id);
 CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id, id);
+-- Talk metering for the free plan's 30 total minutes: seconds of
+-- clone speech per account per day (summed for the allowance).
+CREATE TABLE IF NOT EXISTS talk_usage (
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    day TEXT NOT NULL,
+    seconds INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, day)
+);
+-- Payment webhook events already applied (idempotency ledger).
+CREATE TABLE IF NOT EXISTS billing_events (
+    id TEXT PRIMARY KEY,
+    type TEXT NOT NULL DEFAULT '',
+    processed_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 """
 
 # Columns added after the first release; applied to older databases.
@@ -308,6 +322,17 @@ _MIGRATIONS = {
         # Timestamp of the owner's vault attestation that their
         # samples and memories are never used to train anything.
         "no_training_attested_at": "TEXT",
+        # Subscription plan (app/billing.py): 'free' or 'plus',
+        # its status/expiry, the payment provider's ids, and the
+        # owner exemption (unlimited, never charged).
+        "plan": "TEXT NOT NULL DEFAULT 'free'",
+        "plan_status": "TEXT NOT NULL DEFAULT 'inactive'",
+        "plan_expires_at": "TEXT",
+        "stripe_customer_id": "TEXT",
+        "stripe_subscription_id": "TEXT",
+        "billing_exempt": "INTEGER NOT NULL DEFAULT 0",
+        "billing_interval": "TEXT",
+        "extra_talk_seconds": "INTEGER NOT NULL DEFAULT 0",
     },
     "sessions": {"expires_at": "TEXT"},
     # Talk lines gained a language (BCP-47 code from

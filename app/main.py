@@ -43,7 +43,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
-from . import auth, brain, db, facebank, voice, languages, mailer, otp, passwords, phrases, ratelimit, segments
+from . import auth, billing, brain, db, facebank, voice, languages, mailer, otp, passwords, phrases, ratelimit, segments
 
 MAX_VOICE_SAMPLE_BYTES = 5 * 1024 * 1024  # 5 MB cap per sample, enforced while streaming
 
@@ -2517,6 +2517,7 @@ def delete_account(
                 (uid, uid),
             )
             conn.execute("DELETE FROM login_challenges WHERE user_id = ?", (uid,))
+            conn.execute("DELETE FROM talk_usage WHERE user_id = ?", (uid,))
             conn.execute("DELETE FROM clones WHERE user_id = ?", (uid,))
             conn.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
             conn.execute("DELETE FROM password_resets WHERE user_id = ?", (uid,))
@@ -2559,7 +2560,11 @@ def delete_account(
 
 @app.post("/api/clones", status_code=201)
 def create_clone(body: CloneBody, request: Request, user: dict = Depends(auth.current_user)):
-    limit = max_clones_per_user()
+    # Free/Plus include 1 Twin, Legacy Family up to 3 (storage
+    # cap still applies); owner-exempt unlimited within storage.
+    plan = billing.effective_plan(user)
+    limit = (max_clones_per_user() if billing.is_exempt(user)
+             else min(max_clones_per_user(), billing.max_clones_for(plan)))
     phrase = phrases.new_phrase()
     conn = db.connect()
     try:
@@ -2580,10 +2585,16 @@ def create_clone(body: CloneBody, request: Request, user: dict = Depends(auth.cu
             ),
         )
         if cur.rowcount == 0:
+            if billing.is_exempt(user) or limit >= max_clones_per_user():
+                detail = f"Clone limit reached ({limit} per account). Delete a clone first."
+                raise HTTPException(status_code=409, detail=detail)
             raise HTTPException(
-                status_code=409,
-                detail=f"Clone limit reached ({limit} per account). Delete a clone first.",
-            )
+                status_code=402,
+                detail=_upgrade_detail(
+                    "Your plan includes "
+                    f"{billing.max_clones_for(plan)} Twin"
+                    f"{'s' if billing.max_clones_for(plan) != 1 else ''}. "
+                    "Legacy Family includes up to 3 Twins."))
         # The consent ledger opens with the clone: an append-only
         # record that this account created a clone with this
         # consent phrase (stored as its keyed hash, never the
@@ -3362,6 +3373,25 @@ class ConnectionRequestBody(BaseModel):
         return _clean_text(v, strip=True)
 
 
+def _require_family_room(conn, user: dict) -> None:
+    """Family seats by plan: Free 1, Plus 2, Legacy Family 6
+    (accepted or invited); owner-exempt unlimited."""
+    if billing.is_exempt(user):
+        return
+    plan = billing.effective_plan(user)
+    count = conn.execute(
+        "SELECT COUNT(*) FROM connections WHERE status IN ('accepted', 'pending') "
+        "AND (requester_id = ? OR addressee_id = ?)",
+        (user["id"], user["id"])).fetchone()[0]
+    if count >= billing.max_family_for(plan):
+        raise HTTPException(
+            status_code=402,
+            detail=_upgrade_detail(
+                f"Your plan includes {billing.max_family_for(plan)} "
+                "family member"
+                f"{'s' if billing.max_family_for(plan) != 1 else ''}."))
+
+
 @app.post("/api/connections", status_code=201)
 def request_connection(body: ConnectionRequestBody, request: Request, user: dict = Depends(auth.current_user)):
     """Ask one person, by their exact account email, to join your
@@ -3404,6 +3434,7 @@ def request_connection(body: ConnectionRequestBody, request: Request, user: dict
                             f"{reopen_at.date().isoformat()}."
                         ),
                     )
+            _require_family_room(conn, user)
             conn.execute(
                 "UPDATE connections SET requester_id = ?, addressee_id = ?, status = 'pending', "
                 "pair_low = ?, pair_high = ?, updated_at = datetime('now') WHERE id = ?",
@@ -3414,6 +3445,7 @@ def request_connection(body: ConnectionRequestBody, request: Request, user: dict
             conn.commit()
             row = conn.execute("SELECT * FROM connections WHERE id = ?", (existing["id"],)).fetchone()
             return _connection_view(row, user)
+        _require_family_room(conn, user)
         try:
             cur = conn.execute(
                 "INSERT INTO connections (requester_id, addressee_id, pair_low, pair_high) "
@@ -3516,6 +3548,19 @@ def _respond_connection(connection_id: int, user: dict, new_status: str):
             raise HTTPException(status_code=403, detail="Only the person who received the request can answer it")
         if row["status"] != "pending":
             raise HTTPException(status_code=409, detail="That request has already been answered")
+        if new_status == "accepted" and not billing.is_exempt(user):
+            accepted = conn.execute(
+                "SELECT COUNT(*) FROM connections WHERE status = 'accepted' "
+                "AND (requester_id = ? OR addressee_id = ?)",
+                (user["id"], user["id"])).fetchone()[0]
+            plan = billing.effective_plan(user)
+            if accepted >= billing.max_family_for(plan):
+                raise HTTPException(
+                    status_code=402,
+                    detail=_upgrade_detail(
+                        f"Your plan includes {billing.max_family_for(plan)} "
+                        "family member"
+                        f"{'s' if billing.max_family_for(plan) != 1 else ''}."))
         cur = conn.execute(
             "UPDATE connections SET status = ?, updated_at = datetime('now') "
             "WHERE id = ? AND status = 'pending'",
@@ -3668,6 +3713,9 @@ def create_memory(clone_id: int, body: MemoryBody, request: Request, user: dict 
     _rate("memory_user", str(user["id"]), 120, 3600)
     clone = _own_clone(clone_id, user)
     ref_id = _validate_memory(body, clone, user)
+    # Free includes 10 memories in total; Plus up to storage caps.
+    memory_cap = (max_memories_per_clone() if billing.is_plus(user)
+                  else min(max_memories_per_clone(), billing.free_max_memories()))
     conn = db.connect()
     try:
         # Per-clone count quota as ONE statement, like talk lines:
@@ -3680,14 +3728,18 @@ def create_memory(clone_id: int, body: MemoryBody, request: Request, user: dict 
             (
                 clone_id, user["id"], body.kind, body.title.strip(), body.body.strip(),
                 body.question.strip(), body.answer.strip(), body.language,
-                body.event_date, ref_id, clone_id, max_memories_per_clone(),
+                body.event_date, ref_id, clone_id, memory_cap,
             ),
         )
         if cur.rowcount == 0:
+            if billing.is_plus(user) or memory_cap >= max_memories_per_clone():
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Memory limit reached ({max_memories_per_clone()} per clone). Delete some memories first.")
             raise HTTPException(
-                status_code=409,
-                detail=f"Memory limit reached ({max_memories_per_clone()} per clone). Delete some memories first.",
-            )
+                status_code=402,
+                detail=_upgrade_detail(
+                    f"Free includes {billing.free_max_memories()} memories."))
         conn.commit()
         row = conn.execute("SELECT * FROM memories WHERE id = ?", (cur.lastrowid,)).fetchone()
     finally:
@@ -4027,6 +4079,15 @@ def chat_with_clone(
     _rate("chat_user", str(user["id"]), 600, 3600)
     _rate("chat_ip", _client_key(request), 600, 3600)
     clone = _own_clone(clone_id, user)
+    # Talk allowance by plan (Free 10 min total, Plus 300/month,
+    # Legacy 900 shared/month; owner-exempt unlimited).
+    plan = billing.plan_view(user)
+    if plan["talk_seconds_remaining"] is not None and plan["talk_seconds_remaining"] <= 0:
+        raise HTTPException(
+            status_code=402,
+            detail=_upgrade_detail(
+                f"Your talk minutes with {clone['name']} are used up "
+                f"for now."))
     # Answer first, outside any transaction. A saved-memory match
     # always wins (personal facts stay grounded); greetings stay
     # local; anything else goes to the clone's brain when the owner
@@ -4132,6 +4193,8 @@ def chat_with_clone(
         conn.commit()
     finally:
         conn.close()
+    if plan["talk_seconds_remaining"] is not None:
+        billing.debit_talk(user["id"], billing.estimate_talk_seconds(answer))
     return {
         "answer": answer,
         "language": language,
@@ -4140,6 +4203,7 @@ def chat_with_clone(
         "session_id": session_id,
         "source": source,
         "brain_configured": brain.configured(),
+        "billing": billing.plan_view(user),
     }
 
 
@@ -6716,6 +6780,93 @@ def delete_checkin(checkin_id: int, user: dict = Depends(auth.current_user)):
     finally:
         conn.close()
     return {"ok": True}
+
+
+# ---------- plans & payments ----------
+
+def _upgrade_detail(what: str) -> str:
+    return (f"{what} Continue for $5/month billed annually (Plus, "
+            "300 talk minutes a month), or Legacy Family for more. "
+            "Cancel anytime. See Plans to upgrade.")
+
+
+@app.get("/api/billing/plans")
+def billing_plans():
+    return billing.plans_view()
+
+
+@app.get("/api/billing/me")
+def billing_me(user: dict = Depends(auth.current_user)):
+    return billing.plan_view(user)
+
+
+class CheckoutBody(BaseModel):
+    plan: str = Field(default="plus", max_length=20)
+    interval: str = Field(default="year", max_length=10)
+
+
+@app.post("/api/billing/checkout")
+def billing_checkout(body: CheckoutBody, request: Request,
+                     user: dict = Depends(auth.current_user)):
+    _rate("billing_checkout_user", str(user["id"]), 10, 3600)
+    plan, interval = body.plan.strip().lower(), body.interval.strip().lower()
+    if plan == "extra":
+        interval = "once"
+    if (plan, interval) not in (("plus", "month"), ("plus", "year"),
+                                ("legacy", "month"), ("legacy", "year"),
+                                ("extra", "once")):
+        raise HTTPException(status_code=422, detail="Choose Plus, Legacy Family, or extra minutes.")
+    if billing.is_exempt(user):
+        raise HTTPException(status_code=409, detail="This account is unlimited and is never charged.")
+    current = billing.effective_plan(user)
+    if plan != "extra" and current == plan:
+        raise HTTPException(
+            status_code=409,
+            detail=f"You already have {billing.PLANS[plan]['name']}.")
+    if not os.environ.get("STRIPE_SECRET_KEY") or not billing.price_id(plan, interval):
+        # Honest until the owner connects payment keys for this
+        # plan: no fake charge, no pretend upgrade.
+        raise HTTPException(
+            status_code=503,
+            detail="Payments opening soon — this plan will open here. "
+                   "Your minutes keep working meanwhile.")
+    try:
+        url = billing.create_checkout_session(user, plan, interval)
+    except RuntimeError:
+        raise HTTPException(
+            status_code=502,
+            detail="Payments could not be reached just now. Nothing was charged — please try again.")
+    return {"url": url}
+
+
+@app.post("/api/billing/cancel")
+def billing_cancel(request: Request, user: dict = Depends(auth.current_user)):
+    _rate("billing_cancel_user", str(user["id"]), 10, 3600)
+    if billing.is_exempt(user):
+        raise HTTPException(status_code=409, detail="This account is unlimited and is never charged.")
+    if not billing.is_plus(user):
+        raise HTTPException(status_code=409, detail="You are on the free plan — nothing to cancel.")
+    try:
+        outcome = billing.cancel_subscription(user)
+    except RuntimeError:
+        raise HTTPException(
+            status_code=502,
+            detail="Payments could not be reached just now. Your plan is unchanged — please try again.")
+    return {"ok": True, "outcome": outcome, **billing.plan_view(user)}
+
+
+@app.post("/api/billing/webhook")
+async def billing_webhook(request: Request):
+    payload = await request.body()
+    if not os.environ.get("STRIPE_WEBHOOK_SECRET"):
+        raise HTTPException(status_code=503, detail="Payments are not connected yet.")
+    if not billing.verify_webhook(payload, request.headers.get("stripe-signature", "")):
+        raise HTTPException(status_code=400, detail="Invalid signature.")
+    try:
+        event = json.loads(payload.decode())
+    except (ValueError, UnicodeDecodeError):
+        raise HTTPException(status_code=400, detail="Invalid event.")
+    return {"ok": True, "outcome": billing.apply_webhook_event(event)}
 
 
 # ---------- frontend ----------

@@ -165,7 +165,7 @@ def test_frontend_round3_pins():
     assert "function downloadBlob" in JS              # F-06
     assert "clearChatTyping" in JS and "micMuted" in JS       # F-07
     sw = (ROOT / "static" / "sw.js").read_text()
-    assert "v27" in sw
+    assert "v28" in sw
 
 
 # ----- brain / voice -----

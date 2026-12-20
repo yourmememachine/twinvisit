@@ -45,7 +45,7 @@ def test_voice_audio_mime_and_ui():
     assert '".m4a": "audio/mp4"' in main
     html = (ROOT / "static/index.html").read_text()
     assert 'id="chat-test-sound"' in html and "Test sound" in html
-    assert 'id="chat-diag"' in html and "v=27" in html
+    assert 'id="chat-diag"' in html and "v=28" in html
     js = (ROOT / "static/app.js").read_text()
     assert "setDiag" in js and "play error:" in js
     assert "/test-tone.m4a" in js

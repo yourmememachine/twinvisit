@@ -976,3 +976,27 @@ body.clone-fullscreen #chat-test-sound { position: static; width: auto; }
 #record-language-row { background: var(--bg); border: 1.5px solid rgba(217,184,117,.55); border-radius: 18px; padding: 14px 16px; }
 #record-language-row select { min-height: 60px; }
 #guide-stop-note { font-size: 14px; color: var(--secondary); }
+
+/* Pricing: Free 30 minutes, Plus $5/month */
+.pricing { max-width: 640px; margin: 28px auto 8px; text-align: center; }
+.pricing h2 { font-size: 30px; }
+.pricing-free-banner { background: rgba(217,184,117,.22); border: 1.5px solid rgba(217,184,117,.8);
+  color: var(--ivory); font-weight: 800; font-size: 18px; border-radius: 18px;
+  padding: 14px 16px; margin: 14px auto; max-width: 560px; text-align: center; }
+.pricing-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 14px 0; text-align: left; }
+@media (max-width: 560px) { .pricing-grid { grid-template-columns: 1fr; } }
+.price-card { background: var(--card); border: 1px solid var(--border-soft);
+  border-radius: 22px; padding: 20px; }
+.price-card.featured { border: 2px solid rgba(217,184,117,.9); }
+.price-card h3 { margin: 0; font-size: 20px; }
+.price-card .price { font-size: 40px; font-weight: 800; margin: 6px 0 10px; }
+.price-card .price span { font-size: 16px; font-weight: 600; color: var(--secondary); }
+.price-card ul { margin: 0 0 16px; padding-left: 20px; line-height: 1.65; font-size: 16px; }
+.price-card .btn { min-height: 56px; }
+.plan-line { text-align: center; font-weight: 700; font-size: 15px;
+  background: rgba(217,184,117,.18); border-radius: 14px; padding: 10px 12px; margin: 10px 0; }
+.plan-line a, .plan-line button { font: inherit; font-weight: 800; }
+.pricing-grid.three { grid-template-columns: repeat(3, 1fr); }
+@media (max-width: 760px) { .pricing-grid.three { grid-template-columns: 1fr; } }
+.price-card .plan-buy { margin-top: 10px; }
+.plan-line.warning { background: rgba(209,127,120,.25); border: 1.5px solid rgba(209,127,120,.8); }

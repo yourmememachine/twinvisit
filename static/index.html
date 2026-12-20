@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TwinVisit">
-<link rel="stylesheet" href="/style.css?v=27">
+<link rel="stylesheet" href="/style.css?v=28">
 <link rel="preload" as="image" href="/avatar/maya.webp">
 <link rel="preload" as="image" href="/avatar/clone.webp">
 </head>
@@ -49,6 +49,52 @@
           <select id="landing-language" aria-label="Your language"></select>
         </label>
       </div>
+      <section class="pricing" aria-labelledby="pricing-heading">
+        <h2 id="pricing-heading">Start free. Continue for $5/month billed annually.</h2>
+        <p class="pricing-free-banner" id="pricing-free-banner">🎁 10 minutes free — talk with your Twin, no card needed</p>
+        <div class="pricing-grid three">
+          <article class="price-card">
+            <h3>Free</h3>
+            <p class="price">$0</p>
+            <ul>
+              <li><strong>10 minutes of talk free</strong></li>
+              <li>1 Twin</li>
+              <li>1 family member</li>
+              <li>10 memories</li>
+              <li>All 14 languages</li>
+            </ul>
+            <button class="btn wide" id="pricing-start-free">Start free</button>
+          </article>
+          <article class="price-card featured">
+            <h3>Plus</h3>
+            <p class="price">$5<span>/month billed annually</span></p>
+            <p class="fine">$59.99/year, or $7.99 month to month</p>
+            <ul>
+              <li><strong>300 talk minutes every month</strong></li>
+              <li>1 Twin</li>
+              <li>Family access for 2</li>
+              <li>Unlimited memories*</li>
+              <li>All 14 languages</li>
+            </ul>
+            <button class="btn primary wide" id="pricing-get-plus">Get Plus</button>
+          </article>
+          <article class="price-card">
+            <h3>Legacy Family</h3>
+            <p class="price">$10<span>/month billed annually</span></p>
+            <p class="fine">$119.99/year, or $14.99 month to month</p>
+            <ul>
+              <li><strong>900 shared talk minutes every month</strong></li>
+              <li>Up to 3 Twins</li>
+              <li>Family access for 6</li>
+              <li>Unlimited memories*</li>
+              <li>All 14 languages</li>
+            </ul>
+            <button class="btn wide" id="pricing-get-legacy">Get Legacy Family</button>
+          </article>
+        </div>
+        <p class="fine center">Need more time? Extra minutes are $4.99 per 100.</p>
+        <p class="fine center" id="pricing-note">Prices in USD. Cancel anytime — you keep your plan until the period ends. Export your memories anytime from the Family Vault, on every plan. *Fair storage limits apply.</p>
+      </section>
       <div id="install-hint" class="install-hint hidden">
         <img src="/icons/icon-192.png" alt="">
         <p><strong>Keep TwinVisit on your home screen</strong><span id="install-hint-text">Add it like an app — no store, no download.</span></p>
@@ -174,6 +220,7 @@
       <button class="btn action" data-go="clones">Memories<span>Stories your Twin knows</span></button>
       <button class="btn action" data-go="settings">Settings<span>Vault &amp; privacy</span></button>
     </div>
+    <button id="home-plan" class="btn action wide-action">Plans<span id="home-plan-line">10 minutes free · Plus from $5/month billed annually</span></button>
     <div class="card" id="home-recent-card">
       <h2>Recent moments</h2>
       <div id="home-recent"><p class="fine">Your recent talks with your Twin will rest here.</p></div>
@@ -281,6 +328,7 @@
       <span class="watermark">TwinVisit</span>
     </div>
     <div class="chat-scroll" id="chat-scroll">
+    <p id="chat-plan-line" class="plan-line hidden"></p>
     <div class="row chat-tools">
       <button id="chat-new" class="btn small ghost">New talk</button>
       <button id="chat-record-face" class="btn small primary hidden">🎥 Record my face</button>
@@ -714,6 +762,11 @@
   <section id="view-settings" class="view hidden">
     <h1>Family Vault</h1>
     <div class="card">
+      <h2>Your plan</h2>
+      <p id="settings-plan-line" class="fine">Free — 10 minutes of talk included. Plus from $5/month billed annually.</p>
+      <button class="btn primary" data-go="plans">See plans</button>
+    </div>
+    <div class="card">
       <h2>Privacy lock</h2>
       <p>Your samples and memories are <strong>never used to train anything</strong>. Record your agreement to keep that lock on:</p>
       <p id="vault-state" class="fine"></p>
@@ -732,6 +785,64 @@
       <p>Set a family safe-word from your clone's page under My clones.</p>
       <button class="btn small" data-go="clones">Go to My clones</button>
     </div>
+  </section>
+
+  <!-- Plans -->
+  <section id="view-plans" class="view hidden">
+    <h1 id="plans-heading">Start free. Continue for $5/month billed annually.</h1>
+    <p class="lede" id="plans-status">Loading your plan…</p>
+    <p class="pricing-free-banner" id="plans-free-banner">🎁 10 minutes free — no card needed</p>
+    <div class="pricing-grid three">
+      <article class="price-card" id="plan-card-free">
+        <h3>Free</h3>
+        <p class="price">$0</p>
+        <ul>
+          <li><strong>10 minutes of talk free</strong></li>
+          <li>1 Twin</li>
+          <li>1 family member</li>
+          <li>10 memories</li>
+          <li>All 14 languages</li>
+        </ul>
+        <p class="fine" id="plan-free-remaining"></p>
+      </article>
+      <article class="price-card featured" id="plan-card-plus">
+        <h3>Plus</h3>
+        <p class="price">$5<span>/month billed annually</span></p>
+        <p class="fine">$59.99/year, or $7.99 month to month</p>
+        <ul>
+          <li><strong>300 talk minutes every month</strong></li>
+          <li>1 Twin</li>
+          <li>Family access for 2</li>
+          <li>Unlimited memories*</li>
+          <li>All 14 languages</li>
+        </ul>
+        <button class="btn primary wide big plan-buy" data-plan="plus" data-interval="year">Plus yearly — $59.99/year</button>
+        <button class="btn wide plan-buy" data-plan="plus" data-interval="month">Plus monthly — $7.99/month</button>
+      </article>
+      <article class="price-card" id="plan-card-legacy">
+        <h3>Legacy Family</h3>
+        <p class="price">$10<span>/month billed annually</span></p>
+        <p class="fine">$119.99/year, or $14.99 month to month</p>
+        <ul>
+          <li><strong>900 shared talk minutes every month</strong></li>
+          <li>Up to 3 Twins</li>
+          <li>Family access for 6</li>
+          <li>Unlimited memories*</li>
+          <li>All 14 languages</li>
+        </ul>
+        <button class="btn primary wide big plan-buy" data-plan="legacy" data-interval="year">Legacy yearly — $119.99/year</button>
+        <button class="btn wide plan-buy" data-plan="legacy" data-interval="month">Legacy monthly — $14.99/month</button>
+      </article>
+    </div>
+    <div class="card">
+      <h2>Extra minutes</h2>
+      <p>100 extra talk minutes for $4.99, added to your balance.</p>
+      <button class="btn wide plan-buy" data-plan="extra" data-interval="once">Add 100 minutes — $4.99</button>
+    </div>
+    <button id="plan-cancel" class="btn wide ghost hidden">Cancel my plan</button>
+    <p id="plan-error" class="error" role="alert"></p>
+    <p class="fine">Prices in USD. Cancel anytime — you keep your plan until the period you paid for ends, then you return to Free. Your Twin, memories and family are never deleted when a plan changes, and you can export your memories anytime from the Family Vault, on every plan. *Fair storage limits apply.</p>
+    <button class="btn" data-go="home">Back</button>
   </section>
 
   <!-- Privacy -->
@@ -803,6 +914,6 @@
 </nav>
 
 <script src="/vendor/mediapipe-pose/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk"></script>
-<script src="/app.js?v=27"></script>
+<script src="/app.js?v=28"></script>
 </body>
 </html>

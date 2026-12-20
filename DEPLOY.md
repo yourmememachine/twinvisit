@@ -136,6 +136,50 @@ Without a key, nothing leaves the server.
    Talk Mode. Only call it live once all of that passes on the real
    domain.
 
+## Plans and payments
+
+Headline: "Start free. Continue for $5/month billed annually."
+
+- **Free:** 10 talk minutes total (one-time), 1 Twin, 1 family
+  member, 10 memories, all languages. Remaining minutes are
+  shown in the app, with a warning at 2 minutes left.
+- **Plus:** $7.99/month or $59.99/year ("$5/month billed
+  annually"), 300 talk minutes/month, 1 Twin, family 2.
+- **Legacy Family:** $14.99/month or $119.99/year ("$10/month
+  billed annually"), 900 shared talk minutes/month, up to
+  3 Twins, family 6.
+- **Extra minutes:** $4.99 per 100, added to the balance.
+- Cancel anytime (plan stays until the period ends); memories
+  export from the Family Vault on every plan. The owner's own
+  accounts are exempt and unlimited: set `billing_exempt = 1`
+  on the user row, or list addresses in
+  `TWINVISIT_OWNER_EMAILS` (server environment only).
+
+Real payments stay off — the app honestly shows "Payments
+opening soon" — until the owner connects a payment account:
+
+1. Create the account and recurring prices (Plus $7.99/mo +
+   $59.99/yr, Legacy $14.99/mo + $119.99/yr, extra minutes
+   $4.99 one-time) in the provider dashboard; complete
+   identity/bank setup there.
+2. Put `STRIPE_SECRET_KEY`, `STRIPE_PRICE_PLUS_MONTHLY`,
+   `STRIPE_PRICE_PLUS_YEARLY`, `STRIPE_PRICE_LEGACY_MONTHLY`,
+   `STRIPE_PRICE_LEGACY_YEARLY` and
+   `STRIPE_PRICE_EXTRA_MINUTES` in the server environment
+   (secure entry only — never chat, never the repo).
+3. Add a webhook endpoint pointing at
+   `https://twinvisit.com/api/billing/webhook` for
+   `checkout.session.completed`,
+   `customer.subscription.created/updated/deleted` and
+   `invoice.paid`; put its signing secret in
+   `STRIPE_WEBHOOK_SECRET`.
+4. Restart the server. Checkout, cancellation at period end,
+   and plan flips then run from verified webhooks only.
+
+Provider fees are typically around 2.9% + 30¢ per successful
+card charge (estimate — confirm in the dashboard), so a
+$59.99 yearly Plus nets roughly $58.55 before tax handling.
+
 ## Email delivery for account codes
 
 Sign-up verification and password reset both work by emailing a
