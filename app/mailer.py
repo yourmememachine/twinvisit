@@ -39,13 +39,18 @@ any frontend state, in any mode — it only ever travels by email
 (or, in log mode, into the server's own log).
 """
 import base64
+import contextlib
+import fcntl
 import json
 import logging
 import os
 import smtplib
 import socket
 import ssl
+import time
 import urllib.parse
+import uuid
+from pathlib import Path
 import urllib.request
 from email.message import EmailMessage
 from email.utils import parseaddr
@@ -246,6 +251,127 @@ def _send_api_message(msg: EmailMessage) -> None:
         raise MailDeliveryError("Email could not be sent") from exc
 
 
+# --- Mail outbox relay -------------------------------------------------
+# Some hosts platform-block outbound SMTP from the server process
+# ("Outgoing email (SMTP) is turned off...") while a shell process
+# on the same box may send. On any SMTP-mode failure the message is
+# queued to a 0600 JSONL outbox and treated as queued (send_code
+# does not raise); hidden_files/send-outbox.py drains it from a
+# shell context via the direct SMTP path. The sender sets
+# TWINVISIT_MAIL_NO_QUEUE=1 so its own failures never re-queue.
+
+_MAX_OUTBOX_ATTEMPTS = 5
+
+
+def _outbox_path() -> Path:
+    override = os.environ.get("TWINVISIT_MAIL_OUTBOX", "").strip()
+    if override:
+        return Path(override)
+    return Path(os.environ.get("TWINVISIT_DATA_DIR", "data")) / "mail-outbox.jsonl"
+
+
+def _queue_enabled() -> bool:
+    return os.environ.get("TWINVISIT_MAIL_NO_QUEUE", "").strip() != "1"
+
+
+@contextlib.contextmanager
+def _outbox_lock(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path.parent / (path.name + ".lock"),
+                 os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
+def _queue_message(msg: EmailMessage, purpose: str) -> str:
+    """Append one message to the outbox; returns its entry id."""
+    entry = {
+        "id": uuid.uuid4().hex,
+        "ts": int(time.time()),
+        "to": msg["To"],
+        "subject": msg["Subject"],
+        "body": msg.get_content(),
+        "purpose": purpose,
+        "attempts": 0,
+    }
+    path = _outbox_path()
+    with _outbox_lock(path):
+        fd = os.open(path, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            os.write(fd, (json.dumps(entry) + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+    _log.warning("Email to %s queued in mail outbox (purpose=%s)",
+                 entry["to"], purpose)
+    return entry["id"]
+
+
+def _read_outbox(path: Path) -> list:
+    if not path.exists():
+        return []
+    entries = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line:
+            try:
+                entries.append(json.loads(line))
+            except json.JSONDecodeError:
+                _log.error("Skipping corrupt mail outbox line")
+    return entries
+
+
+def drain_outbox(send=None) -> dict:
+    """Send every queued message via the direct SMTP path.
+
+    Sent entries are removed; failures stay with attempts+1 and are
+    dropped once attempts reach the cap. Entries appended while
+    sending are preserved. Returns {"sent": n, "kept": n, "dropped": n}.
+    """
+    if send is None:
+        def send(entry):
+            _send_smtp_message(_notice_message(
+                entry["to"], entry["subject"], entry["body"]))
+    path = _outbox_path()
+    with _outbox_lock(path):
+        entries = _read_outbox(path)
+    sent_ids, failed_ids = set(), set()
+    for entry in entries:
+        try:
+            send(entry)
+            sent_ids.add(entry["id"])
+        except Exception:
+            failed_ids.add(entry["id"])
+    kept, dropped = [], 0
+    with _outbox_lock(path):
+        for entry in _read_outbox(path):
+            if entry["id"] in sent_ids:
+                continue
+            if entry["id"] in failed_ids:
+                entry["attempts"] = int(entry.get("attempts", 0)) + 1
+                if entry["attempts"] >= _MAX_OUTBOX_ATTEMPTS:
+                    dropped += 1
+                    _log.error(
+                        "Mail outbox entry to %s dropped after %d attempts",
+                        entry.get("to"), entry["attempts"])
+                    continue
+            kept.append(entry)
+        tmp = path.with_suffix(".jsonl.tmp")
+        fd = os.open(tmp, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            for entry in kept:
+                os.write(fd, (json.dumps(entry) + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+        os.replace(tmp, path)
+    return {"sent": len(sent_ids), "kept": len(kept), "dropped": dropped}
+
+
 def send_code(to_email: str, code: str, purpose: str) -> None:
     """Deliver a one-time code. `purpose` is "signup" or "reset"."""
     current = mode()
@@ -256,7 +382,12 @@ def send_code(to_email: str, code: str, purpose: str) -> None:
         _send_api_message(_message(to_email, code, purpose))
         return
     if current == "smtp":
-        _send_smtp(to_email, code, purpose)
+        try:
+            _send_smtp(to_email, code, purpose)
+        except MailDeliveryError:
+            if not _queue_enabled():
+                raise
+            _queue_message(_message(to_email, code, purpose), purpose)
         return
     if current == "unconfigured":
         # Fail loudly: the operator must choose SMTP or explicit
@@ -303,6 +434,13 @@ def send_notice(to_email: str, subject: str, body: str) -> bool:
                 _send_smtp_message(_notice_message(to_email, subject, body))
             return True
         except Exception:
+            if current == "smtp" and _queue_enabled():
+                try:
+                    _queue_message(
+                        _notice_message(to_email, subject, body), "notice")
+                    return True
+                except Exception:
+                    pass
             _log.error("Security notice to %s could not be delivered", to_email)
             return False
     if current == "log":
