@@ -3315,6 +3315,11 @@ def _match_qa(entries, question: str):
     abstains — the caller falls through to the brain (which sees
     every memory) or the honest fallback, never a coin-flip
     between two of the owner's own saved words."""
+    # An exact saved question always wins, even when token overlap ties.
+    norm = " ".join(question.lower().split())
+    for entry in entries:
+        if " ".join((entry["question"] or "").lower().split()) == norm:
+            return entry
     q_tokens = _ask_tokens(question)
     best, best_score, tied = None, 0, False
     for entry in entries:

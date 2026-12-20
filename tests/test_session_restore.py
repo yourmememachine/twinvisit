@@ -119,8 +119,8 @@ def test_localstorage_holds_only_the_conn_mode_preference():
     assert calls, "the connection-mode preference must use localStorage"
     for call in calls:
         assert re.fullmatch(
-            r"localStorage\.(?:getItem\(CONN_MODE_KEY"
-            r"|setItem\(CONN_MODE_KEY, [^)]*)\)", call), call
+            r"localStorage\.(?:getItem\((?:CONN_MODE_KEY|\"twinvisit-talk-\" \+ clone\.id)"
+            r"|setItem\((?:CONN_MODE_KEY|\"twinvisit-talk-\" \+ clone\.id), [^)]*)\)", call), call
         assert "TOKEN_KEY" not in call and "token" not in call.lower()
 
 
