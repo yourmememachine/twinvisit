@@ -1609,7 +1609,7 @@ function scrollChatToEnd(listId) {
    scroll inside their .chat-scroll region; the room transcript
    scrolls with the page. */
 const TRANSCRIPT_CAP = 500;
-function appendTranscript(list, li) {
+function appendTranscript(list, li, forceScroll) {
   const region = list.closest(".chat-scroll");
   const nearBottom = region
     ? region.scrollHeight - region.scrollTop - region.clientHeight < 120
@@ -1617,7 +1617,7 @@ function appendTranscript(list, li) {
         document.documentElement.scrollHeight - 120;
   list.appendChild(li);
   while (list.children.length > TRANSCRIPT_CAP) list.firstElementChild.remove();
-  if (!nearBottom) return;
+  if (!nearBottom && !forceScroll) return;
   if (region) scrollChatToEnd(list.id);
   else li.scrollIntoView({ block: "nearest" });
 }
@@ -1628,7 +1628,7 @@ function chatBubble(text, mine) {
   const span = document.createElement("span");
   span.textContent = text;
   li.appendChild(span);
-  appendTranscript($("chat-messages"), li);
+  appendTranscript($("chat-messages"), li, true);
   return li;
 }
 
@@ -2176,7 +2176,7 @@ function demoBubble(text, mine) {
   const span = document.createElement("span");
   span.textContent = text;
   li.appendChild(span);
-  appendTranscript($("demo-messages"), li);
+  appendTranscript($("demo-messages"), li, true);
 }
 
 async function demoSpeakReply(answer, startedAt) {
