@@ -157,7 +157,7 @@ function avatarFigure(character) {
   figure.className = "talk-avatar";
   figure.dataset.character = character;
   figure.setAttribute("aria-hidden", "true");
-  [["base", ""], ["smile", "-smile"], ["talk", "-talk"], ["blink", "-blink"]]
+  [["base", ""], ["smile", "-smile"], ["laugh", "-laugh"], ["concern", "-concern"], ["talk", "-talk"], ["blink", "-blink"]]
     .forEach(([name, suffix]) => {
       const img = document.createElement("img");
       img.className = "face face-" + name;
@@ -1239,7 +1239,9 @@ function clearMouthPulse(id) {
   const el = $(id);
   if (el) el.classList.remove("mouth-pulse");
 }
-function pulseMouth(id) {
+function pulseMouth(id, word) {
+  const vowels = word ? (word.match(/[aeiouy]/gi) || []).length : 1;
+  const hold = Math.min(420, 110 + vowels * 70);
   const el = $(id);
   if (!el) return;
   const old = mouthPulseTimers.get(id);
@@ -1946,10 +1948,10 @@ async function chatSpeakReply(answer, clone, language, startedAt) {
     await speakCloneLine(sentence, clone, language, emotionTuning("chat"), {
       onBlocked: () => showHearButton("chat"),
       onStarted: () => hideHearButton("chat"),
-      onBoundary: () => {
+      onBoundary: (w) => {
         // A word boundary from the device voice: a small mouth
         // pulse in step with the speech itself (single timer).
-        pulseMouth("chat-avatar");
+        pulseMouth("chat-avatar", w);
       },
     });
     if (token !== chatState.speakToken) return;
@@ -2321,7 +2323,7 @@ async function demoSpeakReply(answer, startedAt) {
     await speakCloneLine(sentence, DEMO_CLONE, "en-US", emotionTuning("demo"), {
       onBlocked: () => showHearButton("demo"),
       onStarted: () => hideHearButton("demo"),
-      onBoundary: () => pulseMouth("demo-avatar"),
+      onBoundary: (w) => pulseMouth("demo-avatar", w),
     });
     if (token !== demoState.speakToken) return;
     await chatSleep(140);
@@ -2956,7 +2958,7 @@ function speakOneSegment(text, clone, lang, tuning, hooks) {
       const t = tuning || { rate: 1, pitch: 1 };
       utter.pitch = Math.min(2, Math.max(0, (clone ? clone.pitch : 1) * (t.pitch || 1)));
       utter.rate = Math.min(2, Math.max(0.5, (clone ? clone.speed : 1) * (t.rate || 1)));
-      if (hooks && hooks.onBoundary) utter.onboundary = hooks.onBoundary;
+      if (hooks && hooks.onBoundary) utter.onboundary = (e) => hooks.onBoundary((utter.text.slice(e.charIndex || 0).split(/\s+/)[0]) || "");
       utter.onstart = () => {
         started = true; speechPrimed = true; window.__realSpeaking = true;
         if (hooks && hooks.onStarted) hooks.onStarted();

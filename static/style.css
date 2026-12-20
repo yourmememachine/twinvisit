@@ -877,3 +877,10 @@ label:has(#detail-look), label:has(#detail-pitch), label:has(#detail-speed) { di
 /* Status/watermark no overlap, no clipping */
 body.clone-fullscreen #chat-status { left: 16px; right: auto; max-width: 62vw; white-space: normal; text-align: left; }
 body.clone-fullscreen #chat-caption { max-height: 96px; overflow: hidden; }
+
+/* Expression layers + head motion while speaking (closest free
+   on-device approximation; photoreal lip-sync needs a GPU). */
+.talk-stage.emo-happy .face-smile, .talk-stage.emo-warm .face-smile, .talk-stage.emo-playful .face-laugh { opacity: 1; }
+.talk-stage.emo-sad .face-concern, .talk-stage.emo-concerned .face-concern { opacity: 1; }
+.chat-clone-video.mouth-pulse{animation:headSway 1.6s ease-in-out infinite alternate}
+@keyframes headSway{from{transform:scale(1.015) rotate(-.35deg) translateY(0)}to{transform:scale(1.03) rotate(.35deg) translateY(-4px)}}
