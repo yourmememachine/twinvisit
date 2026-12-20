@@ -1,0 +1,73 @@
+"use strict";
+/* TwinVisit service worker: caches ONLY the static app shell so
+   the installed app opens instantly and offline-of-network still
+   shows its face. It never caches /api/ or any account data —
+   those requests always go to the network, untouched. */
+const SHELL_CACHE = "twinvisit-shell-v1";
+const SHELL_FILES = [
+  "/",
+  "/index.html",
+  "/style.css",
+  "/app.js",
+  "/logo.webp",
+  "/manifest.webmanifest",
+  "/icons/icon-192.png",
+  "/icons/icon-512.png",
+  "/icons/icon-maskable-512.png",
+  "/icons/apple-touch-icon.png",
+  "/fonts/dm-sans-latin.woff2",
+  "/fonts/dm-sans-latin-ext.woff2",
+  "/fonts/dm-serif-latin.woff2",
+  "/fonts/dm-serif-latin-ext.woff2",
+  "/vendor/mediapipe-pose/pose.js",
+];
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    caches.open(SHELL_CACHE)
+      .then((cache) => cache.addAll(SHELL_FILES))
+      .then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    caches.keys()
+      .then((keys) => Promise.all(
+        keys.filter((k) => k !== SHELL_CACHE).map((k) => caches.delete(k))
+      ))
+      .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener("fetch", (event) => {
+  const url = new URL(event.request.url);
+  // Account data and sign-in traffic: network only, never cached,
+  // never served from cache. Same for anything cross-origin and
+  // anything that is not a plain GET.
+  if (event.request.method !== "GET" || url.origin !== self.location.origin ||
+      url.pathname.startsWith("/api/")) {
+    return;
+  }
+  if (event.request.mode === "navigate") {
+    // Fresh page when the network answers; the cached shell when
+    // it does not, so the installed app still opens offline.
+    event.respondWith(
+      fetch(event.request).catch(() => caches.match("/index.html"))
+    );
+    return;
+  }
+  // Shell assets: cache first, refresh in the background.
+  event.respondWith(
+    caches.match(event.request).then((cached) => {
+      const refresh = fetch(event.request).then((res) => {
+        if (res && res.ok) {
+          const copy = res.clone();
+          caches.open(SHELL_CACHE).then((cache) => cache.put(event.request, copy));
+        }
+        return res;
+      }).catch(() => cached);
+      return cached || refresh;
+    })
+  );
+});

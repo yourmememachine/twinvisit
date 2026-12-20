@@ -409,6 +409,10 @@ async def security_headers(request: Request, call_next):
     if request.url.path.startswith("/api/"):
         # Account data must never sit in a browser or shared cache.
         response.headers["Cache-Control"] = "no-store"
+    elif request.url.path in ("/sw.js", "/manifest.webmanifest"):
+        # The service worker and manifest must revalidate so an
+        # updated shell reaches installed apps promptly.
+        response.headers["Cache-Control"] = "no-cache"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -423,6 +427,10 @@ async def security_headers(request: Request, call_next):
         # third-party host is a script or connection source.
         "script-src 'self'; "
         "style-src 'self'; "
+        # Fonts and the install manifest are self-hosted too:
+        # the app makes no external request at runtime.
+        "font-src 'self'; "
+        "manifest-src 'self'; "
         "img-src 'self' data: blob:; "
         "media-src 'self' blob:; "
         "connect-src 'self' blob:; "

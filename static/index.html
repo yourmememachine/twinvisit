@@ -2,9 +2,17 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TwinVisit</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TwinVisit — Your clone, like a mirror</title>
+<meta name="description" content="Make your own clone in one minute. It mirrors you live and talks with the people you choose.">
+<meta name="theme-color" content="#102F30">
 <link rel="icon" type="image/webp" href="/logo.webp">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="TwinVisit">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -17,22 +25,39 @@
 </header>
 
 <main>
-  <!-- Auth -->
+  <!-- Landing + auth -->
   <section id="view-auth" class="view">
-    <div id="auth-welcome">
-      <h1 class="hero">Your clone,<br>like a mirror</h1>
-      <p class="lede">Make your own clone in one minute. It mirrors you live and talks with the people you choose.</p>
-      <button id="welcome-create" class="btn primary wide big">Create my clone</button>
-      <button id="welcome-demo" class="btn demo wide big">Try the demo — no sign-up</button>
-      <p class="center">Already have an account? <button id="welcome-signin" class="linklike">Sign in</button></p>
-      <details class="card">
+    <div id="auth-welcome" class="landing">
+      <h1 class="hero">Your clone,<br>like a mirror.</h1>
+      <p class="lede">A familiar face. A familiar voice. A private space to connect with the people you love.</p>
+      <div class="hero-visual" aria-hidden="true">
+        <div class="hero-halo"></div>
+        <div class="talk-avatar"><span class="eye eye-left"></span><span class="eye eye-right"></span><div class="mouth"></div></div>
+      </div>
+      <div class="landing-actions">
+        <button id="welcome-create" class="btn primary big">Create my clone</button>
+        <button id="welcome-demo" class="btn demo big">Try the demo — no sign-up</button>
+        <p class="center">Already have an account? <button id="welcome-signin" class="linklike">Sign in</button></p>
+      </div>
+      <div id="install-hint" class="install-hint hidden">
+        <img src="/icons/icon-192.png" alt="">
+        <p><strong>Keep TwinVisit on your home screen</strong><span id="install-hint-text">Add it like an app — no store, no download.</span></p>
+        <button id="install-btn" class="btn small primary hidden">Install</button>
+        <button id="install-dismiss" class="btn small ghost" aria-label="Dismiss install hint">✕</button>
+      </div>
+      <details class="card align-left">
         <summary>How it works</summary>
         <p>1. Create your account. We email you a 6-digit code to finish.</p>
         <p>2. Say one short phrase on camera. That single recording is your consent and your voice sample.</p>
-        <p>3. Your clone is ready — mirror yourself, type lines for it to say, or bring it live to your circle.</p>
+        <p>3. Your clone is ready — mirror yourself, talk with it, or bring it live to your circle.</p>
         <p class="fine">Only you can make your clone, and only people you accept can ever talk with it. Every recording carries the TwinVisit watermark, always on, with no off switch. Your clone speaks with a device voice for now — not your own cloned voice yet.</p>
       </details>
-      <button class="btn small ghost" data-go="privacy">Privacy notice</button>
+      <div class="landing-footer">
+        <p>Made for the people who matter.</p>
+        <div class="row">
+          <button class="btn small ghost" data-go="privacy">Privacy notice</button>
+        </div>
+      </div>
     </div>
     <div class="card hidden" id="auth-card">
       <div id="auth-main">
@@ -40,12 +65,12 @@
           <button id="tab-login" class="tab active">Sign in</button>
           <button id="tab-register" class="tab">Create account</button>
         </div>
-        <label>Email <input id="auth-email" type="email" autocomplete="email"></label>
-        <label id="auth-name-row" class="hidden">Your name <input id="auth-name" type="text" autocomplete="name"></label>
+        <label>Email <input id="auth-email" type="email" autocomplete="email" placeholder="you@example.com"></label>
+        <label id="auth-name-row" class="hidden">Your name <input id="auth-name" type="text" autocomplete="name" placeholder="Your name"></label>
         <label id="auth-age-row" class="hidden checkbox"><input id="auth-age" type="checkbox"> I am 18 or older</label>
-        <label>Password <input id="auth-password" type="password" autocomplete="current-password"></label>
+        <label>Password <input id="auth-password" type="password" autocomplete="current-password" placeholder="Your password"></label>
         <button id="auth-submit" class="btn primary wide big">Sign in</button>
-        <p id="auth-error" class="error"></p>
+        <p id="auth-error" class="error" role="alert"></p>
         <div class="row">
           <button id="forgot-btn" class="btn small ghost">Forgot password?</button>
           <button id="auth-back" class="btn small ghost">Back</button>
@@ -55,9 +80,9 @@
       <div id="auth-otp" class="hidden">
         <h2>Check your email</h2>
         <p>We sent a 6-digit code to <span id="otp-email"></span>. It expires in 10 minutes.</p>
-        <label>Code <input id="otp-code" type="text" inputmode="numeric" maxlength="6" placeholder="6-digit code"></label>
+        <label>Code <input id="otp-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code"></label>
         <button id="otp-verify" class="btn primary wide big">Verify and create my account</button>
-        <p id="otp-error" class="error"></p>
+        <p id="otp-error" class="error" role="alert"></p>
         <p id="otp-note" class="fine"></p>
         <div class="row">
           <button id="otp-resend" class="btn small">Send a new code</button>
@@ -67,26 +92,26 @@
       <div id="auth-stepup" class="hidden">
         <h2>One more step</h2>
         <p>Your password was right. We emailed a 6-digit code to <span id="stepup-email"></span> to confirm it is really you. It expires in 10 minutes.</p>
-        <label>Code <input id="stepup-code" type="text" inputmode="numeric" maxlength="6" placeholder="6-digit code"></label>
+        <label>Code <input id="stepup-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code"></label>
         <button id="stepup-verify" class="btn primary wide big">Verify and sign in</button>
-        <p id="stepup-error" class="error"></p>
+        <p id="stepup-error" class="error" role="alert"></p>
         <button id="stepup-back" class="btn small ghost">Start over</button>
       </div>
       <div id="auth-reset" class="hidden">
         <h2>Reset your password</h2>
         <div id="reset-step-1">
           <p>Type your account email and we will send a 6-digit reset code if that email has an account.</p>
-          <label>Email <input id="reset-email" type="email" autocomplete="email"></label>
-          <button id="reset-request" class="btn primary wide">Send reset code</button>
+          <label>Email <input id="reset-email" type="email" autocomplete="email" placeholder="you@example.com"></label>
+          <button id="reset-request" class="btn primary wide big">Send reset code</button>
         </div>
         <div id="reset-step-2" class="hidden">
           <p id="reset-note" class="fine"></p>
-          <label>Code <input id="reset-code" type="text" inputmode="numeric" maxlength="6" placeholder="6-digit code"></label>
-          <label>New password <input id="reset-password" type="password" autocomplete="new-password"></label>
-          <button id="reset-verify" class="btn primary wide">Set new password</button>
+          <label>Code <input id="reset-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code"></label>
+          <label>New password <input id="reset-password" type="password" autocomplete="new-password" placeholder="New password"></label>
+          <button id="reset-verify" class="btn primary wide big">Set new password</button>
           <p class="fine">Setting a new password signs your account out on every device.</p>
         </div>
-        <p id="reset-error" class="error"></p>
+        <p id="reset-error" class="error" role="alert"></p>
         <button id="reset-back" class="btn small ghost">Back to sign in</button>
       </div>
     </div>
@@ -97,11 +122,13 @@
     <h1>Meet Maya</h1>
     <p class="demo-label">Demo — a sample clone, not a real person</p>
     <div class="talk-stage" id="demo-stage" role="button" aria-label="Maya, the demo clone. Tap to interrupt while she is speaking.">
+      <span class="stage-name">Maya</span>
       <video id="demo-camera" class="chat-camera hidden" autoplay playsinline muted></video>
       <div class="talk-avatar" id="demo-avatar"><span class="eye eye-left"></span><span class="eye eye-right"></span><div class="mouth"></div></div>
-      <p id="demo-status" class="chat-status" aria-live="polite">Here with you</p>
+      <div class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></div>
       <p id="demo-caption" class="talk-caption">Hello! I'm Maya, a sample clone. Ask me something.</p>
-      <p id="demo-hint" class="fine chat-hint hidden">Tap to interrupt</p>
+      <p id="demo-hint" class="chat-hint hidden">Tap to interrupt</p>
+      <p id="demo-status" class="chat-status" aria-live="polite">Here with you</p>
       <span class="watermark">TwinVisit</span>
     </div>
     <div class="row chat-tools">
@@ -114,7 +141,7 @@
     <div class="row chat-input-row">
       <input id="demo-text" type="text" placeholder="Talk to Maya…" maxlength="500" aria-label="Message to Maya, the demo clone">
       <button id="demo-mic" class="btn hidden" aria-label="Speak instead of typing">🎤</button>
-      <button id="demo-send" class="btn primary big">Send</button>
+      <button id="demo-send" class="btn primary">Send</button>
     </div>
     <button id="demo-create" class="btn primary wide big">Create my clone</button>
     <p class="fine center">Demo — a sample clone, not a real person. Your own clone takes about a minute to make.</p>
@@ -122,19 +149,28 @@
 
   <!-- Home -->
   <section id="view-home" class="view hidden">
-    <h1 id="home-greeting">Hello</h1>
-    <div id="home-clone-card" class="card"></div>
+    <h1 id="home-greeting" class="home-greeting">Hello</h1>
+    <p id="home-sub" class="home-sub">Your mirror is here.</p>
+    <div id="home-clone-card"></div>
     <button class="btn primary action wide-action" data-go="chat">Talk to my clone<span>Chat with your clone — it answers you back</span></button>
     <div class="action-grid">
-      <button class="btn primary action" data-go="mirror">Mirror<span>Your clone copies you live</span></button>
-      <button class="btn primary action" data-go="talk">Say a line<span>Type it, your clone says it</span></button>
-      <button class="btn primary action" data-go="live">Live Talk<span>Bring your clone to your circle</span></button>
-      <button class="btn primary action" data-go="connections">My Circle<span>The people you chose</span></button>
+      <button class="btn action" data-go="mirror">Mirror<span>Your clone copies you live</span></button>
+      <button class="btn action" data-go="talk">Say a line<span>Type it, your clone says it</span></button>
+      <button class="btn action" data-go="live">Live Talk<span>Bring your clone to your circle</span></button>
+      <button class="btn action" data-go="connections">My Circle<span>The people you chose</span></button>
     </div>
-    <div class="row">
+    <div class="card" id="home-recent-card">
+      <h2>Recent moments</h2>
+      <div id="home-recent"><p class="fine">Your recent talks with your clone will rest here.</p></div>
+    </div>
+    <div class="row home-secondary">
       <button class="btn" data-go="create">＋ New clone</button>
       <button class="btn ghost" data-go="clones">My clones &amp; settings</button>
       <button class="btn ghost" data-go="settings">Family Vault</button>
+    </div>
+    <div class="card privacy-reminder">
+      <svg class="lock" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+      <p>Private by design. Only people you approve can talk with your clone, every recording carries its watermark, and you can delete everything at any time.</p>
     </div>
     <details class="card">
       <summary>Trust &amp; privacy</summary>
@@ -149,32 +185,52 @@
     </details>
   </section>
 
-  <!-- Create -->
+  <!-- Create: one screen, three gentle sections -->
   <section id="view-create" class="view hidden">
-    <h1>Create my clone</h1>
-    <p class="lede">One screen. About a minute.</p>
+    <div class="create-head">
+      <h1>Let's create your mirror.</h1>
+      <span class="progress-count" aria-hidden="true">01 / 03</span>
+    </div>
+    <p class="lede">One screen. About a minute. Nothing happens without your say-so.</p>
 
     <div class="card">
-      <h2>1 · Your clone's name</h2>
-      <input id="clone-name" type="text" placeholder="My Clone" aria-label="Clone name">
+      <h2>Your clone's name</h2>
+      <label class="flush">Name
+        <input id="clone-name" type="text" placeholder="My Clone" aria-label="Clone name">
+      </label>
     </div>
 
     <div class="card">
-      <h2>2 · Say this on camera</h2>
+      <h2>Say this on camera</h2>
+      <p>Before you record, read this plainly: this one recording creates a representation of your appearance and voice. It is your consent and your voice sample in a single take. The camera video stays on your device with the watermark burned in; only the short voice recording is saved, in your account only. The server checks the phrase and that the recording is real audio — it cannot listen to it or verify your voice.</p>
       <p id="consent-phrase" class="phrase">Getting your phrase…</p>
-      <video id="consent-video" autoplay playsinline muted class="hidden"></video>
-      <button id="consent-rec-btn" class="btn primary wide big">● Record</button>
-      <p id="sample-status" class="fine">One recording does it all — it is your consent and your voice sample.</p>
+      <div class="consent-preview">
+        <video id="consent-video" autoplay playsinline muted class="hidden"></video>
+        <div class="framing-guide" aria-hidden="true"></div>
+        <div id="consent-countdown" class="countdown hidden" aria-hidden="true">3</div>
+      </div>
+      <div class="record-row">
+        <button id="consent-rec-btn" class="record-btn" aria-label="Record your consent phrase">
+          <span class="record-dot"></span>
+        </button>
+        <span id="consent-rec-label" class="record-label">Record</span>
+        <span id="consent-timer" class="record-timer" aria-live="polite"></span>
+      </div>
+      <p id="sample-status" class="fine center">One recording does it all — it is your consent and your voice sample. Look at the camera and read the phrase out loud.</p>
       <audio id="sample-preview" controls class="hidden"></audio>
       <div id="consent-download"></div>
     </div>
 
     <div class="card">
-      <h2>3 · Done</h2>
-      <label class="checkbox"><input id="consent-confirm" type="checkbox"> This recording is me, and this clone is mine.</label>
+      <h2>Your word on it</h2>
+      <div class="ack-list">
+        <label class="checkbox"><input id="consent-confirm" type="checkbox"> This recording is me, and this clone is mine. It creates a representation of my appearance and voice.</label>
+        <label class="checkbox"><input id="consent-ack-circle" type="checkbox"> Only people I approve can ever access my clone.</label>
+        <label class="checkbox"><input id="consent-ack-watermark" type="checkbox"> Recordings carry a permanent, visible watermark that cannot be turned off.</label>
+      </div>
       <button id="create-finish" class="btn primary wide big" disabled>Create my clone</button>
-      <p id="create-error" class="error"></p>
-      <p class="fine">The camera video stays on your device, watermark always on. Only the short voice recording is saved, in your account only. The server checks the phrase and that the recording is real audio — it cannot listen to it or verify your voice.</p>
+      <p id="create-error" class="error" role="alert"></p>
+      <p class="fine">You stay in control: pause, share, or delete your clone whenever you like.</p>
     </div>
   </section>
 
@@ -182,11 +238,13 @@
   <section id="view-chat" class="view hidden">
     <h1>Talk to my clone</h1>
     <div class="talk-stage" id="chat-stage" role="button" aria-label="Your clone. Tap to interrupt while it is speaking.">
+      <span class="stage-name" id="chat-stage-name">Your clone</span>
       <video id="chat-camera" class="chat-camera hidden" autoplay playsinline muted></video>
       <div class="talk-avatar" id="chat-avatar"><span class="eye eye-left"></span><span class="eye eye-right"></span><div class="mouth"></div></div>
+      <div class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+      <p id="chat-caption" class="talk-caption">Hi. It's nice to see you.</p>
+      <p id="chat-hint" class="chat-hint hidden">Tap to interrupt</p>
       <p id="chat-status" class="chat-status" aria-live="polite">Here with you</p>
-      <p id="chat-caption" class="talk-caption">Say hello to your clone.</p>
-      <p id="chat-hint" class="fine chat-hint hidden">Tap to interrupt</p>
       <span class="watermark">TwinVisit</span>
     </div>
     <div class="row chat-tools">
@@ -202,9 +260,9 @@
     <div class="row chat-input-row">
       <input id="chat-text" type="text" placeholder="Talk to your clone…" maxlength="500" aria-label="Message to your clone">
       <button id="chat-mic" class="btn hidden" aria-label="Speak instead of typing">🎤</button>
-      <button id="chat-send" class="btn primary big">Send</button>
+      <button id="chat-send" class="btn primary">Send</button>
     </div>
-    <p id="chat-error" class="error"></p>
+    <p id="chat-error" class="error" role="alert"></p>
     <details class="card" id="chat-past-card">
       <summary>Past talks</summary>
       <p class="fine">Your talks with your clone, saved in your account only. Tap one to read it again, or delete it.</p>
@@ -215,25 +273,30 @@
   <!-- Mirror -->
   <section id="view-mirror" class="view hidden">
     <h1>Mirror</h1>
+    <p class="lede">Move naturally. Your mirror follows.</p>
     <label>Clone
       <select id="mirror-clone-select"></select>
     </label>
     <div class="mirror-stage">
       <div class="pane">
         <video id="mirror-you" autoplay playsinline muted></video>
+        <div class="framing-guide" aria-hidden="true"></div>
         <span class="pane-label">You</span>
       </div>
       <div class="pane clone-pane">
         <video id="mirror-clone" autoplay playsinline muted></video>
         <canvas id="mirror-overlay"></canvas>
-        <span class="pane-label">Your Clone</span>
+        <span class="pane-label">Your mirror</span>
         <span class="watermark">TwinVisit</span>
       </div>
     </div>
-    <p id="mirror-status" class="fine">Camera is off. Tap Start — your clone copies you live. Recordings carry the watermark in every frame, always on, no off switch.</p>
-    <div class="row">
+    <p id="mirror-status" class="fine">Your camera is off. When you tap Start camera, your browser will ask permission — your picture stays on this device, and recordings carry the watermark in every frame, always on, no off switch.</p>
+    <div class="mirror-controls">
+      <button id="mirror-record" class="mirror-record-btn" disabled aria-label="Record session">
+        <span class="record-dot"></span>
+      </button>
+      <span id="mirror-record-label" class="record-label">Record</span>
       <button id="mirror-start" class="btn primary big">Start camera</button>
-      <button id="mirror-record" class="btn" disabled>Record session</button>
     </div>
     <div id="mirror-playback" class="hidden">
       <h2>Your recording (this device only)</h2>
@@ -242,15 +305,17 @@
     </div>
   </section>
 
-  <!-- Talk -->
+  <!-- Talk (say a line) -->
   <section id="view-talk" class="view hidden">
-    <h1>Talk</h1>
+    <h1>Say a line</h1>
     <label>Clone
       <select id="talk-clone-select"></select>
     </label>
     <div id="talk-stage" class="talk-stage">
+      <span class="stage-name" id="talk-stage-name">Your clone</span>
       <div id="talk-avatar" class="talk-avatar"><span class="eye eye-left"></span><span class="eye eye-right"></span><div class="mouth"></div></div>
       <p id="talk-caption" class="talk-caption">Your clone is ready.</p>
+      <p class="chat-status">Here with you</p>
       <span class="watermark">TwinVisit</span>
     </div>
     <p class="fine">Your clone speaks with this device's voice for that language — not your own cloned voice yet. Which voices exist depends on your device. Your own cloned voice arrives with the voice-cloning step.</p>
@@ -261,7 +326,7 @@
       <input id="talk-text" type="text" placeholder="Type anything, your clone will say it" maxlength="500">
     </label>
     <button id="talk-say" class="btn primary wide big">Say it</button>
-    <p id="talk-error" class="error"></p>
+    <p id="talk-error" class="error" role="alert"></p>
     <details class="card">
       <summary>Say it in another language</summary>
       <p class="fine">Translation happens on this device only — nothing is sent anywhere. If this browser cannot translate, your line is spoken exactly as typed, and the note below says so.</p>
@@ -273,7 +338,7 @@
       </label>
       <button id="tr-say" class="btn wide">Translate &amp; say it</button>
       <p id="tr-note" class="fine"></p>
-      <p id="tr-error" class="error"></p>
+      <p id="tr-error" class="error" role="alert"></p>
     </details>
     <details class="card">
       <summary>Picture &amp; connection</summary>
@@ -295,7 +360,7 @@
       </label>
       <button id="ask-btn" class="btn wide">Ask</button>
       <p id="ask-answer" class="talk-caption"></p>
-      <p id="ask-error" class="error"></p>
+      <p id="ask-error" class="error" role="alert"></p>
     </details>
     <h2>History</h2>
     <ul id="talk-history" class="list"></ul>
@@ -321,7 +386,7 @@
       <label>Speed <input id="detail-speed" type="range" min="0.5" max="2" step="0.1" value="1"></label>
       <p id="detail-settings-note" class="fine"></p>
       <label class="checkbox"><input id="detail-share" type="checkbox"> Share this clone's saved Q&amp;A and stories with my circle (off unless you turn it on)</label>
-      <p id="detail-error" class="error"></p>
+      <p id="detail-error" class="error" role="alert"></p>
 
       <h2>Memory</h2>
       <p class="fine">Stories and answers your clone can use. Private unless you turn sharing on above.</p>
@@ -344,7 +409,7 @@
         <select id="mem-language"></select>
       </label>
       <button id="mem-add" class="btn">Save memory</button>
-      <p id="mem-error" class="error"></p>
+      <p id="mem-error" class="error" role="alert"></p>
       <ul id="mem-list" class="list"></ul>
 
       <h2>Time Capsule</h2>
@@ -364,7 +429,7 @@
         <select id="cap-language"></select>
       </label>
       <button id="cap-add" class="btn">Schedule capsule</button>
-      <p id="cap-error" class="error"></p>
+      <p id="cap-error" class="error" role="alert"></p>
       <ul id="cap-list" class="list"></ul>
 
       <h2>Family safe-word</h2>
@@ -376,7 +441,7 @@
         <button id="safeword-set" class="btn">Set safe-word</button>
         <button id="safeword-remove" class="btn ghost">Remove safe-word</button>
       </div>
-      <p id="safeword-error" class="error"></p>
+      <p id="safeword-error" class="error" role="alert"></p>
     </div>
 
     <div class="card">
@@ -384,9 +449,9 @@
       <p>Deleting your account removes everything. This cannot be undone.</p>
       <div class="row">
         <button class="btn small" data-go="privacy">Privacy notice</button>
-        <button id="delete-account-btn" class="btn small">Delete my account</button>
+        <button id="delete-account-btn" class="btn small danger">Delete my account</button>
       </div>
-      <p id="account-error" class="error"></p>
+      <p id="account-error" class="error" role="alert"></p>
     </div>
   </section>
 
@@ -403,14 +468,15 @@
       <label>Guest — a person in your circle
         <select id="live-guest-select"></select>
       </label>
-      <div class="card">
+      <p id="precall-summary" class="precall-summary">Choose who is joining, and your clone will be part of the conversation — clearly labelled, always.</p>
+      <div class="card nested">
         <h2>First time together?</h2>
         <p class="fine">You both confirm once: this is your clone, and your guest knows they are talking with an AI twin. The clone always carries its "AI Twin" badge.</p>
         <p id="lobby-status" class="fine">Pick a clone and a guest to see the lobby status.</p>
         <button id="lobby-confirm" class="btn">Record my confirmation</button>
       </div>
       <button id="room-create" class="btn primary wide big">Open the room</button>
-      <p id="live-error" class="error"></p>
+      <p id="live-error" class="error" role="alert"></p>
       <h2>Rooms</h2>
       <ul id="room-list" class="list"></ul>
     </div>
@@ -418,31 +484,33 @@
     <div id="live-room" class="card hidden">
       <h2 id="room-title">Room</h2>
       <p id="room-presence" class="fine"></p>
-      <div class="mirror-stage">
-        <div class="pane clone-pane" id="room-clone-pane">
-          <video id="room-clone-video" autoplay playsinline muted></video>
-          <div id="room-clone-figure" class="talk-avatar hidden"><span class="eye eye-left"></span><span class="eye eye-right"></span><div class="mouth"></div></div>
-          <span class="pane-label">Your Clone</span>
-          <span class="ai-badge">AI Twin</span>
-          <span class="watermark">TwinVisit</span>
-        </div>
-        <div class="pane">
+      <div class="room-stage">
+        <div class="pane main-tile">
           <video id="room-you-video" autoplay playsinline muted></video>
           <span class="pane-label" id="room-you-label">You</span>
         </div>
+        <div class="pane clone-pane clone-tile" id="room-clone-pane">
+          <video id="room-clone-video" autoplay playsinline muted></video>
+          <div id="room-clone-figure" class="talk-avatar hidden"><span class="eye eye-left"></span><span class="eye eye-right"></span><div class="mouth"></div></div>
+          <span class="pane-label">Your clone</span>
+          <span class="ai-badge">AI Twin</span>
+          <span class="watermark">TwinVisit</span>
+        </div>
       </div>
-      <p id="room-live-person" class="phrase hidden">LIVE PERSON — you are talking with the real person now, not the clone.</p>
+      <p id="room-live-person" class="phrase live-person hidden">LIVE PERSON — you are talking with the real person now, not the clone.</p>
       <p id="room-caption" class="talk-caption"></p>
-      <div class="row">
-        <button id="room-cam" class="btn small">Start my camera</button>
-        <label>Connection mode
-          <select id="conn-mode-room">
-            <option value="full">Full — mirror picture</option>
-            <option value="light">Light — still picture</option>
-            <option value="voice">Voice only — no picture</option>
-          </select>
-        </label>
+      <div class="room-controls">
+        <button id="room-cam" class="btn">Start my camera</button>
+        <button id="room-end" class="btn end">End the room</button>
+        <button id="room-leave" class="btn ghost">Back to rooms</button>
       </div>
+      <label>Connection mode
+        <select id="conn-mode-room">
+          <option value="full">Full — mirror picture</option>
+          <option value="light">Light — still picture</option>
+          <option value="voice">Voice only — no picture</option>
+        </select>
+      </label>
       <p id="conn-mode-room-note" class="fine"></p>
 
       <div id="room-owner-tools">
@@ -479,15 +547,15 @@
         <h2>How are you feeling?</h2>
         <p class="fine">Tap a mood and the clone softens or brightens how it speaks, and answers out loud.</p>
         <div class="row" id="mood-row">
-          <button class="btn small" data-mood="calm">Calm</button>
-          <button class="btn small" data-mood="happy">Happy</button>
-          <button class="btn small" data-mood="tired">Tired</button>
-          <button class="btn small" data-mood="sad">Sad</button>
+          <button class="btn small chip" data-mood="calm">Calm</button>
+          <button class="btn small chip" data-mood="happy">Happy</button>
+          <button class="btn small chip" data-mood="tired">Tired</button>
+          <button class="btn small chip" data-mood="sad">Sad</button>
         </div>
         <div class="row" id="reaction-row">
-          <button class="btn small" data-reaction="😂">😂</button>
-          <button class="btn small" data-reaction="❤️">❤️</button>
-          <button class="btn small" data-reaction="👏">👏</button>
+          <button class="btn small chip" data-reaction="😂">😂</button>
+          <button class="btn small chip" data-reaction="❤️">❤️</button>
+          <button class="btn small chip" data-reaction="👏">👏</button>
         </div>
       </div>
 
@@ -511,9 +579,7 @@
 
       <h2>Conversation</h2>
       <ul id="room-transcript" class="list"></ul>
-      <p id="room-error" class="error"></p>
-      <button id="room-end" class="btn">End the room</button>
-      <button id="room-leave" class="btn ghost">Back to rooms</button>
+      <p id="room-error" class="error" role="alert"></p>
     </div>
 
     <details class="card">
@@ -539,7 +605,7 @@
         <select id="ci-language"></select>
       </label>
       <button id="ci-add" class="btn">Save check-in</button>
-      <p id="ci-error" class="error"></p>
+      <p id="ci-error" class="error" role="alert"></p>
       <h2>Due today</h2>
       <ul id="ci-due" class="list"></ul>
       <h2>All my check-ins</h2>
@@ -553,15 +619,15 @@
     </details>
   </section>
 
-  <!-- Connections -->
+  <!-- Circle -->
   <section id="view-connections" class="view hidden">
     <h1>My Circle</h1>
-    <p class="lede">Only people you chose can talk with your clone. Invite by their exact email — nobody is added without a yes.</p>
+    <p class="lede">The people you choose. Only they can talk with your clone — invite by their exact email, and nobody is added without a yes.</p>
     <div class="card">
-      <h2>Add a person</h2>
-      <label>Their account email <input id="conn-email" type="email" autocomplete="off"></label>
+      <h2>Invite someone</h2>
+      <label>Their account email <input id="conn-email" type="email" autocomplete="off" placeholder="family@example.com"></label>
       <button id="conn-send" class="btn primary wide big">Send request</button>
-      <p id="conn-error" class="error"></p>
+      <p id="conn-error" class="error" role="alert"></p>
     </div>
     <div class="card">
       <h2>Requests for you</h2>
@@ -570,7 +636,7 @@
     <div class="card">
       <h2>Your circle</h2>
       <ul id="conn-circle" class="list"></ul>
-      <h2>Sent by you</h2>
+      <h2>Waiting for a yes</h2>
       <ul id="conn-outgoing" class="list"></ul>
     </div>
     <details class="card">
@@ -581,14 +647,14 @@
       </label>
       <button id="shared-load" class="btn">See their shared clones</button>
       <ul id="shared-list" class="list"></ul>
-      <p id="shared-error" class="error"></p>
+      <p id="shared-error" class="error" role="alert"></p>
     </details>
     <details class="card">
       <summary>For you — time capsules</summary>
       <p class="fine">Capsules for you appear here when their time arrives — never before.</p>
       <button id="inbox-load" class="btn">Check my inbox</button>
       <ul id="inbox-list" class="list"></ul>
-      <p id="inbox-error" class="error"></p>
+      <p id="inbox-error" class="error" role="alert"></p>
     </details>
   </section>
 
@@ -600,14 +666,14 @@
       <p>Your samples and memories are <strong>never used to train anything</strong>. Record your agreement to keep that lock on:</p>
       <p id="vault-state" class="fine"></p>
       <button id="vault-attest" class="btn primary">Record my attestation</button>
-      <p id="vault-error" class="error"></p>
+      <p id="vault-error" class="error" role="alert"></p>
       <p class="fine">Honestly: your data is protected by your account and password. The app adds no extra encryption layer, and does not claim to.</p>
     </div>
     <div class="card">
       <h2>Export my vault</h2>
       <p>Download everything that is yours as one file.</p>
       <button id="vault-export" class="btn">Download my vault (JSON)</button>
-      <p id="export-error" class="error"></p>
+      <p id="export-error" class="error" role="alert"></p>
     </div>
     <div class="card">
       <h2>Safe-words</h2>
@@ -652,12 +718,21 @@
   </section>
 </main>
 
-<nav id="bottom-nav" class="bottom-nav hidden">
-  <button data-go="home">Home</button>
-  <button data-go="mirror">Mirror</button>
-  <button data-go="talk">Talk</button>
-  <button data-go="live">Live</button>
-  <button data-go="connections">Circle</button>
+<div id="creating-overlay" class="creating-overlay hidden" role="status">
+  <div class="hero-halo" aria-hidden="true"></div>
+  <div class="talk-avatar" aria-hidden="true"><span class="eye eye-left"></span><span class="eye eye-right"></span><div class="mouth"></div></div>
+  <h2>Your mirror is being created</h2>
+  <p>One moment — bringing your clone to life.</p>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<nav id="bottom-nav" class="bottom-nav hidden" aria-label="Main">
+  <button data-go="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/></svg>Home</button>
+  <button data-go="mirror"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 21v-3"/></svg>Mirror</button>
+  <button data-go="talk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12Z"/><path d="M8.5 11h.01M12 11h.01M15.5 11h.01"/></svg>Talk</button>
+  <button data-go="live"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="13" height="12" rx="3"/><path d="m16 10.5 5-3v9l-5-3"/></svg>Live</button>
+  <button data-go="connections"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c.8-3.2 3-5 6-5s5.2 1.8 6 5"/><circle cx="17" cy="9" r="2.8"/><path d="M16.5 15.2c2.4.3 4 1.9 4.6 4.8"/></svg>Circle</button>
 </nav>
 
 <script src="/vendor/mediapipe-pose/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk"></script>

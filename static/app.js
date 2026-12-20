@@ -60,14 +60,38 @@ async function api(path, options = {}) {
     headers["Content-Type"] = "application/json";
     body = JSON.stringify(body);
   }
-  const res = await fetch(path, { method: options.method || "GET", headers, body });
+  let res;
+  try {
+    res = await fetch(path, { method: options.method || "GET", headers, body });
+  } catch (e) {
+    // A network failure is not the user's fault and never shows
+    // technical words: say what happened and what to do.
+    throw new Error("We couldn't reach TwinVisit just now. Check your connection and try again.");
+  }
   if (!res.ok) {
-    let msg = "Request failed (" + res.status + ")";
-    try { msg = (await res.json()).detail || msg; } catch (e) { /* keep default */ }
+    let msg = "";
+    try { msg = (await res.json()).detail || ""; } catch (e) { /* no detail sent */ }
+    if (!msg) {
+      msg = res.status >= 500
+        ? "Something went wrong on our side. Please try again in a moment."
+        : "That didn't go through. Please check and try again.";
+    }
     throw new Error(msg);
   }
   const type = res.headers.get("content-type") || "";
   return type.includes("application/json") ? res.json() : res.text();
+}
+
+/* A small, warm confirmation that floats above the nav and fades
+   on its own — feedback for saves that have no screen of their own. */
+let toastTimer = null;
+function toast(text) {
+  const el = $("toast");
+  if (!el) return;
+  el.textContent = text;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
 }
 
 function show(view) {
@@ -98,8 +122,36 @@ document.querySelectorAll("[data-go]").forEach((btn) => {
 
 function emptyItem(list, text) {
   const li = document.createElement("li");
+  li.className = "empty-note";
   li.textContent = text;
   list.appendChild(li);
+}
+
+/* A person in your circle, as a warm card: initial, name, and in
+   plain words what they can do — never "full access". */
+function memberCard(person, accessLine) {
+  const li = document.createElement("li");
+  li.className = "member-card";
+  const main = document.createElement("span");
+  main.className = "member-main";
+  const avatar = document.createElement("span");
+  avatar.className = "avatar-initial";
+  avatar.setAttribute("aria-hidden", "true");
+  const name = (person && (person.display_name || person.email)) || "?";
+  avatar.textContent = name.trim().charAt(0).toUpperCase() || "?";
+  const text = document.createElement("span");
+  const nameEl = document.createElement("span");
+  nameEl.className = "member-name";
+  nameEl.textContent = personLabel(person);
+  const access = document.createElement("span");
+  access.className = "member-access";
+  access.textContent = accessLine;
+  text.append(nameEl, document.createElement("br"), access);
+  main.append(avatar, text);
+  const actions = document.createElement("span");
+  actions.className = "member-actions";
+  li.append(main, actions);
+  return { li, actions };
 }
 
 /* ---------- recording format negotiation ---------- */
@@ -333,37 +385,92 @@ function onSignedIn(newAccount) {
 
 /* ---------- home ---------- */
 function renderHome() {
-  const name = (state.user && state.user.display_name) || "";
-  $("home-greeting").textContent = name ? "Hello, " + name.split(" ")[0] : "Hello";
+  const hour = new Date().getHours();
+  const part = hour < 12 ? "Good morning." : hour < 18 ? "Good afternoon." : "Good evening.";
+  $("home-greeting").textContent = part;
+  $("home-sub").textContent = "Your mirror is here.";
   const card = $("home-clone-card");
   card.innerHTML = "";
-  const act = activeClone();
+  card.className = "clone-hero";
+  const figure = document.createElement("div");
+  figure.className = "talk-avatar";
+  figure.setAttribute("aria-hidden", "true");
+  const eyeL = document.createElement("span"); eyeL.className = "eye eye-left";
+  const eyeR = document.createElement("span"); eyeR.className = "eye eye-right";
+  const mouth = document.createElement("div"); mouth.className = "mouth";
+  figure.append(eyeL, eyeR, mouth);
+  const text = document.createElement("div");
+  text.className = "clone-hero-text";
   const title = document.createElement("h2");
   const line = document.createElement("p");
   line.className = "fine";
+  const act = activeClone();
   if (act) {
-    title.textContent = act.name + " is ready";
-    line.textContent = "Your clone is active. Pick what to do below.";
-  } else if (state.clones.length) {
+    title.textContent = act.name;
+    const ready = document.createElement("p");
+    ready.className = "ready-line";
+    ready.textContent = "Ready";
+    line.textContent = "Your clone is active and waiting for you.";
+    text.append(title, ready, line);
+    card.append(figure, text);
+    renderRecentMoments(act);
+    return;
+  }
+  if (state.clones.length) {
     title.textContent = "Almost there";
     line.textContent = "Your clone is not finished yet — one short recording and it is ready.";
     const btn = document.createElement("button");
     btn.className = "btn primary wide big";
     btn.textContent = "Finish my clone";
     btn.addEventListener("click", () => show("create"));
-    card.append(title, line, btn);
-    return;
+    text.append(title, line, btn);
   } else {
     title.textContent = "No clone yet";
-    line.textContent = "Make yours in about a minute — one short recording on camera.";
+    line.textContent = "Make yours in about a minute — one short recording on camera, made by you, for the people you choose.";
     const btn = document.createElement("button");
     btn.className = "btn primary wide big";
     btn.textContent = "Create my clone";
     btn.addEventListener("click", () => show("create"));
-    card.append(title, line, btn);
-    return;
+    text.append(title, line, btn);
   }
-  card.append(title, line);
+  card.append(figure, text);
+  $("home-recent").innerHTML = "";
+  const p = document.createElement("p");
+  p.className = "fine";
+  p.textContent = "Your recent talks with your clone will rest here.";
+  $("home-recent").appendChild(p);
+}
+
+/* Recent moments: the last talk or two, honestly — nothing is
+   invented, and an empty shelf says so warmly. */
+async function renderRecentMoments(clone) {
+  const box = $("home-recent");
+  try {
+    const out = await api("/api/clones/" + clone.id + "/chat-sessions");
+    box.innerHTML = "";
+    if (!out.sessions.length) {
+      const p = document.createElement("p");
+      p.className = "fine";
+      p.textContent = "No talks yet. Say hello to " + clone.name + " — it answers from the memories you saved.";
+      box.appendChild(p);
+      return;
+    }
+    const list = document.createElement("ul");
+    list.className = "list";
+    out.sessions.slice(0, 3).forEach((s) => {
+      const li = document.createElement("li");
+      const label = document.createElement("span");
+      const when = new Date((s.updated_at || "").replace(" ", "T") + "Z");
+      const dateText = isNaN(when) ? "" : when.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+      label.textContent = (s.preview || "A talk with " + clone.name) + (dateText ? " · " + dateText : "");
+      const open = document.createElement("button");
+      open.className = "btn small"; open.textContent = "Open";
+      open.addEventListener("click", () => { show("chat"); openPastTalk(s.id); });
+      li.append(label, open);
+      list.appendChild(li);
+    });
+    box.appendChild(list);
+  } catch (e) { /* recent moments are a nicety; home still works */ }
 }
 
 /* ---------- clones ---------- */
@@ -421,6 +528,15 @@ function fillCloneSelects() {
     const act = activeClone();
     if (act) sel.value = act.id;
   });
+  updateStageNames();
+}
+
+/* The stage always names whose clone this is, top-left. */
+function updateStageNames() {
+  const chat = cloneById($("chat-clone-select").value);
+  if (chat) $("chat-stage-name").textContent = chat.name;
+  const talk = cloneById($("talk-clone-select").value);
+  if (talk) $("talk-stage-name").textContent = talk.name;
 }
 
 /* ---------- create: one screen ---------- */
@@ -461,9 +577,16 @@ async function prepareCreate() {
 }
 
 function updateCreateFinish() {
-  $("create-finish").disabled = !(state.draft && state.sampleBlob && $("consent-confirm").checked);
+  // Three separate acknowledgements, each ticked on its own:
+  // the recording is me and creates my representation, only
+  // people I approve can access it, and recordings carry the
+  // permanent watermark. No recording or any tick missing, no clone.
+  $("create-finish").disabled = !(state.draft && state.sampleBlob && $("consent-confirm").checked
+    && $("consent-ack-circle").checked && $("consent-ack-watermark").checked);
 }
 $("consent-confirm").addEventListener("change", updateCreateFinish);
+$("consent-ack-circle").addEventListener("change", updateCreateFinish);
+$("consent-ack-watermark").addEventListener("change", updateCreateFinish);
 
 /* The consent recording follows the same watermark rule as Mirror
    Mode: it is drawn onto a canvas, painted by the same
@@ -490,9 +613,20 @@ function drawConsentFrame() {
 }
 
 let consentStream = null, consentRecorder = null, sampleRecorder = null;
+let consentTimer = null, consentCounting = false;
+
+function setConsentRecordingUi(recording, label) {
+  $("consent-rec-btn").classList.toggle("recording", recording);
+  $("consent-rec-label").textContent = label;
+  if (!recording) {
+    clearInterval(consentTimer); consentTimer = null;
+    $("consent-timer").textContent = "";
+  }
+}
 
 $("consent-rec-btn").addEventListener("click", async () => {
   $("create-error").textContent = "";
+  if (consentCounting) return;
   if (consentRecorder && consentRecorder.state === "recording") {
     consentRecorder.stop();
     if (sampleRecorder && sampleRecorder.state === "recording") sampleRecorder.stop();
@@ -502,11 +636,22 @@ $("consent-rec-btn").addEventListener("click", async () => {
   try {
     consentStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
   } catch (e) {
-    $("create-error").textContent = "Camera and microphone permission is needed — your clone must be you, recorded live.";
+    $("create-error").textContent = "We need your camera and microphone for this — your clone must be you, recorded live. Please allow them and try again.";
     return;
   }
   $("consent-video").srcObject = consentStream;
   $("consent-video").classList.remove("hidden");
+  /* A gentle countdown, so the first words are never clipped:
+     settle into the frame, breathe, then read. */
+  consentCounting = true;
+  const countdown = $("consent-countdown");
+  countdown.classList.remove("hidden");
+  for (const n of ["3", "2", "1"]) {
+    countdown.textContent = n;
+    await new Promise((resolve) => setTimeout(resolve, 800));
+  }
+  countdown.classList.add("hidden");
+  consentCounting = false;
   /* The video recorder only ever gets the painted consent canvas.
      There is no raw-feed fallback: if this browser cannot record
      the canvas, recording is refused outright (with the reason
@@ -555,8 +700,8 @@ $("consent-rec-btn").addEventListener("click", async () => {
     const preview = $("sample-preview");
     preview.src = URL.createObjectURL(state.sampleBlob);
     preview.classList.remove("hidden");
-    $("sample-status").textContent = "Recorded. Play it back, or record again — then tick the box below.";
-    $("consent-rec-btn").textContent = "● Record again";
+    $("sample-status").textContent = "Recorded. Play it back, or record again — then tick each box below.";
+    setConsentRecordingUi(false, "Record again");
     if (consentStream) { consentStream.getTracks().forEach((t) => t.stop()); consentStream = null; }
     $("consent-video").classList.add("hidden");
     updateCreateFinish();
@@ -565,8 +710,15 @@ $("consent-rec-btn").addEventListener("click", async () => {
   drawConsentFrame();
   rec.start();
   sampleRecorder.start();
-  $("consent-rec-btn").textContent = "■ Stop — read the phrase out loud";
-  $("sample-status").textContent = "Recording… read the phrase above, looking at the camera.";
+  setConsentRecordingUi(true, "Stop — read the phrase out loud");
+  const startedAt = Date.now();
+  const tick = () => {
+    const secs = Math.floor((Date.now() - startedAt) / 1000);
+    $("consent-timer").textContent = "● " + Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0");
+  };
+  tick();
+  consentTimer = setInterval(tick, 500);
+  $("sample-status").textContent = "Recording… read the phrase above, looking at the camera. Tap the button again when you finish.";
 });
 
 $("create-finish").addEventListener("click", async () => {
@@ -587,12 +739,19 @@ $("create-finish").addEventListener("click", async () => {
     await api("/api/clones/" + state.draft.id + "/voice-sample", { method: "POST", body: form });
     state.draft = null; state.sampleBlob = null;
     $("consent-confirm").checked = false;
+    $("consent-ack-circle").checked = false;
+    $("consent-ack-watermark").checked = false;
     $("sample-preview").classList.add("hidden");
     $("sample-status").textContent = "One recording does it all — it is your consent and your voice sample.";
-    $("consent-rec-btn").textContent = "● Record";
+    setConsentRecordingUi(false, "Record");
     $("consent-download").innerHTML = "";
     await loadClones();
+    // A warm beat before Home: your mirror is being created.
+    $("creating-overlay").classList.remove("hidden");
+    await new Promise((resolve) => setTimeout(resolve, 1600));
+    $("creating-overlay").classList.add("hidden");
     show("home");
+    toast("Your clone is ready. Say hello.");
   } catch (e) {
     $("create-error").textContent = e.message;
   } finally {
@@ -602,7 +761,7 @@ $("create-finish").addEventListener("click", async () => {
 });
 
 /* ---------- mirror ---------- */
-let pose = null, poseRunning = false;
+let pose = null, poseRunning = false, poseMisses = 0, poseHintShown = false;
 function setupPose(videoEl, canvas) {
   if (typeof Pose === "undefined") return; // tracking library did not load: styled mirror fallback
   try {
@@ -610,6 +769,16 @@ function setupPose(videoEl, canvas) {
     pose.setOptions({ modelComplexity: 0, smoothLandmarks: true });
     pose.onResults((results) => {
       state.poseLandmarks = results.poseLandmarks || null;
+      // Poor tracking gets a kind framing guide, not an error.
+      if (!results.poseLandmarks && state.mirrorStream && !state.recorder) {
+        poseMisses += 1;
+        if (poseMisses > 90 && !poseHintShown) {
+          poseHintShown = true;
+          $("mirror-status").textContent = "Let's get you in the frame — centre your head and shoulders in the dashed guide, with light on your face.";
+        }
+      } else if (results.poseLandmarks) {
+        poseMisses = 0;
+      }
       const ctx = canvas.getContext("2d");
       canvas.width = videoEl.videoWidth || canvas.clientWidth;
       canvas.height = videoEl.videoHeight || canvas.clientHeight;
@@ -639,10 +808,10 @@ $("mirror-start").addEventListener("click", async () => {
     $("mirror-you").srcObject = state.mirrorStream;
     $("mirror-clone").srcObject = state.mirrorStream;
     $("mirror-record").disabled = false;
-    $("mirror-status").textContent = "Mirroring live. Your clone side flips and styles your feed; pose dots appear when tracking loads.";
+    $("mirror-status").textContent = "Mirroring live. Move naturally — your mirror follows. If it cannot see you well, step back so your head and shoulders fill the frame.";
     setupPose($("mirror-you"), $("mirror-overlay"));
   } catch (e) {
-    $("mirror-status").textContent = "Camera permission is needed for Mirror Mode.";
+    $("mirror-status").textContent = "We need your camera for Mirror. Please allow it and tap Start camera again — your picture never leaves this device.";
   }
 });
 
@@ -772,13 +941,16 @@ $("mirror-record").addEventListener("click", () => {
     dl.href = url;
     dl.setAttribute("download", "twinvisit-session." + ext);
     $("mirror-playback").classList.remove("hidden");
-    $("mirror-record").textContent = "Record session";
+    $("mirror-record").classList.remove("recording");
+    $("mirror-record-label").textContent = "Record";
+    $("mirror-status").textContent = "Saved on this device, watermark burned into every frame. Watch it below, or download it to keep.";
   };
   recordDrawing = true;
   drawRecordFrame();
   state.recorder.start();
-  $("mirror-record").textContent = "Stop recording";
-  $("mirror-status").textContent = "Recording the clone view — the TwinVisit watermark is burned into every frame and cannot be turned off.";
+  $("mirror-record").classList.add("recording");
+  $("mirror-record-label").textContent = "Stop recording";
+  $("mirror-status").textContent = "Recording your mirror — the TwinVisit watermark is burned into every frame and cannot be turned off.";
 });
 
 /* ---------- talk ---------- */
@@ -949,7 +1121,7 @@ async function renderTalkHistory() {
     list.appendChild(li);
   }
 }
-$("talk-clone-select").addEventListener("change", renderTalkHistory);
+$("talk-clone-select").addEventListener("change", () => { updateStageNames(); renderTalkHistory(); });
 
 $("talk-say").addEventListener("click", async () => {
   $("talk-error").textContent = "";
@@ -1190,11 +1362,12 @@ function startNewTalk() {
   interruptChat();
   chatState.sessionId = null;
   $("chat-messages").innerHTML = "";
-  $("chat-caption").textContent = "Say hello to your clone.";
+  $("chat-caption").textContent = "Hi. It's nice to see you.";
   setChatMode("idle");
 }
 $("chat-new").addEventListener("click", startNewTalk);
 $("chat-clone-select").addEventListener("change", () => {
+  updateStageNames();
   startNewTalk();
   renderChatStarters();
   renderPastTalks();
@@ -1525,38 +1698,34 @@ async function loadConnections() {
     state.circle = out.circle;
     const incoming = $("conn-incoming"), circle = $("conn-circle"), outgoing = $("conn-outgoing");
     [incoming, circle, outgoing].forEach((l) => { l.innerHTML = ""; });
-    if (!out.incoming.length) emptyItem(incoming, "No requests waiting.");
+    if (!out.incoming.length) emptyItem(incoming, "No requests waiting. When someone asks to join your circle, they will appear here.");
     out.incoming.forEach((c) => {
-      const li = document.createElement("li");
-      const span = document.createElement("span"); span.textContent = personLabel(c.other) + " wants to join your circle";
-      const accept = document.createElement("button"); accept.className = "btn small"; accept.textContent = "Accept";
-      accept.addEventListener("click", async () => { await api("/api/connections/" + c.id + "/accept", { method: "POST" }); loadConnections(); });
+      const { li, actions } = memberCard(c.other, "Wants to join your circle — nothing is shared until you accept.");
+      const accept = document.createElement("button"); accept.className = "btn small primary"; accept.textContent = "Accept";
+      accept.addEventListener("click", async () => { await api("/api/connections/" + c.id + "/accept", { method: "POST" }); loadConnections(); toast("Accepted. They are in your circle now."); });
       const decline = document.createElement("button"); decline.className = "btn small ghost"; decline.textContent = "Decline";
       decline.addEventListener("click", async () => { await api("/api/connections/" + c.id + "/decline", { method: "POST" }); loadConnections(); });
-      const actions = document.createElement("span"); actions.append(accept, " ", decline);
-      li.append(span, actions);
+      actions.append(accept, decline);
       incoming.appendChild(li);
     });
-    if (!out.circle.length) emptyItem(circle, "Your circle is empty. Invite someone above.");
+    if (!out.circle.length) emptyItem(circle, "Your circle is empty for now. Invite someone you trust above — they choose whether to accept.");
     out.circle.forEach((c) => {
-      const li = document.createElement("li");
-      const span = document.createElement("span"); span.textContent = personLabel(c.other);
+      const { li, actions } = memberCard(c.other, "Can talk with your clone · Can join Live Talk · Can view shared moments");
       const remove = document.createElement("button"); remove.className = "btn small"; remove.textContent = "Remove";
       remove.addEventListener("click", async () => {
         if (!confirm("Remove this person from your circle? Their access stops at once.")) return;
         await api("/api/connections/" + c.id, { method: "DELETE" });
         loadConnections();
       });
-      li.append(span, remove);
+      actions.append(remove);
       circle.appendChild(li);
     });
-    if (!out.outgoing.length) emptyItem(outgoing, "No requests sent.");
+    if (!out.outgoing.length) emptyItem(outgoing, "No requests sent. Invitations you send will wait here for a yes.");
     out.outgoing.forEach((c) => {
-      const li = document.createElement("li");
-      const span = document.createElement("span"); span.textContent = "Waiting on " + personLabel(c.other);
+      const { li, actions } = memberCard(c.other, "Invitation sent — waiting for their yes. Nothing is shared yet.");
       const cancel = document.createElement("button"); cancel.className = "btn small ghost"; cancel.textContent = "Cancel";
       cancel.addEventListener("click", async () => { await api("/api/connections/" + c.id, { method: "DELETE" }); loadConnections(); });
-      li.append(span, cancel);
+      actions.append(cancel);
       outgoing.appendChild(li);
     });
     const ownerSel = $("shared-owner");
@@ -1577,6 +1746,7 @@ $("conn-send").addEventListener("click", async () => {
     await api("/api/connections", { method: "POST", body: { email: $("conn-email").value } });
     $("conn-email").value = "";
     loadConnections();
+    toast("Request sent. Nothing is shared until they accept.");
   } catch (e) { $("conn-error").textContent = e.message; }
 });
 
@@ -1704,6 +1874,7 @@ async function selectDetailClone(c) {
       const c = state.clones.find((x) => x.id === detailCloneId);
       if (c) { c.look = out.look; c.pitch = out.pitch; c.speed = out.speed; }
       $("detail-settings-note").textContent = "Saved.";
+      toast("Saved.");
     } catch (e) { $("detail-settings-note").textContent = e.message; }
   });
 });
@@ -2122,6 +2293,12 @@ async function loadLive() {
 async function refreshLobby() {
   const cloneId = $("live-clone-select").value;
   const guestId = $("live-guest-select").value;
+  const clone = cloneById(cloneId);
+  const guest = (state.circle || []).find((c) => c.other && String(c.other.id) === String(guestId));
+  $("precall-summary").textContent = clone && guest
+    ? "Before you open the room: " + personLabel(guest.other) + " will talk with " + clone.name +
+      ", your clone — clearly labelled as a clone the whole time. You can whisper lines, let it answer, or take over and talk as yourself."
+    : "Choose who is joining, and your clone will be part of the conversation — clearly labelled, always.";
   if (!cloneId || !guestId) {
     $("lobby-status").textContent = "Pick a clone and a guest to see the lobby status.";
     return;
@@ -2603,3 +2780,75 @@ async function boot() {
   }
 }
 boot();
+
+/* ---------- real-app feel: keyboard, install, offline shell ---------- */
+/* When the phone keyboard opens, the bottom nav steps aside so it
+   never floats over the typing; it returns when typing ends. */
+document.addEventListener("focusin", (ev) => {
+  if (ev.target.matches("input, textarea, select")) document.body.classList.add("kb-open");
+});
+document.addEventListener("focusout", (ev) => {
+  if (ev.target.matches("input, textarea, select")) {
+    setTimeout(() => {
+      if (!document.activeElement || !document.activeElement.matches("input, textarea, select")) {
+        document.body.classList.remove("kb-open");
+      }
+    }, 60);
+  }
+});
+
+/* The service worker caches only the static shell (see sw.js) so
+   the installed app opens instantly. Account data is never cached. */
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => { /* shell still works online */ });
+  });
+}
+
+/* Install hint: shown only when the browser says the app can be
+   installed, or on iOS where the steps are manual. Dismissing it
+   lasts for this visit; nothing about it is stored. */
+let installPrompt = null;
+let installDismissed = false;
+function refreshInstallHint() {
+  const hint = $("install-hint");
+  if (!hint) return;
+  const standalone = window.matchMedia("(display-mode: standalone)").matches ||
+    window.navigator.standalone === true;
+  if (standalone || installDismissed) { hint.classList.add("hidden"); return; }
+  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  if (installPrompt) {
+    $("install-hint-text").textContent = "Add it like an app — full screen, its own icon, no store.";
+    $("install-btn").classList.remove("hidden");
+    hint.classList.remove("hidden");
+  } else if (isIos) {
+    $("install-hint-text").textContent = "Tap Share, then \"Add to Home Screen\" — it opens full screen, like an app.";
+    $("install-btn").classList.add("hidden");
+    hint.classList.remove("hidden");
+  } else {
+    hint.classList.add("hidden");
+  }
+}
+window.addEventListener("beforeinstallprompt", (ev) => {
+  ev.preventDefault();
+  installPrompt = ev;
+  refreshInstallHint();
+});
+window.addEventListener("appinstalled", () => {
+  installPrompt = null;
+  installDismissed = true;
+  refreshInstallHint();
+  toast("TwinVisit is on your home screen now.");
+});
+$("install-btn").addEventListener("click", async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  try { await installPrompt.userChoice; } catch (e) { /* dismissed */ }
+  installPrompt = null;
+  refreshInstallHint();
+});
+$("install-dismiss").addEventListener("click", () => {
+  installDismissed = true;
+  refreshInstallHint();
+});
+refreshInstallHint();
