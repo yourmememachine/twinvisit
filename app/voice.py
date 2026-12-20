@@ -1,22 +1,22 @@
 """The clone speaks in the owner's own voice.
 
-Two routes, both owner-configured, neither required:
+Routes, owner-configured, cloned voice first:
 
-1. Free/paid voice API shape (env key only): ElevenLabs.
-   ELEVENLABS_API_KEY + TWINVISIT_ELEVENLABS_VOICE_ID (a voice the
-   owner created from their own sample in their own account).
-   Seconds per reply.
-2. Local F5-TTS (TWINVISIT_F5_TTS=1): zero-shot clone from the
-   stored voice sample, fully on this machine, nothing uploaded.
-   Measured on this VM at roughly 60-90x realtime — a typical
-   reply sentence takes minutes, so it runs as a background job:
-   the call speaks instantly in the device voice, and the cloned
-   voice note swaps in when ready. Cached by text hash forever.
+1. Fast local clone (TWINVISIT_CLONE_FAST=1): a resident worker
+   (app/clone_worker.py, voice venv) recolours a local base voice
+   into the owner's timbre from their own sample. Measured on
+   this VM: ~3-4s per sentence warm, any of en/es/fr/hi/te,
+   nothing uploaded. This is the primary voice on the call.
+2. Free/paid voice API shape (env key only): ElevenLabs /
+   Cartesia, a voice the owner created from their own sample.
+3. Local F5-TTS (TWINVISIT_F5_TTS=1): zero-shot clone, highest
+   fidelity, but minutes per sentence on this CPU — a slow
+   replay route, never the live voice.
 
-With neither configured, replies stay in the device voice and the
-endpoint says so honestly. The sample and generated audio are
-owner-only, deletable with the clone/account, and never train
-public models.
+Generic device speech is only a labelled fallback when the
+cloned route fails. Cached by text hash forever; sample and
+generated audio are owner-only, deletable with the clone/account,
+and never train public models.
 """
 from __future__ import annotations
 
@@ -101,6 +101,9 @@ def _provider_fingerprint(sample_path: str | None = None,
                  os.environ.get("TWINVISIT_GROQ_TTS_VOICE", "tara"),
                  os.environ.get("TWINVISIT_GROQ_TTS_MODEL",
                                 "canopylabs/orpheus-v1-english")]
+    elif which == "clone-fast":
+        parts = [which, "piper+tonecolor-v2",
+                 _sample_identity(sample_path)]
     elif which == "f5-local":
         parts = [which, "F5TTS_v1_Base",
                  hashlib.sha256(_F5_SCRIPT.encode()).hexdigest()[:16],
@@ -113,14 +116,15 @@ def _provider_fingerprint(sample_path: str | None = None,
 
 def cache_key(clone_id: int, text: str,
               sample_path: str | None = None,
-              ref_text: str = "") -> str:
+              ref_text: str = "", lang: str = "en-US") -> str:
     # sample_path/ref_text only matter for f5-local (see
     # _provider_fingerprint); request_voice passes both, so an F5
     # sample change cannot serve stale audio. 32 hex chars, as
-    # voice_file validates.
+    # voice_file validates. Language is part of the key: the same
+    # words in Hindi and English are different audio.
     fingerprint = _provider_fingerprint(sample_path, ref_text)
     return hashlib.sha256(
-        f"{clone_id}\n{fingerprint}\n{text.strip()}".encode()
+        f"{clone_id}\n{fingerprint}\n{lang}\n{text.strip()}".encode()
     ).hexdigest()[:32]
 
 
@@ -139,6 +143,8 @@ def provider() -> str | None:
     if os.environ.get("CARTESIA_API_KEY") and os.environ.get(
             "TWINVISIT_CARTESIA_VOICE_ID"):
         return "cartesia"
+    if os.environ.get("TWINVISIT_CLONE_FAST") == "1":
+        return "clone-fast"
     if os.environ.get("TWINVISIT_F5_TTS") == "1":
         return "f5-local"
     # Free natural voices (not the owner's clone): instant, honest
@@ -305,6 +311,69 @@ def _synth_f5(sample_path: str, ref_text: str, text: str, out: Path) -> None:
         raise subprocess.CalledProcessError(proc.returncode, proc.args)
 
 
+_WORKER = None
+_WORKER_LOCK = threading.Lock()
+
+
+def _clone_worker():
+    """The resident fast-clone worker, started once and kept warm
+    (model load + warmup is ~30s; sentences after that are ~3s).
+    Restarted transparently if it ever dies."""
+    global _WORKER
+    if _WORKER is not None and _WORKER.poll() is None:
+        return _WORKER
+    python = os.environ.get(
+        "TWINVISIT_CLONE_PYTHON",
+        str(Path.home() / "workspace/voice-clone/venv/bin/python"))
+    env = {**os.environ, "NO_PROXY": "localhost,127.0.0.1",
+           "no_proxy": "localhost,127.0.0.1", "HF_HUB_OFFLINE": "1"}
+    proc = subprocess.Popen(
+        [python, str(Path(__file__).with_name("clone_worker.py"))],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL, text=True, env=env)
+    ready = proc.stdout.readline()
+    if '"ready"' not in ready:
+        proc.kill()
+        raise RuntimeError("clone worker failed to start")
+    _WORKER = proc
+    return proc
+
+
+def _synth_clone_fast(sample_path: str, text: str, lang: str,
+                      out: Path) -> None:
+    """One sentence in the owner's cloned voice via the resident
+    worker. Serialised: the worker is one process, one sentence
+    at a time — the call streams sentence by sentence anyway."""
+    with _WORKER_LOCK:
+        proc = _clone_worker()
+        proc.stdin.write(json.dumps({
+            "text": text, "lang": lang, "sample_path": sample_path,
+            "out_path": str(out)}) + "\n")
+        proc.stdin.flush()
+        reply = proc.stdout.readline()
+    result = json.loads(reply) if reply else {"ok": False}
+    if not result.get("ok"):
+        raise RuntimeError(
+            f"clone worker failed: {result.get('error', 'no reply')}")
+
+
+def warm_clone_worker() -> None:
+    """Start the worker at server boot so the first call is fast."""
+    if provider() != "clone-fast":
+        return
+    threading.Thread(target=lambda: _synth_clone_fast_warm(),
+                     daemon=True).start()
+
+
+def _synth_clone_fast_warm() -> None:
+    try:
+        with _WORKER_LOCK:
+            _clone_worker()
+    except Exception as exc:
+        logger.warning("clone worker warmup failed: %s",
+                       type(exc).__name__)
+
+
 def _prune_failed_jobs() -> None:
     """Bound _JOBS: drop the oldest failed entries beyond the cap.
     Pending entries are never pruned. Caller holds _LOCK; dict
@@ -316,15 +385,17 @@ def _prune_failed_jobs() -> None:
 
 
 def _run_job(clone_id: int, key: str, text: str,
-             sample_path: str | None, ref_text: str) -> None:
+             sample_path: str | None, ref_text: str,
+             lang: str = "en-US") -> None:
     # Bounded concurrent synthesis; the F5 semaphore (1) still
     # serialises local generation inside this.
     with _VOICE_SEMAPHORE:
-        _run_job_inner(clone_id, key, text, sample_path, ref_text)
+        _run_job_inner(clone_id, key, text, sample_path, ref_text, lang)
 
 
 def _run_job_inner(clone_id: int, key: str, text: str,
-                   sample_path: str | None, ref_text: str) -> None:
+                   sample_path: str | None, ref_text: str,
+                   lang: str = "en-US") -> None:
     which = None
     try:
         which = provider()
@@ -340,6 +411,9 @@ def _run_job_inner(clone_id: int, key: str, text: str,
         elif which == "groq-tts":
             audio = _synth_groq_tts(text)
             (cache_dir() / f"clone{clone_id}-{key}.wav").write_bytes(audio)
+        elif which == "clone-fast" and sample_path:
+            out = cache_dir() / f"clone{clone_id}-{key}.wav"
+            _synth_clone_fast(sample_path, text, lang, out)
         elif which == "f5-local" and sample_path:
             out = cache_dir() / f"clone{clone_id}-{key}.wav"
             with _F5_SEMAPHORE:
@@ -359,9 +433,14 @@ def _run_job_inner(clone_id: int, key: str, text: str,
 
 
 def request_voice(clone_id: int, text: str,
-                  sample_path: str | None, ref_text: str) -> dict:
-    """Start (or find) cloned-voice audio for one reply."""
-    key = cache_key(clone_id, text, sample_path, ref_text)
+                  sample_path: str | None, ref_text: str,
+                  lang: str = "en-US", wait_seconds: float = 0) -> dict:
+    """Start (or find) cloned-voice audio for one reply.
+
+    With wait_seconds, block until the audio is ready (the fast
+    clone lands in ~3-4s) so the call screen can play it at once
+    instead of polling."""
+    key = cache_key(clone_id, text, sample_path, ref_text, lang)
     if _cached_file(clone_id, key):
         return {"status": "ready", "key": key, "provider": provider()}
     if provider() is None:
@@ -374,9 +453,21 @@ def request_voice(clone_id: int, text: str,
             _JOBS[key] = "pending"
             threading.Thread(
                 target=_run_job,
-                args=(clone_id, key, text, sample_path, ref_text),
+                args=(clone_id, key, text, sample_path, ref_text, lang),
                 daemon=True).start()
             state = "pending"
+    if wait_seconds > 0 and state == "pending":
+        import time
+        deadline = time.time() + wait_seconds
+        while time.time() < deadline:
+            if _cached_file(clone_id, key):
+                return {"status": "ready", "key": key,
+                        "provider": provider()}
+            with _LOCK:
+                if _JOBS.get(key) == "failed":
+                    return {"status": "failed", "key": key,
+                            "provider": provider()}
+            time.sleep(0.15)
     return {"status": state, "key": key, "provider": provider()}
 
 

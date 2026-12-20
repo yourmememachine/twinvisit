@@ -1605,6 +1605,7 @@ function stopCloneAudio() {
     try { audio.load(); } catch (e) { /* nothing loaded */ }
   }
   if (url) URL.revokeObjectURL(url);
+  stopAmplitudeMouth();
   if (resolve) resolve();
 }
 
@@ -1637,8 +1638,57 @@ function playCloneAudio(url) {
     chatState.cloneAudioResolve = done;
     audio.onended = done;
     audio.onerror = done;
+    startAmplitudeMouth(audio);
     audio.play().catch(done);
   });
+}
+
+/* Mouth sync from the cloned audio itself: an analyser on the
+   playing element drives the mouth pulse + head sway by real
+   amplitude, so the face moves with the voice, not a timer. */
+let amplitudeRaf = null;
+let analyserNode = null;
+function startAmplitudeMouth(audio) {
+  stopAmplitudeMouth();
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!audioCtx) audioCtx = new AC();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    if (!analyserNode) {
+      const src = audioCtx.createMediaElementSource(audio);
+      analyserNode = audioCtx.createAnalyser();
+      analyserNode.fftSize = 512;
+      src.connect(analyserNode);
+      analyserNode.connect(audioCtx.destination);
+    }
+    const data = new Uint8Array(analyserNode.frequencyBinCount);
+    const video = $("chat-clone-video");
+    const avatar = $("chat-avatar");
+    const tick = () => {
+      analyserNode.getByteTimeDomainData(data);
+      let sum = 0;
+      for (let i = 0; i < data.length; i++) {
+        const v = (data[i] - 128) / 128;
+        sum += v * v;
+      }
+      const level = Math.min(1, Math.sqrt(sum / data.length) * 3.2);
+      document.documentElement.style.setProperty(
+        "--mouth-level", level.toFixed(3));
+      const open = level > 0.12;
+      if (video) video.classList.toggle("mouth-open", open);
+      if (avatar) avatar.classList.toggle("mouth-pulse", open);
+      amplitudeRaf = requestAnimationFrame(tick);
+    };
+    tick();
+  } catch (e) { /* analyser is decoration; audio still plays */ }
+}
+function stopAmplitudeMouth() {
+  if (amplitudeRaf) cancelAnimationFrame(amplitudeRaf);
+  amplitudeRaf = null;
+  document.documentElement.style.setProperty("--mouth-level", "0");
+  const video = $("chat-clone-video");
+  if (video) video.classList.remove("mouth-open");
 }
 
 function clearVoiceNotePoll() {
@@ -1820,59 +1870,52 @@ async function fetchVoiceAudio(cloneId, key) {
   } catch (e) { return null; }
 }
 
-/* Sentence-streamed cloned voice: request this sentence, give it
-   a short instant window, play it if it lands; otherwise the
-   device voice speaks now and the cloned voice note is offered
-   when it arrives. Returns true when cloned audio played. */
-async function speakSentenceCloned(sentence, clone, token) {
-  // Interrupted while waiting: report "handled" (true) so the
-  // caller checks its token and stops, instead of falling back
-  // to the device voice for a reply the owner already cut off.
+/* The twin speaks in the owner's cloned voice — that is the
+   voice on this call. The server generates each sentence in
+   seconds and this waits for it, playing the audio file through
+   the tap-unlocked element. The next sentence is prefetched
+   while the current one plays, so the talk flows. Device speech
+   is only a labelled backup if the clone route fails. */
+async function fetchClonedSentence(sentence, clone, language) {
+  const job = await api("/api/clones/" + clone.id + "/voice-reply",
+    { method: "POST", body: { text: sentence, language: language || "en-US" } });
+  if (job.status === "ready") {
+    const url = await fetchVoiceAudio(clone.id, job.key);
+    if (url) return url;
+  }
+  if (job.status === "pending") {
+    const deadline = Date.now() + 30000;
+    while (Date.now() < deadline) {
+      const url = await fetchVoiceAudio(clone.id, job.key);
+      if (url) return url;
+      await chatSleep(400);
+    }
+  }
+  return null;
+}
+
+async function speakSentenceCloned(sentence, clone, token, language, prefetched) {
   const stale = () => token !== undefined && token !== chatState.speakToken;
   if (stale()) return true;
   if (!clone.has_voice_sample) return false;
-  let job;
-  try {
-    job = await api("/api/clones/" + clone.id + "/voice-reply",
-      { method: "POST", body: { text: sentence } });
-  } catch (e) { return stale(); }
-  if (stale()) return true;
-  if (job.status === "unavailable") return false;
-  /* The local cloned voice takes minutes per sentence. Waiting
-     even 2.5s for it pushes the device voice outside iOS's
-     tap-gesture window and the reply is silently dropped — the
-     owner hears nothing. Speak with the device voice NOW; the
-     cloned note polls in the background and the hear button
-     appears when it is ready. */
-  if (job.provider === "f5-local" && job.status !== "ready") {
-    pollClonedVoiceNote(clone, job.key, token);
-    setChatMode("speaking");
-    return false;
-  }
-  const deadline = Date.now() + 2500;
+  setChatMode("speaking");
   let url = null;
-  while (Date.now() < deadline) {
-    url = await fetchVoiceAudio(clone.id, job.key);
-    if (url || stale()) break;
-    await chatSleep(300);
-  }
+  try {
+    url = prefetched ? await prefetched
+      : await fetchClonedSentence(sentence, clone, language);
+  } catch (e) { url = null; }
   if (stale()) {
     if (url) URL.revokeObjectURL(url);
     return true;
   }
-  if (!url) {
-    pollClonedVoiceNote(clone, job.key, token);
-    return false;
-  }
+  if (!url) return false; // caller falls back, clearly labelled
   const video = $("chat-clone-video");
   if (video && !video.classList.contains("hidden")) {
-    clearMouthPulse("chat-clone-video"); // no stale timer may cut this short
+    clearMouthPulse("chat-clone-video");
     video.playbackRate = 1;
     video.classList.add("mouth-pulse");
   }
   await playCloneAudio(url); // revokes the URL when it ends/stops
-  // Only the still-current reply restores the video; if this one was
-  // interrupted, interruptChat already did, and a newer reply owns it.
   if (video && !stale()) { video.playbackRate = 0.65; clearMouthPulse("chat-clone-video"); }
   return true;
 }
@@ -1936,15 +1979,26 @@ async function chatSpeakReply(answer, clone, language, startedAt) {
   if (elapsed < pause) await chatSleep(pause - elapsed);
   if (token !== chatState.speakToken) return;
   setChatMode("speaking");
-  for (const sentence of splitSentences(answer)) {
+  const sentences = splitSentences(answer);
+  let prefetched = clone.has_voice_sample && sentences.length
+    ? fetchClonedSentence(sentences[0], clone, language).catch(() => null)
+    : null;
+  for (let i = 0; i < sentences.length; i++) {
+    const sentence = sentences[i];
     if (token !== chatState.speakToken) return;
     chatBubble(sentence, false);
     $("chat-caption").textContent = sentence;
-    if (await speakSentenceCloned(sentence, clone, token)) {
+    const current = prefetched;
+    prefetched = clone.has_voice_sample && i + 1 < sentences.length
+      ? fetchClonedSentence(sentences[i + 1], clone, language).catch(() => null)
+      : null;
+    if (await speakSentenceCloned(sentence, clone, token, language, current)) {
       if (token !== chatState.speakToken) return;
       await chatSleep(140);
       continue;
     }
+    /* Cloned voice could not be made: backup voice, said plainly. */
+    setChatMode("speaking", "Speaking in backup voice…");
     await speakCloneLine(sentence, clone, language, emotionTuning("chat"), {
       onBlocked: () => showHearButton("chat"),
       onStarted: () => hideHearButton("chat"),
@@ -3946,3 +4000,18 @@ $("install-dismiss").addEventListener("click", () => {
   refreshInstallHint();
 });
 refreshInstallHint();
+
+/* iPhone keyboard: track the visual viewport so the composer
+   rides above the keyboard instead of hiding behind it. */
+(function trackKeyboard() {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  const apply = () => {
+    const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+    document.documentElement.style.setProperty("--kb", kb + "px");
+    document.body.classList.toggle("kb-open", kb > 80);
+  };
+  vv.addEventListener("resize", apply);
+  vv.addEventListener("scroll", apply);
+  apply();
+})();

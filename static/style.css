@@ -884,3 +884,18 @@ body.clone-fullscreen #chat-caption { max-height: 96px; overflow: hidden; }
 .talk-stage.emo-sad .face-concern, .talk-stage.emo-concerned .face-concern { opacity: 1; }
 .chat-clone-video.mouth-pulse{animation:headSway 1.6s ease-in-out infinite alternate}
 @keyframes headSway{from{transform:scale(1.015) rotate(-.35deg) translateY(0)}to{transform:scale(1.03) rotate(.35deg) translateY(-4px)}}
+
+/* Mouth follows cloned-audio amplitude (--mouth-level from JS). */
+.chat-clone-video.mouth-open{transform:scale(calc(1.015 + var(--mouth-level,0)*.02)) translateY(calc(var(--mouth-level,0)*-3px))}
+
+/* iPhone keyboard: visualViewport inset (--kb) shrinks the call
+   screen and lifts composer/controls/caption above the keyboard,
+   so the input stays visible while typing. */
+body.clone-fullscreen #chat-stage{height:calc(100dvh - var(--kb,0px));min-height:calc(100dvh - var(--kb,0px))}
+body.clone-fullscreen #view-chat .chat-input-row{bottom:calc(10px + var(--kb,0px) + var(--safe-bottom,0px))}
+body.clone-fullscreen #view-chat .call-controls{bottom:calc(92px + var(--kb,0px) + var(--safe-bottom,0px))}
+body.clone-fullscreen #chat-hear{bottom:calc(172px + var(--kb,0px) + var(--safe-bottom,0px))}
+body.clone-fullscreen #chat-caption{bottom:calc(252px + var(--kb,0px) + var(--safe-bottom,0px))}
+body.clone-fullscreen #chat-status{bottom:calc(224px + var(--kb,0px) + var(--safe-bottom,0px))}
+body.clone-fullscreen #chat-stage .watermark{bottom:calc(224px + var(--kb,0px) + var(--safe-bottom,0px))}
+body.kb-open #bottom-nav{display:none !important}

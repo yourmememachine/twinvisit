@@ -1,0 +1,69 @@
+"""Cloned voice is the voice on the call (owner order): the fast
+local clone generates each sentence server-side and the call
+screen plays the audio file. Device speech is only a labelled
+backup when the clone route fails."""
+from pathlib import Path
+
+from app import voice
+
+ROOT = Path(__file__).resolve().parent.parent
+APP_JS = (ROOT / "static" / "app.js").read_text()
+STYLE = (ROOT / "static" / "style.css").read_text()
+
+
+def test_clone_fast_provider_selected(monkeypatch):
+    for var in ("ELEVENLABS_API_KEY", "TWINVISIT_ELEVENLABS_VOICE_ID",
+                "CARTESIA_API_KEY", "TWINVISIT_CARTESIA_VOICE_ID"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("TWINVISIT_CLONE_FAST", "1")
+    monkeypatch.setenv("TWINVISIT_F5_TTS", "1")
+    assert voice.provider() == "clone-fast"  # fast clone beats slow F5
+
+
+def test_cache_key_includes_language_and_sample(monkeypatch):
+    monkeypatch.setenv("TWINVISIT_CLONE_FAST", "1")
+    a = voice.cache_key(1, "Hello.", "sample-a", "", "en-US")
+    b = voice.cache_key(1, "Hello.", "sample-a", "", "hi-IN")
+    c = voice.cache_key(1, "Hello.", "sample-b", "", "en-US")
+    assert len({a, b, c}) == 3
+
+
+def test_cloned_voice_primary_frontend():
+    fn = APP_JS.split("async function speakSentenceCloned")[1] \
+        .split("/* One poll at a time")[0]
+    assert "fetchClonedSentence" in fn
+    assert "playCloneAudio(url)" in fn
+    # No instant device-voice shortcut around the clone any more.
+    assert 'job.provider === "f5-local"' not in APP_JS
+    assert "Speaking in backup voice" in APP_JS  # fallback is labelled
+    assert "prefetched" in APP_JS  # next sentence generates while playing
+
+
+def test_amplitude_mouth_sync():
+    assert "startAmplitudeMouth" in APP_JS
+    assert "createMediaElementSource" in APP_JS
+    assert "--mouth-level" in APP_JS and "--mouth-level" in STYLE
+    assert "mouth-open" in STYLE
+
+
+def test_keyboard_viewport_fix():
+    assert "visualViewport" in APP_JS and "--kb" in APP_JS
+    assert "var(--kb" in STYLE
+    assert "body.kb-open #bottom-nav" in STYLE
+
+
+def test_ios_unlock_robust():
+    prime = APP_JS.split("function primeSpeech()")[1] \
+        .split('document.addEventListener("visibilitychange"')[0]
+    assert "tick.volume = 0.01" in prime
+    assert "AudioContext" in prime
+    assert "unlockedAudio" in prime
+    assert "visibilitychange" in APP_JS and "pageshow" in APP_JS
+    play = APP_JS.split("function playCloneAudio")[1] \
+        .split("/* Mouth sync")[0]
+    assert "unlockedAudio || new Audio()" in play
+
+
+def test_status_line_never_silent():
+    assert 'speaking: "Speaking…"' in APP_JS
+    assert "Your cloned voice is preparing" not in APP_JS

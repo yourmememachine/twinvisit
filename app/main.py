@@ -377,6 +377,7 @@ async def _lifespan(_app):
             "Sign-up and password-reset codes cannot be sent until then."
         )
     db.init_db()
+    voice.warm_clone_worker()
     # Retry any folder removals owed by deletions that could not
     # finish them (see _attempt_file_cleanups).
     _attempt_file_cleanups()
@@ -3022,19 +3023,24 @@ def get_clone_video(clone_id: int, user: dict = Depends(auth.current_user)):
 
 class VoiceReplyBody(BaseModel):
     text: str = Field(min_length=1, max_length=1000)
+    language: str = Field(default="en-US", max_length=16)
 
 
 @app.post("/api/clones/{clone_id}/voice-reply")
 def voice_reply(clone_id: int, body: VoiceReplyBody, request: Request,
                 user: dict = Depends(auth.current_user)):
-    """Cloned-voice audio for one reply: ready from cache, pending
-    while it generates, or honestly unavailable. The call screen
-    speaks instantly in the device voice and swaps this in."""
-    _rate("voice_user", str(user["id"]), 60, 3600)
+    """Cloned-voice audio for one reply, in the owner's own voice.
+
+    The fast local clone generates a sentence in seconds, so this
+    waits for it and returns ready; the call screen plays the
+    audio file at once. Slow routes return pending and the screen
+    polls; unavailable is said honestly."""
+    _rate("voice_user", str(user["id"]), 300, 3600)
     clone = _own_clone(clone_id, user)
     return voice.request_voice(
         clone_id, body.text, clone.get("voice_sample_path"),
-        clone["consent_phrase"])
+        clone["consent_phrase"], lang=body.language,
+        wait_seconds=25 if voice.provider() == "clone-fast" else 0)
 
 
 @app.get("/api/clones/{clone_id}/voice-audio/{key}")
