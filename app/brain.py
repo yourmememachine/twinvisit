@@ -77,7 +77,8 @@ def provider() -> str | None:
 
 
 def configured() -> bool:
-    return provider() is not None
+    return provider() is not None or \
+        os.environ.get("TWINVISIT_LOCAL_BRAIN") == "1"
 
 
 def _gemini_key() -> str | None:
@@ -221,6 +222,25 @@ def _ask_groq(system: str, question: str) -> str | None:
     return text or None
 
 
+def _ask_local(system: str, question: str) -> str | None:
+    """Uncapped local fallback: small open model on this machine.
+    Slower and simpler than the free APIs, but it never hits a
+    daily cap, so the conversation never stops."""
+    import subprocess
+    python = os.environ.get(
+        "TWINVISIT_LOCAL_BRAIN_PYTHON",
+        str(__import__("pathlib").Path.home()
+            / "workspace/local-brain/venv/bin/python"))
+    script = os.environ.get(
+        "TWINVISIT_LOCAL_BRAIN_SCRIPT",
+        str(__import__("pathlib").Path.home()
+            / "workspace/local-brain/run.py"))
+    proc = subprocess.run([python, script, question], input=system,
+                          capture_output=True, text=True, timeout=300)
+    text = proc.stdout.strip()
+    return text or None
+
+
 def answer(clone_name: str, memories: list[str], question: str,
            history=None, summary: str = "") -> str | None:
     """A world-knowledge answer in persona, or None when no key is
@@ -228,16 +248,27 @@ def answer(clone_name: str, memories: list[str], question: str,
     honestly). Free providers rotate: if the first is capped or
     down, the other answers, so a long talk never goes silent."""
     which = provider()
-    if which is None:
+    if which is None and os.environ.get("TWINVISIT_LOCAL_BRAIN") != "1":
         return None
+    which = which or "local"
     headlines = fetch_headlines() if is_news_question(question) else []
     system = _persona_prompt(clone_name, memories[:40], headlines,
                              history, summary)
     order = [which] + [p for p in ("gemini", "groq") if p != which]
+    if os.environ.get("TWINVISIT_LOCAL_BRAIN") == "1" and "local" not in order:
+        order.append("local")
     for name in order:
         if name == "gemini" and not _gemini_key():
             continue
         if name == "groq" and not os.environ.get("GROQ_API_KEY"):
+            continue
+        if name == "local":
+            try:
+                out = _ask_local(system, question)
+                if out:
+                    return out
+            except Exception:
+                pass
             continue
         try:
             out = (_ask_gemini(system, question) if name == "gemini"
