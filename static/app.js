@@ -146,7 +146,7 @@ function show(view) {
   if (view === "home") loadClones().then(renderHome).catch(() => {});
   if (view === "create") prepareCreate();
   if (view === "clones") loadClones().then(renderCloneList);
-  if (view === "mirror" || view === "talk" || view === "chat") loadClones().then(fillCloneSelects);
+  if (view === "mirror" || view === "talk" || view === "chat") loadClones().then(fillCloneSelects).then(() => { if (view === "chat") loadCloneVideo(); });
   if (view === "demo" || view === "chat") startCallTimer(view); else stopCallTimer();
   if (view === "chat") { greetAvatar("chat-avatar"); loadClones().then(() => { renderChatStarters(); renderPastTalks(); }); }
   if (view === "demo") greetAvatar("demo-avatar");
@@ -1407,6 +1407,99 @@ const chatSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
    each sentence as its own bubble, spoken in order. Tapping the
    stage or mic bumps speakToken and cancels the voice, so the
    rest of the reply simply never arrives. */
+/* The owner's own recorded video on the call screen: looped,
+   watermark plate above it, avatar only as fallback. */
+let cloneVideoFor = null;
+async function loadCloneVideo() {
+  const video = $("chat-clone-video");
+  if (!video) return;
+  const clone = cloneById($("chat-clone-select").value);
+  if (!clone || !clone.has_clone_video) {
+    video.classList.add("hidden");
+    $("chat-avatar").classList.remove("hidden");
+    cloneVideoFor = null;
+    return;
+  }
+  if (cloneVideoFor === clone.id && video.src) return;
+  try {
+    const res = await fetch("/api/clones/" + clone.id + "/clone-video", {
+      headers: state.token ? { Authorization: "Bearer " + state.token } : {},
+    });
+    if (!res.ok) return;
+    video.src = URL.createObjectURL(await res.blob());
+    cloneVideoFor = clone.id;
+    video.classList.remove("hidden");
+    $("chat-avatar").classList.add("hidden");
+    video.play().catch(() => {});
+  } catch (e) { /* avatar stays */ }
+}
+
+async function fetchVoiceAudio(cloneId, key) {
+  try {
+    const res = await fetch("/api/clones/" + cloneId + "/voice-audio/" + key,
+      { headers: state.token ? { Authorization: "Bearer " + state.token } : {} });
+    if (!res.ok) return null;
+    return URL.createObjectURL(await res.blob());
+  } catch (e) { return null; }
+}
+
+/* Sentence-streamed cloned voice: request this sentence, give it
+   a short instant window, play it if it lands; otherwise the
+   device voice speaks now and the cloned voice note is offered
+   when it arrives. Returns true when cloned audio played. */
+async function speakSentenceCloned(sentence, clone) {
+  if (!clone.has_voice_sample) return false;
+  let job;
+  try {
+    job = await api("/api/clones/" + clone.id + "/voice-reply",
+      { method: "POST", body: { text: sentence } });
+  } catch (e) { return false; }
+  if (job.status === "unavailable") return false;
+  const deadline = Date.now() + 2500;
+  let url = null;
+  while (Date.now() < deadline) {
+    url = await fetchVoiceAudio(clone.id, job.key);
+    if (url) break;
+    await chatSleep(300);
+  }
+  if (!url) {
+    pollClonedVoiceNote(clone, job.key);
+    return false;
+  }
+  const video = $("chat-clone-video");
+  if (video && !video.classList.contains("hidden")) {
+    video.playbackRate = 1;
+    video.classList.add("mouth-pulse");
+  }
+  await new Promise((resolve) => {
+    const audio = new Audio(url);
+    chatState.cloneAudio = audio;
+    audio.onended = resolve;
+    audio.onerror = resolve;
+    audio.play().catch(resolve);
+  });
+  if (video) { video.playbackRate = 0.65; video.classList.remove("mouth-pulse"); }
+  return true;
+}
+
+function pollClonedVoiceNote(clone, key) {
+  let tries = 0;
+  const timer = setInterval(async () => {
+    tries++;
+    const url = await fetchVoiceAudio(clone.id, key);
+    if (url || tries > 60) {
+      clearInterval(timer);
+      if (url) {
+        const btn = $("chat-hear");
+        if (!btn) return;
+        btn.textContent = "Hear it in my voice";
+        btn.classList.remove("hidden");
+        btn.dataset.cloneVoiceUrl = url;
+      }
+    }
+  }, 5000);
+}
+
 async function chatSpeakReply(answer, clone, language, startedAt) {
   lastReply.chat = answer;
   setEmotion("chat", ["sad", "concerned"].includes(userEmotion.chat) ? userEmotion.chat : (emotionFor(answer) !== "neutral" ? emotionFor(answer) : userEmotion.chat));
@@ -1421,6 +1514,11 @@ async function chatSpeakReply(answer, clone, language, startedAt) {
     if (token !== chatState.speakToken) return;
     chatBubble(sentence, false);
     $("chat-caption").textContent = sentence;
+    if (await speakSentenceCloned(sentence, clone)) {
+      if (token !== chatState.speakToken) return;
+      await chatSleep(140);
+      continue;
+    }
     await speakCloneLine(sentence, clone, language, emotionTuning("chat"), {
       onBlocked: () => showHearButton("chat"),
       onStarted: () => hideHearButton("chat"),
@@ -1573,6 +1671,7 @@ function startNewTalk() {
 }
 $("chat-new").addEventListener("click", startNewTalk);
 $("chat-clone-select").addEventListener("change", () => {
+  loadCloneVideo();
   updateStageNames();
   startNewTalk();
   renderChatStarters();
@@ -3054,6 +3153,13 @@ $("demo-hear").addEventListener("click", () => {
 });
 $("chat-hear").addEventListener("click", () => {
   primeSpeech(); hideHearButton("chat");
+  const hearBtn = $("chat-hear");
+  if (hearBtn.dataset.cloneVoiceUrl) {
+    new Audio(hearBtn.dataset.cloneVoiceUrl).play().catch(() => {});
+    delete hearBtn.dataset.cloneVoiceUrl;
+    hearBtn.textContent = "🔊 Tap to hear your clone's voice";
+    return;
+  }
   const clone = cloneById($("chat-clone-select").value);
   if (lastReply.chat) speakCloneLine(lastReply.chat, clone, null);
 });
