@@ -238,11 +238,11 @@ def test_step_up_correct_code_always_completes_despite_failure_cap(client, monke
     # Three wrong codes spend the account's failure budget...
     for _ in range(3):
         res = client.post("/api/auth/login/verify", json={
-            "challenge_id": challenge["challenge_id"], "code": "000000"})
+            "challenge_id": challenge["challenge_id"], "code": "00000"})
         assert res.status_code == 400
     # ...a fourth wrong code gets the same generic refusal...
     res = client.post("/api/auth/login/verify", json={
-        "challenge_id": challenge["challenge_id"], "code": "000000"})
+        "challenge_id": challenge["challenge_id"], "code": "00000"})
     assert res.status_code == 400
     # ...and the CORRECT code still completes the sign-in: the
     # cap counts failures, it never refuses a correct code.
@@ -270,7 +270,7 @@ def test_reset_per_code_kill_still_applies(client):
     # unchanged by the cross-code reorder)...
     for _ in range(5):
         res = client.post("/api/auth/password-reset/verify", json={
-            "email": "a@example.com", "code": "000000", "new_password": "An0ther!Pass-7"})
+            "email": "a@example.com", "code": "00000", "new_password": "An0ther!Pass-7"})
         assert res.status_code == 400
     # ...so even the correct code is now refused, generically.
     res = client.post("/api/auth/password-reset/verify", json={
@@ -433,7 +433,7 @@ def test_login_verify_global_cap_is_generous(client, monkeypatch):
     # globally throttled (429).
     codes = [
         client.post("/api/auth/login/verify", json={
-            "challenge_id": "no-such-challenge", "code": "000000"}).status_code
+            "challenge_id": "no-such-challenge", "code": "00000"}).status_code
         for _ in range(320)
     ]
     assert set(codes) == {400}
@@ -443,7 +443,7 @@ def test_login_verify_global_cap_is_generous(client, monkeypatch):
     ratelimit.reset()
     codes = [
         client.post("/api/auth/login/verify", json={
-            "challenge_id": "no-such-challenge", "code": "000000"}).status_code
+            "challenge_id": "no-such-challenge", "code": "00000"}).status_code
         for _ in range(4)
     ]
     assert codes[:3] == [400, 400, 400] and codes[3] == 429

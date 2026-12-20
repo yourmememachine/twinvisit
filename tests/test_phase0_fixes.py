@@ -466,7 +466,7 @@ def test_otp_secret_persists_in_data_dir(client, tmp_path, monkeypatch):
     from app import otp
     monkeypatch.setattr(otp, "_SECRET_CACHE", None)
     monkeypatch.delenv("TWINVISIT_OTP_SECRET", raising=False)
-    otp.hash_code("pending_registrations", 1, "000000")
+    otp.hash_code("pending_registrations", 1, "00000")
     secret_file = tmp_path / "data" / "otp-secret.key"
     assert secret_file.exists()
     assert (secret_file.stat().st_mode & 0o777) == 0o600

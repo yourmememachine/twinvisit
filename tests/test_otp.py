@@ -35,7 +35,7 @@ def _code_for(email, purpose):
 
 
 def _wrong_code(real):
-    return "000000" if real != "000000" else "111111"
+    return "00000" if real != "00000" else "11111"
 
 
 def _start(client, email="sam@example.com", password=PW):

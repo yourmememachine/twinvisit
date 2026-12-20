@@ -186,7 +186,7 @@ def test_login_step_up_after_cross_source_failures(client, monkeypatch):
     assert body["status"] == "step_up_required" and "token" not in body
     # A wrong code is refused; the right code completes the sign-in.
     bad = client.post("/api/auth/login/verify", json={
-        "challenge_id": body["challenge_id"], "email": "a@example.com", "code": "000000"})
+        "challenge_id": body["challenge_id"], "email": "a@example.com", "code": "00000"})
     assert bad.status_code == 400
     code = _code_for("a@example.com", purpose="login")
     done = client.post("/api/auth/login/verify", json={
@@ -293,13 +293,13 @@ def test_reset_failures_cap_across_codes(client, monkeypatch):
     client.post("/api/auth/password-reset/request", json={"email": "a@example.com"})
     for _ in range(3):
         res = client.post("/api/auth/password-reset/verify", json={
-            "email": "a@example.com", "code": "000000", "new_password": "An0ther!Pass-7"})
+            "email": "a@example.com", "code": "00000", "new_password": "An0ther!Pass-7"})
         assert res.status_code == 400
     # The account's cross-code failure budget (3 here) is spent.
     # A wrong code still gets exactly the generic failure — the
     # cap itself reveals nothing.
     res = client.post("/api/auth/password-reset/verify", json={
-        "email": "a@example.com", "code": "000000", "new_password": "An0ther!Pass-7"})
+        "email": "a@example.com", "code": "00000", "new_password": "An0ther!Pass-7"})
     assert res.status_code == 400
     assert res.json()["detail"] == "That code is wrong or has expired."
     # But the CORRECT code completes the reset even at the cap:

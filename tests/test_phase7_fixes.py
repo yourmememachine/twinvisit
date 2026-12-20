@@ -308,7 +308,7 @@ def _verify_reset(client, code, email="a@example.com", new_password="An0ther!Pas
 
 
 def _wrong_code(real):
-    return "000000" if real != "000000" else "111111"
+    return "00000" if real != "00000" else "11111"
 
 
 def _paused_notices(email="a@example.com"):

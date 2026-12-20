@@ -291,7 +291,7 @@ def _retire_code(table, scope, live_code):
     """Simulate a resend landing in the verify gap: the stored
     hash is replaced with a different code's, tries reset."""
     from app import db, otp
-    other = "999999" if live_code != "999999" else "111111"
+    other = "999999" if live_code != "999999" else "11111"
     conn = db.connect()
     try:
         row = conn.execute(f"SELECT id FROM {table}").fetchone()

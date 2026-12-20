@@ -201,7 +201,7 @@ function show(view) {
   if (view === "demo" || view === "chat") startCallTimer(view); else stopCallTimer();
   if (view === "chat") { greetAvatar("chat-avatar"); loadClones().then(() => { renderChatStarters(); renderPastTalks(); }); }
   if (view === "demo") greetAvatar("demo-avatar");
-  if (view !== "chat") { interruptChat(true); stopChatCamera(); }
+  if (view !== "chat") { interruptChat(true); stopChatCamera(); document.body.classList.remove("clone-fullscreen"); }
   if (view !== "demo") { interruptDemo(); stopDemoCamera(); }
   if (view === "talk") loadClones().then(() => renderTalkHistory());
   if (view === "connections") { loadConnections(); loadInbox(); }
@@ -359,7 +359,7 @@ $("auth-submit").addEventListener("click", async () => {
       onSignedIn(false);
       return;
     }
-    // Registering is two steps: the server emails a 6-digit code,
+    // Registering is two steps: the server emails a 5-digit code,
     // and the account only exists once that code is typed back in.
     const out = await api("/api/auth/register", { method: "POST", body });
     state.pendingId = out.pending_id;
@@ -509,6 +509,7 @@ function renderHome() {
   const part = hour < 12 ? "Good morning." : hour < 18 ? "Good afternoon." : "Good evening.";
   $("home-greeting").textContent = part;
   $("home-sub").textContent = "Your mirror is here.";
+  if (typeof refreshRecordFaceButtons === "function") refreshRecordFaceButtons();
   const card = $("home-clone-card");
   card.innerHTML = "";
   card.className = "clone-hero";
@@ -647,6 +648,7 @@ function fillCloneSelects() {
     if (act) sel.value = act.id;
   });
   updateStageNames();
+  if (typeof refreshRecordFaceButtons === "function") refreshRecordFaceButtons();
 }
 
 /* The stage always names whose clone this is, top-left. */
@@ -676,8 +678,22 @@ async function prepareCreate() {
   $("create-error").textContent = "";
   try {
     await loadClones();
+    /* "Record my face" for an existing clone: record onto THAT
+       clone, never a new draft. */
+    let draft = null;
+    if (state.recordForCloneId) {
+      draft = state.clones.find((c) => c.id === state.recordForCloneId) || null;
+      state.recordForCloneId = null;
+    }
+    if (draft) {
+      $("create-heading").textContent = "Record your face — 30 seconds.";
+      $("create-finish").textContent = "Save my face recording";
+    } else {
+      $("create-heading").textContent = "Let's create your mirror.";
+      $("create-finish").textContent = "Create my clone";
+    }
     // Pick an unfinished clone back up instead of piling up drafts.
-    let draft = state.clones.find((c) => c.status !== "active" && !c.has_voice_sample) || null;
+    if (!draft) draft = state.clones.find((c) => c.status !== "active" && !c.has_voice_sample) || null;
     if (!draft) {
       const name = (state.user && state.user.display_name) || "My Clone";
       draft = await api("/api/clones", { method: "POST", body: { name } });
@@ -692,6 +708,27 @@ async function prepareCreate() {
     createPreparing = false;
     updateCreateFinish();
   }
+}
+
+/* Prominent entry to the guided 30-second face recording for
+   the owner's existing clone (Home + Talk screen). */
+async function recordMyFace() {
+  await loadClones().catch(() => {});
+  const sel = cloneById($("chat-clone-select").value);
+  const clone = sel || activeClone() || state.clones[0] || null;
+  state.recordForCloneId = clone ? clone.id : null;
+  show("create");
+}
+$("home-record-face").addEventListener("click", recordMyFace);
+$("chat-record-face").addEventListener("click", recordMyFace);
+function refreshRecordFaceButtons() {
+  const act = activeClone();
+  const home = $("home-record-face");
+  if (home) home.firstChild.textContent =
+    act && act.has_clone_video ? "🎥 Re-record my face" : "🎥 Record my face";
+  const chatBtn = $("chat-record-face");
+  const sel = cloneById($("chat-clone-select").value);
+  if (chatBtn) chatBtn.classList.toggle("hidden", !sel || !!sel.has_clone_video);
 }
 
 function updateCreateFinish() {
@@ -903,7 +940,9 @@ $("create-finish").addEventListener("click", async () => {
     $("creating-overlay").classList.remove("hidden");
     await new Promise((resolve) => setTimeout(resolve, 1600));
     $("creating-overlay").classList.add("hidden");
-    show("home");
+    /* Land straight on the full-screen video call with the new
+       clone — recording done, twin on screen, talk now. */
+    show("chat");
     toast("Your clone is ready. Say hello.");
   } catch (e) {
     $("create-error").textContent = e.message;
@@ -1134,16 +1173,55 @@ if ("speechSynthesis" in window) {
 let voiceOn = true;
 let callTimerId = null;
 let speechPrimed = false;
+let audioCtx = null;
+let unlockedAudio = null; // one <audio> unlocked inside a tap, reused
 const lastReply = { demo: "", chat: "" };
+const SILENT_WAV = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
 function primeSpeech() {
-  if (!("speechSynthesis" in window) || !voiceOn) return;
+  if (!voiceOn) return;
+  /* WebAudio unlock: resume + one silent buffer inside the tap. */
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC) {
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      const src = audioCtx.createBufferSource();
+      src.buffer = audioCtx.createBuffer(1, 1, 22050);
+      src.connect(audioCtx.destination);
+      src.start(0);
+    }
+  } catch (e) { /* no WebAudio: speech path below still tries */ }
+  /* Reusable <audio> unlock for cloned-voice playback: iOS only
+     lets an element play later if it first played in a gesture. */
+  try {
+    if (!unlockedAudio) { unlockedAudio = new Audio(); unlockedAudio.preload = "auto"; }
+    if (unlockedAudio.paused && !chatState.cloneAudio) {
+      unlockedAudio.src = SILENT_WAV;
+      const p = unlockedAudio.play();
+      if (p && p.catch) p.catch(() => {});
+    }
+  } catch (e) { /* element unlock is best-effort */ }
+  if (!("speechSynthesis" in window)) return;
   try { speechSynthesis.resume(); } catch (e) { /* older engines */ }
-  if (speechPrimed) return;
+  /* Tick on EVERY tap until speech has really started once: a
+     volume-0 tick can be optimised away by iOS and never unlock
+     anything, so use a near-silent 0.01 and re-tick each tap. */
+  if (speechPrimed || speechSynthesis.speaking || speechSynthesis.pending) return;
   const tick = new SpeechSynthesisUtterance(".");
-  tick.volume = 0;
+  tick.volume = 0.01;
+  tick.rate = 2;
   tick.onstart = tick.onend = () => { speechPrimed = true; };
   speechSynthesis.speak(tick);
 }
+/* Coming back to the tab can re-suspend audio on iOS: forget the
+   prime so the next tap re-unlocks, and resume what we can now. */
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  speechPrimed = false;
+  if (audioCtx && audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+  if ("speechSynthesis" in window) { try { speechSynthesis.resume(); } catch (e) {} }
+});
+window.addEventListener("pageshow", () => { speechPrimed = false; });
 /* Mouth pulse: one pending removal timer per figure, ever. Word
    boundaries can arrive faster than the 110ms pulse; without this
    each boundary stacked its own timeout and an early one cut a
@@ -1530,7 +1608,11 @@ function stopCloneAudio() {
 function playCloneAudio(url) {
   stopCloneAudio();
   return new Promise((resolve) => {
-    const audio = new Audio(url);
+    /* Reuse the tap-unlocked element: a fresh Audio() created
+       after an async gap is exactly what iOS refuses to play. */
+    const audio = unlockedAudio || new Audio();
+    unlockedAudio = audio;
+    audio.src = url;
     chatState.cloneAudio = audio;
     chatState.cloneAudioUrl = url;
     let settled = false;
@@ -1553,6 +1635,7 @@ function playCloneAudio(url) {
 }
 
 function clearVoiceNotePoll() {
+  chatState.clonedNotePending = false;
   if (chatState.voiceNoteTimer) {
     clearInterval(chatState.voiceNoteTimer);
     chatState.voiceNoteTimer = null;
@@ -1569,6 +1652,7 @@ function clearHearVoiceNote() {
     delete btn.dataset.cloneVoiceUrl;
   }
   btn.textContent = "\u{1F50A} Tap to hear your clone's voice";
+  btn.classList.remove("hear-ready");
   btn.classList.add("hidden");
 }
 
@@ -1583,7 +1667,7 @@ function setChatMode(mode, statusText) {
     idle: "Here with you",
     listening: "Listening…",
     thinking: "Thinking…",
-    speaking: "Speaking",
+    speaking: "Speaking…",
   };
   $("chat-status").textContent = statusText || labels[mode] || labels.idle;
 }
@@ -1652,6 +1736,7 @@ let cloneVideoUrl = null; // blob URL behind the video src, revoked on swap
 let cloneVideoSeq = 0; // newest load wins; a stale fetch never lands
 function clearCloneVideo() {
   cloneVideoSeq++; // any load still in flight is now stale
+  document.body.classList.remove("clone-fullscreen");
   const video = $("chat-clone-video");
   if (video) {
     try { video.pause(); } catch (e) { /* already stopped */ }
@@ -1672,7 +1757,14 @@ async function loadCloneVideo() {
     $("chat-avatar").classList.remove("hidden");
     return;
   }
-  if (cloneVideoFor === clone.id && video.src) { cloneVideoSeq++; return; }
+  if (cloneVideoFor === clone.id && video.src) {
+    cloneVideoSeq++;
+    video.classList.remove("hidden");
+    $("chat-avatar").classList.add("hidden");
+    document.body.classList.add("clone-fullscreen");
+    video.play().catch(() => {});
+    return;
+  }
   // A different clone is selected: never keep showing the last one.
   if (cloneVideoFor !== null && cloneVideoFor !== clone.id) clearCloneVideo();
   const seq = ++cloneVideoSeq;
@@ -1698,9 +1790,13 @@ async function loadCloneVideo() {
     if (oldUrl && oldUrl !== url) URL.revokeObjectURL(oldUrl);
     video.classList.remove("hidden");
     $("chat-avatar").classList.add("hidden");
+    /* His own clone video fills the whole screen, like a real
+       video call: controls/caption/watermark overlay it. */
+    document.body.classList.add("clone-fullscreen");
     video.play().catch(() => {});
   } catch (e) {
     if (seq !== cloneVideoSeq) return; // a stale failure hides nothing
+    document.body.classList.remove("clone-fullscreen");
     video.classList.add("hidden"); $("chat-avatar").classList.remove("hidden"); /* avatar stays */
   }
 }
@@ -1735,6 +1831,18 @@ async function speakSentenceCloned(sentence, clone, token) {
   } catch (e) { return stale(); }
   if (stale()) return true;
   if (job.status === "unavailable") return false;
+  /* The local cloned voice takes minutes per sentence. Waiting
+     even 2.5s for it pushes the device voice outside iOS's
+     tap-gesture window and the reply is silently dropped — the
+     owner hears nothing. Speak with the device voice NOW; the
+     cloned note polls in the background and the hear button
+     appears when it is ready. */
+  if (job.provider === "f5-local" && job.status !== "ready") {
+    pollClonedVoiceNote(clone, job.key, token);
+    setChatMode("speaking",
+      "Speaking… your cloned voice is preparing — tap Hear it in my voice when ready");
+    return false;
+  }
   const deadline = Date.now() + 2500;
   let url = null;
   while (Date.now() < deadline) {
@@ -1770,6 +1878,7 @@ async function speakSentenceCloned(sentence, clone, token) {
    nothing, so polls never stack and notes never leak. */
 function pollClonedVoiceNote(clone, key, token) {
   clearVoiceNotePoll();
+  chatState.clonedNotePending = true;
   let tries = 0;
   let inFlight = false; // a slow fetch skips ticks, never overlaps itself
   const timer = setInterval(async () => {
@@ -1783,8 +1892,9 @@ function pollClonedVoiceNote(clone, key, token) {
       if (url) URL.revokeObjectURL(url);
       return;
     }
-    if (url || tries > 60) {
+    if (url || tries > 180) { // local voice can take many minutes
       clearVoiceNotePoll();
+      chatState.clonedNotePending = false;
       if (!url) return;
       if (token !== undefined && token !== chatState.speakToken) {
         URL.revokeObjectURL(url);
@@ -1793,9 +1903,12 @@ function pollClonedVoiceNote(clone, key, token) {
       const btn = $("chat-hear");
       if (!btn) { URL.revokeObjectURL(url); return; }
       clearHearVoiceNote(); // revoke any note this one replaces
-      btn.textContent = "Hear it in my voice";
+      btn.textContent = "\u{1F50A} Hear it in my voice";
       btn.classList.remove("hidden");
+      btn.classList.add("hear-ready");
       btn.dataset.cloneVoiceUrl = url;
+      setChatMode(chatState.mode,
+        "Your cloned voice is ready — tap Hear it in my voice");
     }
   }, 5000);
   chatState.voiceNoteTimer = timer;
@@ -1838,7 +1951,11 @@ async function chatSpeakReply(answer, clone, language, startedAt) {
     if (token !== chatState.speakToken) return;
     await chatSleep(140); // a breath between sentences
   }
-  if (token === chatState.speakToken) setChatMode("idle", "Here with you");
+  if (token === chatState.speakToken) {
+    setChatMode("idle", chatState.clonedNotePending
+      ? "Your cloned voice is preparing — tap Hear it in my voice when ready"
+      : "Here with you");
+  }
 }
 
 /* Cutting in stops every voice this screen owns: the device
@@ -2813,40 +2930,54 @@ function speakOneSegment(text, clone, lang, tuning, hooks) {
   return new Promise((resolve) => {
     if (!("speechSynthesis" in window) || !voiceOn) { resolve(); return; }
     if (!deviceVoices.length) loadVoices();
-    try { speechSynthesis.resume(); } catch (e) { /* older engines */ }
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = lang;
-    const voice = voiceForLanguage(lang) || deviceVoices.find((v) => v.default) || deviceVoices[0];
-    if (voice) utter.voice = voice;
-    const t = tuning || { rate: 1, pitch: 1 };
-    utter.pitch = Math.min(2, Math.max(0, (clone ? clone.pitch : 1) * (t.pitch || 1)));
-    utter.rate = Math.min(2, Math.max(0.5, (clone ? clone.speed : 1) * (t.rate || 1)));
-    if (hooks && hooks.onBoundary) utter.onboundary = hooks.onBoundary;
-    let started = false, settled = false;
+    let started = false, settled = false, retried = false;
     const settle = () => { if (!settled) { settled = true; resolve(); } };
-    utter.onstart = () => {
-      started = true; speechPrimed = true;
-      if (hooks && hooks.onStarted) hooks.onStarted();
-    };
-    utter.onend = settle;
-    utter.onerror = (ev) => {
-      if (!started && hooks && hooks.onBlocked &&
-          ev && (ev.error === "not-allowed" || ev.error === "synthesis-failed")) {
-        hooks.onBlocked();
-      }
-      settle();
-    };
-    speechSynthesis.speak(utter);
-    /* Watchdog: a dropped utterance (the iOS failure) never fires
-       onstart/onend and would hang the reply. Surface the tap-to-
-       hear button and let the conversation continue in text. */
-    setTimeout(() => {
-      if (!started && !settled) {
+    const attempt = () => {
+      if (settled || started) return;
+      try { speechSynthesis.resume(); } catch (e) { /* older engines */ }
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = lang;
+      utter.volume = 1;
+      const voice = voiceForLanguage(lang) || deviceVoices.find((v) => v.default) || deviceVoices[0];
+      if (voice) utter.voice = voice;
+      const t = tuning || { rate: 1, pitch: 1 };
+      utter.pitch = Math.min(2, Math.max(0, (clone ? clone.pitch : 1) * (t.pitch || 1)));
+      utter.rate = Math.min(2, Math.max(0.5, (clone ? clone.speed : 1) * (t.rate || 1)));
+      if (hooks && hooks.onBoundary) utter.onboundary = hooks.onBoundary;
+      utter.onstart = () => {
+        started = true; speechPrimed = true;
+        if (hooks && hooks.onStarted) hooks.onStarted();
+      };
+      utter.onend = settle;
+      utter.onerror = (ev) => {
+        if (!started && !retried) { retry(); return; }
+        if (!started && hooks && hooks.onBlocked &&
+            ev && (ev.error === "not-allowed" || ev.error === "synthesis-failed")) {
+          hooks.onBlocked();
+        }
+        settle();
+      };
+      speechSynthesis.speak(utter);
+      /* Watchdog: a dropped utterance (the iOS failure) never
+         fires onstart/onend. Retry once after cancel+resume
+         before giving up to the tap-to-hear button. */
+      setTimeout(() => {
+        if (started || settled) return;
+        if (!retried) { retry(); return; }
         if (hooks && hooks.onBlocked) hooks.onBlocked();
         settle();
-      }
-    }, 1600);
-    setTimeout(settle, Math.max(6000, text.length * 220));
+      }, 1600);
+    };
+    const retry = () => {
+      if (retried || started || settled) return;
+      retried = true;
+      try { speechSynthesis.cancel(); } catch (e) {}
+      try { speechSynthesis.resume(); } catch (e) {}
+      /* iOS drops an utterance spoken in the same tick as cancel(). */
+      setTimeout(attempt, 120);
+    };
+    attempt();
+    setTimeout(settle, Math.max(9000, text.length * 220));
   });
 }
 

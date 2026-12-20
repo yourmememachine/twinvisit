@@ -161,7 +161,7 @@ def test_wrong_code_on_a_live_reset_row_keeps_the_row(client):
     _register(client, "sam@example.com")
     client.post("/api/auth/password-reset/request", json={"email": "sam@example.com"})
     real = _code_for("sam@example.com", "reset")
-    wrong = "000000" if real != "000000" else "111111"
+    wrong = "00000" if real != "00000" else "11111"
     out = client.post("/api/auth/password-reset/verify", json={
         "email": "sam@example.com", "code": wrong, "new_password": PW2})
     assert out.status_code == 400, out.text

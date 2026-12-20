@@ -1,11 +1,11 @@
 """One-time codes for sign-up verification and password reset.
 
 Security shape, the same for both flows:
-- 6-digit codes from a CSPRNG.
+- 5-digit codes from a CSPRNG.
 - Only a keyed hash is stored: HMAC-SHA256 of "<scope>:<row id>:<code>"
   under a server-side secret, so a database read alone — even with
   the full file — cannot be brute-forced back into a usable code
-  (a bare hash of a 6-digit code could be: there are only a million).
+  (a bare hash of a 5-digit code could be: there are only 100,000).
   The secret comes from TWINVISIT_OTP_SECRET when set; otherwise a
   random one is generated once and kept in the data directory (see
   DEPLOY.md). Codes stored by an older build under a different key
@@ -89,7 +89,7 @@ def pending_ttl_seconds() -> int:
 
 
 def new_code() -> str:
-    return f"{secrets.randbelow(1_000_000):06d}"
+    return f"{secrets.randbelow(100_000):05d}"
 
 
 def hash_code(scope: str, row_id: int, code: str) -> str:

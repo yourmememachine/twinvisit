@@ -301,7 +301,7 @@ def test_register_replacement_resets_code_attempts(client):
         "display_name": "Redo", "age_confirmed": True})
     assert res.status_code == 201, res.text
     real = _code_for("redo@example.com")
-    wrong = "000000" if real != "000000" else "111111"
+    wrong = "00000" if real != "00000" else "11111"
     for _ in range(2):
         bad = client.post("/api/auth/register/verify", json={
             "pending_id": res.json()["pending_id"], "code": wrong})

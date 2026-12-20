@@ -681,14 +681,14 @@ class LoginBody(BaseModel):
 
 def _clean_code(value):
     value = _clean_text(value, strip=True)
-    if not (isinstance(value, str) and len(value) == 6 and value.isdigit()):
-        raise ValueError("Code must be 6 digits")
+    if not (isinstance(value, str) and len(value) == 5 and value.isdigit()):
+        raise ValueError("Code must be 5 digits")
     return value
 
 
 class RegisterVerifyBody(BaseModel):
     pending_id: str = Field(max_length=200)
-    code: str = Field(max_length=6)
+    code: str = Field(max_length=5)
 
     @field_validator("pending_id")
     @classmethod
@@ -721,7 +721,7 @@ class ResetRequestBody(BaseModel):
 
 class ResetVerifyBody(BaseModel):
     email: str = Field(max_length=254)
-    code: str = Field(max_length=6)
+    code: str = Field(max_length=5)
     new_password: str = Field(min_length=8, max_length=128)
 
     @field_validator("email")
@@ -912,7 +912,7 @@ def _own_clone_on(conn, clone_id: int, user: dict) -> dict:
 
 # ---------- email one-time codes (sign-up + password reset) ----------
 #
-# Both flows share the shape in app/otp.py: 6-digit codes, only a
+# Both flows share the shape in app/otp.py: 5-digit codes, only a
 # hash stored, 10-minute life, 5 tries, a fresh code kills the old
 # one, resends cooled down and rate limited. A code never appears in
 # any response — it travels only through app/mailer.py.
@@ -1003,7 +1003,7 @@ def _record_code_failure(conn, table: str, row_id: int) -> None:
 @app.post("/api/auth/register", status_code=201)
 def register(body: RegisterBody, request: Request):
     """Sign-up step 1: validate, hold a PENDING registration, and
-    email a 6-digit code. No account and no session exist until the
+    email a 5-digit code. No account and no session exist until the
     code is verified — the password is held only as its PBKDF2 hash,
     exactly as it would be for a live account."""
     _rate("register", _client_key(request), 10, 3600)
@@ -1894,7 +1894,7 @@ def _start_login_challenge(user_row, email: str, now: float) -> dict:
 
 class LoginVerifyBody(BaseModel):
     challenge_id: str = Field(max_length=200)
-    code: str = Field(max_length=6)
+    code: str = Field(max_length=5)
 
     @field_validator("challenge_id")
     @classmethod

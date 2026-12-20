@@ -163,7 +163,7 @@ def _pair(client):
 
 
 def _wrong_code(real):
-    return "000000" if real != "000000" else "111111"
+    return "00000" if real != "00000" else "11111"
 
 
 # ----- 5. rate-limiter buckets are not created by reads -----
@@ -275,7 +275,7 @@ def test_step_up_issuance_refused_once_failure_cap_reached(client, monkeypatch):
     # challenge itself survives: its own try cap is five).
     for _ in range(2):
         res = client.post("/api/auth/login/verify",
-                          json={"challenge_id": challenge, "code": "000000"})
+                          json={"challenge_id": challenge, "code": "00000"})
         assert res.status_code == 400
     # A fresh correct-password sign-in still trips the step-up —
     # but with the failure cap reached, no new challenge is

@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TwinVisit">
-<link rel="stylesheet" href="/style.css?v=13">
+<link rel="stylesheet" href="/style.css?v=14">
 <link rel="preload" as="image" href="/avatar/maya.webp">
 <link rel="preload" as="image" href="/avatar/clone.webp">
 </head>
@@ -49,7 +49,7 @@
       </div>
       <details class="card align-left">
         <summary>How it works</summary>
-        <p>1. Create your account. We email you a 6-digit code to finish.</p>
+        <p>1. Create your account. We email you a 5-digit code to finish.</p>
         <p>2. Say one short phrase on camera. That single recording is your consent and your voice sample.</p>
         <p>3. Your clone is ready — mirror yourself, talk with it, or bring it live to your circle.</p>
         <p class="fine">Only you can make your clone, and only people you accept can ever talk with it. Every recording carries the TwinVisit watermark, always on, with no off switch. Your clone speaks with a device voice for now — not your own cloned voice yet.</p>
@@ -77,12 +77,12 @@
           <button id="forgot-btn" class="btn small ghost">Forgot password?</button>
           <button id="auth-back" class="btn small ghost">Back</button>
         </div>
-        <p class="fine">We email a 6-digit code to finish creating your account. Adults only (18+).</p>
+        <p class="fine">We email a 5-digit code to finish creating your account. Adults only (18+).</p>
       </div>
       <div id="auth-otp" class="hidden">
         <h2>Check your email</h2>
-        <p>We sent a 6-digit code to <span id="otp-email"></span>. It expires in 10 minutes.</p>
-        <label>Code <input id="otp-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code"></label>
+        <p>We sent a 5-digit code to <span id="otp-email"></span>. It expires in 10 minutes.</p>
+        <label>Code <input id="otp-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="5" pattern="[0-9]{5}" placeholder="5-digit code"></label>
         <button id="otp-verify" class="btn primary wide big">Verify and create my account</button>
         <p id="otp-error" class="error" role="alert"></p>
         <p id="otp-note" class="fine"></p>
@@ -93,8 +93,8 @@
       </div>
       <div id="auth-stepup" class="hidden">
         <h2>One more step</h2>
-        <p>Your password was right. We emailed a 6-digit code to <span id="stepup-email"></span> to confirm it is really you. It expires in 10 minutes.</p>
-        <label>Code <input id="stepup-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code"></label>
+        <p>Your password was right. We emailed a 5-digit code to <span id="stepup-email"></span> to confirm it is really you. It expires in 10 minutes.</p>
+        <label>Code <input id="stepup-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="5" pattern="[0-9]{5}" placeholder="5-digit code"></label>
         <button id="stepup-verify" class="btn primary wide big">Verify and sign in</button>
         <p id="stepup-error" class="error" role="alert"></p>
         <button id="stepup-back" class="btn small ghost">Start over</button>
@@ -102,13 +102,13 @@
       <div id="auth-reset" class="hidden">
         <h2>Reset your password</h2>
         <div id="reset-step-1">
-          <p>Type your account email and we will send a 6-digit reset code if that email has an account.</p>
+          <p>Type your account email and we will send a 5-digit reset code if that email has an account.</p>
           <label>Email <input id="reset-email" type="email" autocomplete="email" placeholder="you@example.com"></label>
           <button id="reset-request" class="btn primary wide big">Send reset code</button>
         </div>
         <div id="reset-step-2" class="hidden">
           <p id="reset-note" class="fine"></p>
-          <label>Code <input id="reset-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code"></label>
+          <label>Code <input id="reset-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="5" pattern="[0-9]{5}" placeholder="5-digit code"></label>
           <label>New password <input id="reset-password" type="password" autocomplete="new-password" placeholder="New password"></label>
           <button id="reset-verify" class="btn primary wide big">Set new password</button>
           <p class="fine">Setting a new password signs your account out on every device.</p>
@@ -159,6 +159,7 @@
     <h1 id="home-greeting" class="home-greeting">Hello</h1>
     <p id="home-sub" class="home-sub">Your mirror is here.</p>
     <div id="home-clone-card"></div>
+    <button id="home-record-face" class="btn primary action wide-action">🎥 Record my face<span>30 seconds on camera — your twin talks back with your face and voice</span></button>
     <button class="btn primary action wide-action" data-go="chat">Talk to my clone<span>Chat with your clone — it answers you back</span></button>
     <div class="action-grid">
       <button class="btn action" data-go="mirror">Mirror<span>Your clone copies you live</span></button>
@@ -195,7 +196,7 @@
   <!-- Create: one screen, three gentle sections -->
   <section id="view-create" class="view hidden">
     <div class="create-head">
-      <h1>Let's create your mirror.</h1>
+      <h1 id="create-heading">Let's create your mirror.</h1>
       <span class="progress-count" aria-hidden="true">01 / 03</span>
     </div>
     <p class="lede">One screen. About a minute. Nothing happens without your say-so.</p>
@@ -259,6 +260,7 @@
     <div class="chat-scroll" id="chat-scroll">
     <div class="row chat-tools">
       <button id="chat-new" class="btn small ghost">New talk</button>
+      <button id="chat-record-face" class="btn small primary hidden">🎥 Record my face</button>
     </div>
     <p class="fine">Your clone answers from the memories you saved — and, once a free brain key is connected, any question about the world and today's news too. It speaks in a device voice, not your cloned voice yet. Teach it more under My clones. Your camera is off unless you tap Camera, and it is never recorded.</p>
     <label>Clone
@@ -731,7 +733,7 @@
       <p><strong>Check-ins.</strong> A check-in is a plan you save — a person in your circle, a weekday, a local time, a message. Nothing is sent automatically: no push, no email. Your in-app "due today" list is the whole delivery, and what happens next (a capsule, a room) is your tap.</p>
       <p><strong>One small device preference.</strong> Your connection-mode choice (Full / Light / Voice only) is remembered in this browser's local storage under one key, so the picture setting survives a reload. It holds nothing but that choice — your sign-in token is never in local storage (see Sessions above).</p>
       <h2>Account codes</h2>
-      <p>Sign-up is finished with a 6-digit code emailed to you, and a forgotten password is reset the same way. Only a hash of each code is stored, each code expires in 10 minutes and allows only a few tries, and a code is never shown inside the app — it only ever travels by email. Asking for a reset code always gets the same answer whether or not the email has an account, so that form cannot be used to check who is registered. A successful password reset replaces your password and signs your account out on every device.</p>
+      <p>Sign-up is finished with a 5-digit code emailed to you, and a forgotten password is reset the same way. Only a hash of each code is stored, each code expires in 10 minutes and allows only a few tries, and a code is never shown inside the app — it only ever travels by email. Asking for a reset code always gets the same answer whether or not the email has an account, so that form cannot be used to check who is registered. A successful password reset replaces your password and signs your account out on every device.</p>
       <button class="btn" data-go="home">Back</button>
     </div>
   </section>
@@ -768,6 +770,6 @@
 </nav>
 
 <script src="/vendor/mediapipe-pose/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk"></script>
-<script src="/app.js?v=13"></script>
+<script src="/app.js?v=14"></script>
 </body>
 </html>

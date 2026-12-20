@@ -47,7 +47,7 @@ def _register(client, email):
     if code is None:
         import re
         body = [m for m in mailer.outbox if m["to"] == email][-1]
-        code = re.search(r"\b(\d{6})\b", str(body)).group(1)
+        code = re.search(r"\b(\d{5})\b", str(body)).group(1)
     done = client.post("/api/auth/register/verify", json={
         "pending_id": res.json()["pending_id"], "code": code})
     assert done.status_code == 201, done.text
@@ -165,7 +165,7 @@ def test_frontend_round3_pins():
     assert "function downloadBlob" in JS              # F-06
     assert "clearChatTyping" in JS and "micMuted" in JS       # F-07
     sw = (ROOT / "static" / "sw.js").read_text()
-    assert "v13" in sw
+    assert "v14" in sw
 
 
 # ----- brain / voice -----
