@@ -779,6 +779,22 @@ body.kb-open .bottom-nav { transform: translateY(110%); }
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
+/* ---------- in-app confirmation ---------- */
+.confirm-backdrop {
+  position: fixed; inset: 0; z-index: 80;
+  background: rgba(8, 24, 25, .72);
+  display: flex; align-items: center; justify-content: center;
+  padding: 20px;
+}
+.confirm-card {
+  background: var(--card); color: var(--ivory);
+  border: 1px solid var(--border); border-radius: 22px;
+  box-shadow: var(--shadow-float);
+  padding: 22px; width: min(92vw, 440px);
+}
+.confirm-card p { margin: 0; font-size: 16px; line-height: 1.5; }
+.confirm-actions { justify-content: flex-end; margin-bottom: 0; }
+
 /* ---------- misc ---------- */
 .grid { display: grid; grid-template-columns: 1fr; gap: 4px; }
 @media (min-width: 640px) { .grid { grid-template-columns: 1fr 1fr; gap: 12px; } }

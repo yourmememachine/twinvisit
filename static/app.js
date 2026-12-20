@@ -85,13 +85,64 @@ async function api(path, options = {}) {
 /* A small, warm confirmation that floats above the nav and fades
    on its own — feedback for saves that have no screen of their own. */
 let toastTimer = null;
-function toast(text) {
+function toast(text, ms) {
   const el = $("toast");
   if (!el) return;
   el.textContent = text;
   el.classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+  toastTimer = setTimeout(() => el.classList.remove("show"), ms || 2600);
+}
+
+/* In-app confirmation instead of the browser's blocking
+   confirm()/prompt(): the page stays alive behind it, Cancel is
+   the safe default focus, and a password asked for here is masked
+   (prompt() shows it in plain text) and cleared the moment the
+   dialog closes. Resolves null on cancel, otherwise
+   { password } — password is "" when none was asked for. Only one
+   dialog at a time; a second ask while one is open cancels. */
+let confirmOpen = false;
+function confirmInApp(message, confirmLabel, passwordLabel) {
+  if (confirmOpen) return Promise.resolve(null);
+  const box = $("confirm-dialog");
+  if (!box) return Promise.resolve(null);
+  confirmOpen = true;
+  const previouslyFocused = document.activeElement;
+  $("confirm-message").textContent = message;
+  const ok = $("confirm-ok"), cancel = $("confirm-cancel");
+  const pwRow = $("confirm-password-row"), pw = $("confirm-password");
+  ok.textContent = confirmLabel || "Confirm";
+  pw.value = "";
+  pwRow.classList.toggle("hidden", !passwordLabel);
+  if (passwordLabel) $("confirm-password-label").textContent = passwordLabel;
+  box.classList.remove("hidden");
+  return new Promise((resolve) => {
+    const done = (value) => {
+      box.classList.add("hidden");
+      pw.value = "";
+      confirmOpen = false;
+      ok.onclick = cancel.onclick = box.onclick = null;
+      box.onkeydown = null;
+      if (previouslyFocused && previouslyFocused.focus) previouslyFocused.focus();
+      resolve(value);
+    };
+    ok.onclick = () => done({ password: pw.value });
+    cancel.onclick = () => done(null);
+    box.onclick = (ev) => { if (ev.target === box) done(null); };
+    box.onkeydown = (ev) => {
+      if (ev.key === "Escape") done(null);
+      else if (ev.key === "Enter" && ev.target === pw) done({ password: pw.value });
+      else if (ev.key === "Tab") {
+        // Keep focus inside the dialog while it is open.
+        const focusable = passwordLabel ? [pw, cancel, ok] : [cancel, ok];
+        const i = focusable.indexOf(document.activeElement);
+        const next = focusable[(i + (ev.shiftKey ? -1 : 1) + focusable.length) % focusable.length];
+        ev.preventDefault();
+        next.focus();
+      }
+    };
+    (passwordLabel ? pw : cancel).focus();
+  });
 }
 
 /* The illustrated figure: layered expression frames of one
@@ -150,7 +201,7 @@ function show(view) {
   if (view === "demo" || view === "chat") startCallTimer(view); else stopCallTimer();
   if (view === "chat") { greetAvatar("chat-avatar"); loadClones().then(() => { renderChatStarters(); renderPastTalks(); }); }
   if (view === "demo") greetAvatar("demo-avatar");
-  if (view !== "chat") { interruptChat(); stopChatCamera(); }
+  if (view !== "chat") { interruptChat(true); stopChatCamera(); }
   if (view !== "demo") { interruptDemo(); stopDemoCamera(); }
   if (view === "talk") loadClones().then(() => renderTalkHistory());
   if (view === "connections") { loadConnections(); loadInbox(); }
@@ -402,7 +453,7 @@ $("reset-verify").addEventListener("click", async () => {
     setAuthMode("login");
     $("auth-email").value = $("reset-email").value;
     $("auth-password").value = "";
-    alert("Your password has been changed. Sign in with your new password.");
+    toast("Your password has been changed. Sign in with your new password.", 6000);
   } catch (e) { $("reset-error").textContent = e.message; }
 });
 
@@ -418,12 +469,14 @@ $("logout-btn").addEventListener("click", async () => {
 
 $("delete-account-btn").addEventListener("click", async () => {
   $("account-error").textContent = "";
-  if (!confirm("Delete your account, all clones, talk lines and voice sample files? This cannot be undone.")) return;
   // Deleting an account steps up: the server requires the
   // account password with the request, so a borrowed unlocked
   // session cannot delete the account on its own.
-  const pw = prompt("Type your account password to confirm deletion:");
-  if (pw === null) return;
+  const answer = await confirmInApp(
+    "Delete your account, all clones, talk lines and voice sample files? This cannot be undone.",
+    "Delete my account", "Type your account password to confirm deletion:");
+  if (!answer) return;
+  const pw = answer.password;
   try {
     await api("/api/auth/me", { method: "DELETE", body: { password: pw } });
     clearToken(); state.user = null; state.clones = [];
@@ -552,12 +605,16 @@ function renderCloneList() {
     const del = document.createElement("button");
     del.className = "btn small"; del.textContent = "Delete";
     del.addEventListener("click", async () => {
-      if (!confirm("Delete this clone and its saved files?")) return;
-      const pw = prompt("Type your account password to confirm deleting this clone:");
-      if (pw === null) return;
-      await api("/api/clones/" + c.id, { method: "DELETE", body: { password: pw } });
-      if (detailCloneId === c.id) { detailCloneId = null; $("clone-detail").classList.add("hidden"); }
-      loadClones().then(renderCloneList);
+      const answer = await confirmInApp(
+        "Delete this clone and its saved files?", "Delete clone",
+        "Type your account password to confirm deleting this clone:");
+      if (!answer) return;
+      try {
+        await api("/api/clones/" + c.id, { method: "DELETE", body: { password: answer.password } });
+        if (detailCloneId === c.id) { detailCloneId = null; $("clone-detail").classList.add("hidden"); }
+        await loadClones();
+        renderCloneList();
+      } catch (e) { toast(e.message || "That clone could not be deleted. Please try again."); }
     });
     const manage = document.createElement("button");
     manage.className = "btn small"; manage.textContent = "Settings & memory";
@@ -735,6 +792,8 @@ $("consent-rec-btn").addEventListener("click", async () => {
     state.cloneVideoMime = mime;
     const url = URL.createObjectURL(state.cloneVideoBlob);
     const box = $("consent-download");
+    if (box.dataset.blobUrl) URL.revokeObjectURL(box.dataset.blobUrl);
+    box.dataset.blobUrl = url;
     box.innerHTML = "";
     const a = document.createElement("a");
     a.href = url; a.download = "twinvisit-consent." + ext;
@@ -753,7 +812,10 @@ $("consent-rec-btn").addEventListener("click", async () => {
   sampleRecorder.onstop = () => {
     state.sampleBlob = new Blob(sampleChunks, { type: state.sampleMime || "audio/webm" });
     const preview = $("sample-preview");
+    const oldPreviewUrl = preview.dataset.blobUrl;
     preview.src = URL.createObjectURL(state.sampleBlob);
+    preview.dataset.blobUrl = preview.src;
+    if (oldPreviewUrl) URL.revokeObjectURL(oldPreviewUrl);
     preview.classList.remove("hidden");
     $("record-prompt").classList.add("hidden");
     $("sample-status").textContent = "Recorded. Play it back, or record again — then tick each box below.";
@@ -1019,9 +1081,12 @@ $("mirror-record").addEventListener("click", () => {
     const ext = extForMime(mime, "webm");
     const blob = new Blob(state.recordedChunks, { type: mime || "video/webm" });
     const url = URL.createObjectURL(blob);
+    const oldMirrorUrl = $("mirror-recording").dataset.blobUrl;
     $("mirror-recording").src = url;
+    $("mirror-recording").dataset.blobUrl = url;
     const dl = $("mirror-download");
     dl.href = url;
+    if (oldMirrorUrl) URL.revokeObjectURL(oldMirrorUrl);
     dl.setAttribute("download", "twinvisit-session." + ext);
     $("mirror-playback").classList.remove("hidden");
     $("mirror-record").classList.remove("recording");
@@ -1080,7 +1145,14 @@ function setVoiceOn(on) {
     btn.classList.toggle("off", !on);
     setCallBtn(btn, on ? "\u{1F50A}" : "\u{1F507}", on ? "Voice on" : "Voice off");
   });
-  if (!on && "speechSynthesis" in window) speechSynthesis.cancel();
+  if (!on) {
+    // Voice off means every voice: device, cloned audio now
+    // playing, and any pending/waiting cloned voice note.
+    if ("speechSynthesis" in window) speechSynthesis.cancel();
+    stopCloneAudio();
+    clearVoiceNotePoll();
+    clearHearVoiceNote();
+  }
   if (on) primeSpeech();
 }
 function showHearButton(which) {
@@ -1225,6 +1297,12 @@ function detectLanguage(text) {
   if (/[\u0980-\u09FF]/.test(text)) return "bn-IN"; // Bengali
   if (/[\u0600-\u06FF]/.test(text)) {
     // Arabic script: Urdu uses a few letters Arabic does not.
+    // Same block (U+0600-U+06FF) and same six Urdu markers as
+    // app/segments.py. The one deliberate difference is
+    // granularity: this picks ONE language for a whole line, so
+    // any Urdu marker makes the line Urdu (most Urdu letters are
+    // shared with Arabic); the segment splitter below, like the
+    // server, labels each character's run separately.
     if (/[\u0679\u0688\u0691\u06BA\u06BE\u06D2]/.test(text)) return "ur-PK";
     return "ar-SA";
   }
@@ -1232,7 +1310,7 @@ function detectLanguage(text) {
   if (/[\u4E00-\u9FFF]/.test(text)) return "zh-CN"; // Han (Chinese)
   if (/[\uAC00-\uD7AF]/.test(text)) return "ko-KR"; // Hangul
   if (/[\u0400-\u04FF]/.test(text)) return "ru-RU"; // Cyrillic
-  const words = text.toLowerCase().split(/[^a-zà-ÿ]+/).filter(Boolean);
+  const words = text.toLowerCase().match(/[\p{L}]+/gu) || [];
   let best = "en-US", bestScore = 0;
   LATIN_WORD_HINTS.forEach(([code, hints]) => {
     const score = words.filter((w) => hints.includes(w)).length;
@@ -1294,7 +1372,12 @@ async function renderTalkHistory() {
       // A saved line replays in ITS language, not the picker's.
       play.addEventListener("click", () => speak(t.text, cloneById(sel.value), lineLang));
       const del = document.createElement("button"); del.className = "btn small"; del.textContent = "Delete";
-      del.addEventListener("click", async () => { await api("/api/talks/" + t.id, { method: "DELETE" }); renderTalkHistory(); });
+      del.addEventListener("click", async () => {
+        try {
+          await api("/api/talks/" + t.id, { method: "DELETE" });
+          await renderTalkHistory();
+        } catch (e) { toast(e.message || "That line could not be deleted. Please try again."); }
+      });
       const actions = document.createElement("span"); actions.append(play, " ", del);
       li.append(span, actions);
       list.appendChild(li);
@@ -1352,7 +1435,83 @@ const chatState = {
   speakToken: 0, // bumped to interrupt a reply mid-sentence
   cameraStream: null,
   recognition: null,
+  cloneAudio: null, // the cloned-voice <audio> now playing, if any
+  cloneAudioUrl: null, // its blob URL, revoked when it stops
+  cloneAudioResolve: null, // settles the play promise on interrupt
+  voiceNoteTimer: null, // the one pending voice-note poll, if any
 };
+
+/* Stop cloned-voice audio now. pause() alone does not fire
+   "ended", so the stored resolver is called by hand — that is
+   what lets the sentence loop exit at once instead of waiting
+   for audio nobody can hear any more. The blob URL is revoked
+   and the element emptied so nothing keeps playing or leaks. */
+function stopCloneAudio() {
+  const audio = chatState.cloneAudio;
+  const url = chatState.cloneAudioUrl;
+  const resolve = chatState.cloneAudioResolve;
+  chatState.cloneAudio = null;
+  chatState.cloneAudioUrl = null;
+  chatState.cloneAudioResolve = null;
+  if (audio) {
+    audio.onended = null;
+    audio.onerror = null;
+    try { audio.pause(); } catch (e) { /* already stopped */ }
+    audio.removeAttribute("src");
+    try { audio.load(); } catch (e) { /* nothing loaded */ }
+  }
+  if (url) URL.revokeObjectURL(url);
+  if (resolve) resolve();
+}
+
+/* Play one cloned-voice blob URL, tracked in chatState so an
+   interrupt, a new reply, leaving the view or voice-off can stop
+   it. The URL is revoked when the sound ends, errors or is
+   stopped — ownership of the URL passes to this function. */
+function playCloneAudio(url) {
+  stopCloneAudio();
+  return new Promise((resolve) => {
+    const audio = new Audio(url);
+    chatState.cloneAudio = audio;
+    chatState.cloneAudioUrl = url;
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      if (chatState.cloneAudio === audio) {
+        chatState.cloneAudio = null;
+        chatState.cloneAudioUrl = null;
+        chatState.cloneAudioResolve = null;
+      }
+      URL.revokeObjectURL(url);
+      resolve();
+    };
+    chatState.cloneAudioResolve = done;
+    audio.onended = done;
+    audio.onerror = done;
+    audio.play().catch(done);
+  });
+}
+
+function clearVoiceNotePoll() {
+  if (chatState.voiceNoteTimer) {
+    clearInterval(chatState.voiceNoteTimer);
+    chatState.voiceNoteTimer = null;
+  }
+}
+
+/* Drop a waiting "Hear it in my voice" note: revoke its blob URL
+   so a replaced or stale note never leaks, and reset the button. */
+function clearHearVoiceNote() {
+  const btn = $("chat-hear");
+  if (!btn) return;
+  if (btn.dataset.cloneVoiceUrl) {
+    URL.revokeObjectURL(btn.dataset.cloneVoiceUrl);
+    delete btn.dataset.cloneVoiceUrl;
+  }
+  btn.textContent = "\u{1F50A} Tap to hear your clone's voice";
+  btn.classList.add("hidden");
+}
 
 function setChatMode(mode, statusText) {
   chatState.mode = mode;
@@ -1410,30 +1569,57 @@ const chatSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /* The owner's own recorded video on the call screen: looped,
    watermark plate above it, avatar only as fallback. */
 let cloneVideoFor = null;
+let cloneVideoUrl = null; // blob URL behind the video src, revoked on swap
+function clearCloneVideo() {
+  const video = $("chat-clone-video");
+  if (video) {
+    try { video.pause(); } catch (e) { /* already stopped */ }
+    video.removeAttribute("src");
+    try { video.load(); } catch (e) { /* nothing loaded */ }
+    video.classList.add("hidden");
+  }
+  if (cloneVideoUrl) URL.revokeObjectURL(cloneVideoUrl);
+  cloneVideoUrl = null;
+  cloneVideoFor = null;
+}
 async function loadCloneVideo() {
   const video = $("chat-clone-video");
   if (!video) return;
   const clone = cloneById($("chat-clone-select").value);
   if (!clone || !clone.has_clone_video) {
-    video.classList.add("hidden");
+    clearCloneVideo();
     $("chat-avatar").classList.remove("hidden");
-    cloneVideoFor = null;
     return;
   }
   if (cloneVideoFor === clone.id && video.src) return;
+  // A different clone is selected: never keep showing the last one.
+  if (cloneVideoFor !== null && cloneVideoFor !== clone.id) clearCloneVideo();
   try {
     const res = await fetch("/api/clones/" + clone.id + "/clone-video", {
       headers: state.token ? { Authorization: "Bearer " + state.token } : {},
     });
-    if (!res.ok) return;
-    video.src = URL.createObjectURL(await res.blob());
+    if (!res.ok) { video.classList.add("hidden"); $("chat-avatar").classList.remove("hidden"); return; }
+    const url = URL.createObjectURL(await res.blob());
+    const current = cloneById($("chat-clone-select").value);
+    if (!current || current.id !== clone.id) {
+      // The selection moved on while this was fetching.
+      URL.revokeObjectURL(url);
+      return;
+    }
+    const oldUrl = cloneVideoUrl;
+    video.src = url;
+    cloneVideoUrl = url;
     cloneVideoFor = clone.id;
+    if (oldUrl && oldUrl !== url) URL.revokeObjectURL(oldUrl);
     video.classList.remove("hidden");
     $("chat-avatar").classList.add("hidden");
     video.play().catch(() => {});
-  } catch (e) { /* avatar stays */ }
+  } catch (e) { video.classList.add("hidden"); $("chat-avatar").classList.remove("hidden"); /* avatar stays */ }
 }
 
+/* Returns a blob URL the caller owns and must revoke (directly,
+   or by handing it to playCloneAudio / the hear button), or null
+   when the cloned audio is not ready yet. */
 async function fetchVoiceAudio(cloneId, key) {
   try {
     const res = await fetch("/api/clones/" + cloneId + "/voice-audio/" + key,
@@ -1447,23 +1633,33 @@ async function fetchVoiceAudio(cloneId, key) {
    a short instant window, play it if it lands; otherwise the
    device voice speaks now and the cloned voice note is offered
    when it arrives. Returns true when cloned audio played. */
-async function speakSentenceCloned(sentence, clone) {
+async function speakSentenceCloned(sentence, clone, token) {
+  // Interrupted while waiting: report "handled" (true) so the
+  // caller checks its token and stops, instead of falling back
+  // to the device voice for a reply the owner already cut off.
+  const stale = () => token !== undefined && token !== chatState.speakToken;
+  if (stale()) return true;
   if (!clone.has_voice_sample) return false;
   let job;
   try {
     job = await api("/api/clones/" + clone.id + "/voice-reply",
       { method: "POST", body: { text: sentence } });
-  } catch (e) { return false; }
+  } catch (e) { return stale(); }
+  if (stale()) return true;
   if (job.status === "unavailable") return false;
   const deadline = Date.now() + 2500;
   let url = null;
   while (Date.now() < deadline) {
     url = await fetchVoiceAudio(clone.id, job.key);
-    if (url) break;
+    if (url || stale()) break;
     await chatSleep(300);
   }
+  if (stale()) {
+    if (url) URL.revokeObjectURL(url);
+    return true;
+  }
   if (!url) {
-    pollClonedVoiceNote(clone, job.key);
+    pollClonedVoiceNote(clone, job.key, token);
     return false;
   }
   const video = $("chat-clone-video");
@@ -1471,39 +1667,54 @@ async function speakSentenceCloned(sentence, clone) {
     video.playbackRate = 1;
     video.classList.add("mouth-pulse");
   }
-  await new Promise((resolve) => {
-    const audio = new Audio(url);
-    chatState.cloneAudio = audio;
-    audio.onended = resolve;
-    audio.onerror = resolve;
-    audio.play().catch(resolve);
-  });
+  await playCloneAudio(url); // revokes the URL when it ends/stops
   if (video) { video.playbackRate = 0.65; video.classList.remove("mouth-pulse"); }
   return true;
 }
 
-function pollClonedVoiceNote(clone, key) {
+/* One poll at a time, tracked in chatState: a new poll replaces
+   the old, and interrupt / a new reply / leaving the view tears
+   it down (clearVoiceNotePoll). A fetch that lands after its
+   poll was replaced or cancelled revokes its URL and does
+   nothing, so polls never stack and notes never leak. */
+function pollClonedVoiceNote(clone, key, token) {
+  clearVoiceNotePoll();
   let tries = 0;
   const timer = setInterval(async () => {
     tries++;
     const url = await fetchVoiceAudio(clone.id, key);
+    if (chatState.voiceNoteTimer !== timer) {
+      if (url) URL.revokeObjectURL(url);
+      return;
+    }
     if (url || tries > 60) {
-      clearInterval(timer);
-      if (url) {
-        const btn = $("chat-hear");
-        if (!btn) return;
-        btn.textContent = "Hear it in my voice";
-        btn.classList.remove("hidden");
-        btn.dataset.cloneVoiceUrl = url;
+      clearVoiceNotePoll();
+      if (!url) return;
+      if (token !== undefined && token !== chatState.speakToken) {
+        URL.revokeObjectURL(url);
+        return;
       }
+      const btn = $("chat-hear");
+      if (!btn) { URL.revokeObjectURL(url); return; }
+      clearHearVoiceNote(); // revoke any note this one replaces
+      btn.textContent = "Hear it in my voice";
+      btn.classList.remove("hidden");
+      btn.dataset.cloneVoiceUrl = url;
     }
   }, 5000);
+  chatState.voiceNoteTimer = timer;
 }
 
 async function chatSpeakReply(answer, clone, language, startedAt) {
   lastReply.chat = answer;
   setEmotion("chat", ["sad", "concerned"].includes(userEmotion.chat) ? userEmotion.chat : (emotionFor(answer) !== "neutral" ? emotionFor(answer) : userEmotion.chat));
   const token = ++chatState.speakToken;
+  // A new reply supersedes the old one entirely: its cloned
+  // audio stops, its pending voice-note poll is torn down and a
+  // waiting hear-note from it is revoked, not left to leak.
+  stopCloneAudio();
+  clearVoiceNotePoll();
+  clearHearVoiceNote();
   setChatMode("thinking");
   const elapsed = Date.now() - startedAt;
   const pause = 400 + Math.random() * 300; // 400–700ms, like a person
@@ -1514,7 +1725,7 @@ async function chatSpeakReply(answer, clone, language, startedAt) {
     if (token !== chatState.speakToken) return;
     chatBubble(sentence, false);
     $("chat-caption").textContent = sentence;
-    if (await speakSentenceCloned(sentence, clone)) {
+    if (await speakSentenceCloned(sentence, clone, token)) {
       if (token !== chatState.speakToken) return;
       await chatSleep(140);
       continue;
@@ -1537,8 +1748,22 @@ async function chatSpeakReply(answer, clone, language, startedAt) {
   if (token === chatState.speakToken) setChatMode("idle", "Here with you");
 }
 
-function interruptChat() {
-  if (chatState.mode !== "speaking" && chatState.mode !== "thinking") return false;
+/* Cutting in stops every voice this screen owns: the device
+   voice, cloned-voice audio already playing (stopCloneAudio
+   also settles its promise, so the reply loop exits at once),
+   and any pending voice-note poll. Leaving the view or starting
+   a new talk also drops a waiting hear-note (clearHearNote);
+   a stage/mic tap keeps an arrived note tappable. Audio and
+   polls are torn down even when idle — a hear-note can be
+   playing or pending then — but only a speaking/thinking reply
+   is "interrupted" into listening mode. */
+function interruptChat(clearHearNote) {
+  const wasSpeaking =
+    chatState.mode === "speaking" || chatState.mode === "thinking";
+  clearVoiceNotePoll();
+  stopCloneAudio();
+  if (clearHearNote) clearHearVoiceNote();
+  if (!wasSpeaking) return false;
   chatState.speakToken += 1;
   if ("speechSynthesis" in window) speechSynthesis.cancel();
   setChatMode("listening");
@@ -1648,9 +1873,11 @@ async function renderPastTalks() {
       const del = document.createElement("button");
       del.className = "btn small"; del.textContent = "Delete";
       del.addEventListener("click", async () => {
-        await api("/api/chat-sessions/" + s.id, { method: "DELETE" });
-        if (chatState.sessionId === s.id) startNewTalk();
-        renderPastTalks();
+        try {
+          await api("/api/chat-sessions/" + s.id, { method: "DELETE" });
+          if (chatState.sessionId === s.id) startNewTalk();
+          await renderPastTalks();
+        } catch (e) { toast(e.message || "That talk could not be deleted. Please try again."); }
       });
       const actions = document.createElement("span");
       actions.append(open, " ", del);
@@ -1676,7 +1903,7 @@ async function openPastTalk(sessionId) {
 }
 
 function startNewTalk() {
-  interruptChat();
+  interruptChat(true);
   chatState.sessionId = null;
   $("chat-messages").innerHTML = "";
   $("chat-caption").textContent = "Hi. It's nice to see you.";
@@ -2028,9 +2255,20 @@ async function loadConnections() {
     out.incoming.forEach((c) => {
       const { li, actions } = memberCard(c.other, "Wants to join your circle — nothing is shared until you accept.");
       const accept = document.createElement("button"); accept.className = "btn small primary"; accept.textContent = "Accept";
-      accept.addEventListener("click", async () => { await api("/api/connections/" + c.id + "/accept", { method: "POST" }); loadConnections(); toast("Accepted. They are in your circle now."); });
+      accept.addEventListener("click", async () => {
+        try {
+          await api("/api/connections/" + c.id + "/accept", { method: "POST" });
+          await loadConnections();
+          toast("Accepted. They are in your circle now.");
+        } catch (e) { toast(e.message || "That request could not be accepted. Please try again."); }
+      });
       const decline = document.createElement("button"); decline.className = "btn small ghost"; decline.textContent = "Decline";
-      decline.addEventListener("click", async () => { await api("/api/connections/" + c.id + "/decline", { method: "POST" }); loadConnections(); });
+      decline.addEventListener("click", async () => {
+        try {
+          await api("/api/connections/" + c.id + "/decline", { method: "POST" });
+          await loadConnections();
+        } catch (e) { toast(e.message || "That request could not be declined. Please try again."); }
+      });
       actions.append(accept, decline);
       incoming.appendChild(li);
     });
@@ -2039,9 +2277,13 @@ async function loadConnections() {
       const { li, actions } = memberCard(c.other, "Can talk with your clone · Can join Live Talk · Can view shared moments");
       const remove = document.createElement("button"); remove.className = "btn small"; remove.textContent = "Remove";
       remove.addEventListener("click", async () => {
-        if (!confirm("Remove this person from your circle? Their access stops at once.")) return;
-        await api("/api/connections/" + c.id, { method: "DELETE" });
-        loadConnections();
+        const answer = await confirmInApp(
+          "Remove this person from your circle? Their access stops at once.", "Remove");
+        if (!answer) return;
+        try {
+          await api("/api/connections/" + c.id, { method: "DELETE" });
+          await loadConnections();
+        } catch (e) { toast(e.message || "That person could not be removed. Please try again."); }
       });
       actions.append(remove);
       circle.appendChild(li);
@@ -2050,7 +2292,12 @@ async function loadConnections() {
     out.outgoing.forEach((c) => {
       const { li, actions } = memberCard(c.other, "Invitation sent — waiting for their yes. Nothing is shared yet.");
       const cancel = document.createElement("button"); cancel.className = "btn small ghost"; cancel.textContent = "Cancel";
-      cancel.addEventListener("click", async () => { await api("/api/connections/" + c.id, { method: "DELETE" }); loadConnections(); });
+      cancel.addEventListener("click", async () => {
+        try {
+          await api("/api/connections/" + c.id, { method: "DELETE" });
+          await loadConnections();
+        } catch (e) { toast(e.message || "That invitation could not be cancelled. Please try again."); }
+      });
       actions.append(cancel);
       outgoing.appendChild(li);
     });
@@ -2117,7 +2364,7 @@ $("shared-load").addEventListener("click", async () => {
           try {
             const res = await api("/api/clones/" + c.id + "/safe-word/verify", { method: "POST", body: { safe_word: word.value } });
             state.passes[c.id] = res.pass_token;
-            alert("Safe-word accepted. You can ask this clone for about 15 minutes.");
+            toast("Safe-word accepted. You can ask this clone for about 15 minutes.");
           } catch (e) { $("shared-error").textContent = e.message; }
         });
         controls.append(word, " ", unlock, " ");
@@ -2240,7 +2487,12 @@ async function loadMemories() {
       span.textContent = text;
       const del = document.createElement("button");
       del.className = "btn small"; del.textContent = "Delete";
-      del.addEventListener("click", async () => { await api("/api/memories/" + m.id, { method: "DELETE" }); loadMemories(); });
+      del.addEventListener("click", async () => {
+        try {
+          await api("/api/memories/" + m.id, { method: "DELETE" });
+          await loadMemories();
+        } catch (e) { toast(e.message || "That memory could not be deleted. Please try again."); }
+      });
       li.append(span, del);
       list.appendChild(li);
     });
@@ -2283,7 +2535,12 @@ async function loadCapsules() {
         (c.delivered ? " · delivered" : " · waiting") + " — " + c.text;
       const del = document.createElement("button");
       del.className = "btn small"; del.textContent = "Delete";
-      del.addEventListener("click", async () => { await api("/api/capsules/" + c.id, { method: "DELETE" }); loadCapsules(); });
+      del.addEventListener("click", async () => {
+        try {
+          await api("/api/capsules/" + c.id, { method: "DELETE" });
+          await loadCapsules();
+        } catch (e) { toast(e.message || "That capsule could not be deleted. Please try again."); }
+      });
       li.append(span, del);
       list.appendChild(li);
     });
@@ -2378,8 +2635,11 @@ $("vault-export").addEventListener("click", async () => {
   try {
     // The export is the whole account in one file: the server
     // requires the account password with the request.
-    const pw = prompt("Type your account password to download your vault export:");
-    if (pw === null) return;
+    const answer = await confirmInApp(
+      "Download your vault export — your whole account in one file?",
+      "Download", "Type your account password to download your vault export:");
+    if (!answer) return;
+    const pw = answer.password;
     const data = await api("/api/vault/export", { method: "POST", body: { password: pw } });
     const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
     const a = document.createElement("a");
@@ -2419,7 +2679,7 @@ function splitSegments(text) {
   }
   const merged = [];
   for (const [lang, chunk] of runs) {
-    if (lang === null && !/[^\W\d_]/u.test(chunk) && merged.length) merged[merged.length - 1][1] += chunk;
+    if (lang === null && !/\p{L}/u.test(chunk) && merged.length) merged[merged.length - 1][1] += chunk;
     else merged.push([lang, chunk]);
   }
   const segments = [];
@@ -2718,7 +2978,7 @@ async function loadRooms() {
             $("live-error").textContent = "";
             try {
               await api("/api/clones/" + r.clone_id + "/lobby-confirm", { method: "POST", body: { other_id: r.owner.id } });
-              alert("Your lobby confirmation is recorded.");
+              toast("Your lobby confirmation is recorded.");
             } catch (e) { $("live-error").textContent = e.message; }
           });
           li.append(word, confirmBtn);
@@ -2817,7 +3077,7 @@ async function pollRoom() {
       roomState.lastSeq = Math.max(roomState.lastSeq, ev.seq);
       renderRoomEvent(ev);
       if (!roomState.firstPoll && (ev.kind === "clone" || ev.kind === "whisper") && !roomState.spokenSeqs.has(ev.seq)) {
-        roomState.spokenSeqs.add(ev.seq);
+        markSpokenSeq(ev.seq);
         speakRoomEvent(ev);
       }
       if (ev.kind === "mood" && ev.payload) roomState.mood = ev.payload.mood;
@@ -2833,6 +3093,17 @@ async function pollRoom() {
 $("room-clone-pane").addEventListener("click", () => {
   if ("speechSynthesis" in window) speechSynthesis.cancel();
 });
+
+/* Remember a spoken event, keeping only the newest 500: polls
+   only ever fetch events after lastSeq, so an old seq can never
+   be offered again and pruning it cannot cause a repeat — it
+   just stops a long room growing this set without bound. */
+function markSpokenSeq(seq) {
+  roomState.spokenSeqs.add(seq);
+  while (roomState.spokenSeqs.size > 500) {
+    roomState.spokenSeqs.delete(roomState.spokenSeqs.values().next().value);
+  }
+}
 
 function speakRoomEvent(ev) {
   const tuning = roomState.mood ? MOOD_TUNING[roomState.mood] : null;
@@ -2881,7 +3152,7 @@ async function postRoomEvent(kind, text, extra) {
     roomState.lastSeq = Math.max(roomState.lastSeq, ev.seq);
     renderRoomEvent(ev);
     if (ev.kind === "clone" || ev.kind === "whisper") {
-      roomState.spokenSeqs.add(ev.seq);
+      markSpokenSeq(ev.seq);
       speakRoomEvent(ev);
     }
   });
@@ -2993,7 +3264,10 @@ $("showtell-cam").addEventListener("click", async () => {
 $("showtell-file").addEventListener("change", () => {
   const file = $("showtell-file").files[0];
   if (!file) return;
+  const oldShowtellUrl = $("showtell-img").dataset.blobUrl;
   $("showtell-img").src = URL.createObjectURL(file);
+  $("showtell-img").dataset.blobUrl = $("showtell-img").src;
+  if (oldShowtellUrl) URL.revokeObjectURL(oldShowtellUrl);
   $("showtell-img").classList.remove("hidden");
   $("showtell-video").classList.add("hidden");
   $("showtell-note").textContent = "That photo is showing here, on your device only — it is not uploaded.";
@@ -3015,7 +3289,7 @@ $("room-end").addEventListener("click", async () => {
     stopRoomPolling();
     $("live-room").classList.add("hidden");
     roomState.room = null;
-    alert("Room ended. Summary: " + summary.duration_seconds + "s · " + summary.message_count + " lines · " + summary.reaction_count + " reactions.");
+    toast("Room ended. Summary: " + summary.duration_seconds + "s · " + summary.message_count + " lines · " + summary.reaction_count + " reactions.", 6000);
     loadRooms(); loadSummaries();
   } catch (e) { $("room-error").textContent = e.message; }
 });
@@ -3038,7 +3312,12 @@ async function loadCheckins() {
       span.textContent = c.weekday_name + " " + c.local_time + " · clone check-in · " + c.template_text;
       const del = document.createElement("button");
       del.className = "btn small"; del.textContent = "Delete";
-      del.addEventListener("click", async () => { await api("/api/checkins/" + c.id, { method: "DELETE" }); loadCheckins(); });
+      del.addEventListener("click", async () => {
+        try {
+          await api("/api/checkins/" + c.id, { method: "DELETE" });
+          await loadCheckins();
+        } catch (e) { toast(e.message || "That check-in could not be deleted. Please try again."); }
+      });
       li.append(span, del);
       list.appendChild(li);
     });
@@ -3157,7 +3436,7 @@ $("chat-mute").addEventListener("click", () => setMicMuted(!micMuted));
 $("demo-voice").addEventListener("click", () => setVoiceOn(!voiceOn));
 $("chat-voice").addEventListener("click", () => setVoiceOn(!voiceOn));
 $("chat-end").addEventListener("click", () => {
-  interruptChat(); stopChatCamera(); show("home");
+  interruptChat(true); stopChatCamera(); show("home");
 });
 /* One tap, inside the gesture: prime, then speak the last reply. */
 $("demo-hear").addEventListener("click", () => {
@@ -3168,9 +3447,12 @@ $("chat-hear").addEventListener("click", () => {
   primeSpeech(); hideHearButton("chat");
   const hearBtn = $("chat-hear");
   if (hearBtn.dataset.cloneVoiceUrl) {
-    new Audio(hearBtn.dataset.cloneVoiceUrl).play().catch(() => {});
+    const url = hearBtn.dataset.cloneVoiceUrl;
     delete hearBtn.dataset.cloneVoiceUrl;
     hearBtn.textContent = "🔊 Tap to hear your clone's voice";
+    // Tracked playback: an interrupt or voice-off stops it, and
+    // its blob URL is revoked when it ends, errors or is stopped.
+    playCloneAudio(url);
     return;
   }
   const clone = cloneById($("chat-clone-select").value);

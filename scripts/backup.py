@@ -40,6 +40,12 @@ def make_backup(data_dir, target_dir) -> Path:
         try:
             dst = sqlite3.connect(dest / DB_FILENAME)
             try:
+                # Same deletion hygiene as app/db.py's connect():
+                # the backup file is a full copy of the account
+                # database, so any deletion ever made on this
+                # connection zeroes the freed pages instead of
+                # leaving readable text in the copy.
+                dst.execute("PRAGMA secure_delete = ON")
                 src.backup(dst)
             finally:
                 dst.close()

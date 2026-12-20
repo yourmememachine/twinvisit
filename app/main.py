@@ -437,7 +437,19 @@ async def security_headers(request: Request, call_next):
         "media-src 'self' blob:; "
         "connect-src 'self' blob:; "
         "worker-src 'self' blob:; "
-        "object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+        # form-action has no default-src fallback: without it an
+        # injected form could post wherever it liked even under
+        # this policy. The app's own forms post to itself.
+        "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; "
+        "form-action 'self'"
+    )
+    # The camera and microphone are the app's own recording
+    # surfaces, so they stay available to this origin only;
+    # capabilities the app never uses are switched off outright
+    # instead of left at the browser default.
+    response.headers["Permissions-Policy"] = (
+        "camera=(self), microphone=(self), geolocation=(), "
+        "payment=(), usb=(), bluetooth=()"
     )
     return response
 
@@ -776,6 +788,22 @@ def _settle_failed_try(conn, table: str, row_id: int) -> None:
     )
 
 
+def _fresh_code_row(conn, table: str, row_id: int):
+    """The code row as it stands AFTER a try was reserved on it.
+
+    Reserving the try is a write, so it takes the write lock:
+    from that moment no resend can replace the code until this
+    transaction commits. The row the verify endpoints read
+    before reserving holds no such guarantee — a resend landing
+    between that read and the reservation replaced the code,
+    yet the presented code was still compared against the
+    pre-resend snapshot hash, so the retired code verified.
+    Re-reading here, under the lock the reservation took, makes
+    the comparison decide on the code that is actually live.
+    `table` is only ever one of the internal OTP table names."""
+    return conn.execute(f"SELECT * FROM {table} WHERE id = ?", (row_id,)).fetchone()
+
+
 def _record_code_failure(conn, table: str, row_id: int) -> None:
     """Count one wrong code try, atomically: reserve the try and
     settle it (see the pair above). The verify endpoints reserve
@@ -918,12 +946,19 @@ def register_verify(body: RegisterVerifyBody, request: Request):
             # went away under a parallel try): the same generic
             # answer as any wrong code.
             raise HTTPException(status_code=400, detail=_CODE_WRONG)
-        if not otp.code_matches("pending_registrations", row["id"], body.code, row["code_hash"]):
+        # Decide on the row as it stands under the write lock
+        # the reservation took (see _fresh_code_row): a resend
+        # that landed before the reservation retired the code
+        # the snapshot above still carries.
+        pending_id = row["id"]
+        row = _fresh_code_row(conn, "pending_registrations", pending_id)
+        if row is None or row["expires_at"] < now or row["code_expires_at"] < now \
+                or not otp.code_matches("pending_registrations", pending_id, body.code, row["code_hash"]):
             # Settle the reserved try — retire the code if it was
             # the last one — and persist it before answering. (The
             # try is spent BEFORE the check, not counted after it:
             # see _reserve_code_try.)
-            _settle_failed_try(conn, "pending_registrations", row["id"])
+            _settle_failed_try(conn, "pending_registrations", pending_id)
             conn.commit()
             raise HTTPException(status_code=400, detail=_CODE_WRONG)
         try:
@@ -1218,6 +1253,19 @@ def password_reset_verify(body: ResetVerifyBody, request: Request):
             # just went away under a parallel try) — the code is
             # retired, and the answer is the generic failure.
             ok = False
+        if ok:
+            # Decide on the row as it stands under the write
+            # lock the reservation took (see _fresh_code_row): a
+            # fresh reset request that landed before the
+            # reservation retired the code the snapshot above
+            # still carries, and the retired code must not reset
+            # the password.
+            row = _fresh_code_row(conn, "password_resets", row["id"])
+            ok = (
+                row is not None
+                and row["user_id"] == user["id"]
+                and row["code_expires_at"] >= now
+            )
         if ok and not otp.code_matches("password_resets", row["id"], body.code, row["code_hash"]):
             ok = False
             # The try was reserved before the check (see
@@ -1640,7 +1688,14 @@ def login_verify(body: LoginVerifyBody, request: Request):
             # row just went away under a parallel try): retired,
             # with the same generic answer as any wrong code.
             raise HTTPException(status_code=400, detail=_CODE_WRONG)
-        if not otp.code_matches("login_challenges", row["id"], body.code, row["code_hash"]):
+        # Decide on the row as it stands under the write lock
+        # the reservation took (see _fresh_code_row): a fresh
+        # challenge replacing this one before the reservation
+        # retired the code the snapshot above still carries.
+        challenge_id = row["id"]
+        row = _fresh_code_row(conn, "login_challenges", challenge_id)
+        if row is None or row["expires_at"] < now or row["code_expires_at"] < now \
+                or not otp.code_matches("login_challenges", challenge_id, body.code, row["code_hash"]):
             # The try was reserved before the check (see
             # _reserve_code_try): settle it, retiring the challenge
             # if it was the last one. Two counters apply to the
@@ -1659,10 +1714,11 @@ def login_verify(body: LoginVerifyBody, request: Request):
             #   failures cannot keep the episode pinned at the cap
             #   forever, and can never lock the owner out of
             #   finishing a sign-in with the right code.
-            _settle_failed_try(conn, "login_challenges", row["id"])
-            _issued, failed = _login_challenge_counts(conn, row["user_id"], now)
-            if failed < ratelimit.limit_for("login_challenge_fail", 25):
-                _record_login_challenge_event(conn, row["user_id"], "failed", now)
+            _settle_failed_try(conn, "login_challenges", challenge_id)
+            if row is not None:
+                _issued, failed = _login_challenge_counts(conn, row["user_id"], now)
+                if failed < ratelimit.limit_for("login_challenge_fail", 25):
+                    _record_login_challenge_event(conn, row["user_id"], "failed", now)
             conn.commit()
             raise HTTPException(status_code=400, detail=_CODE_WRONG)
         user = conn.execute("SELECT * FROM users WHERE id = ?", (row["user_id"],)).fetchone()
@@ -2590,10 +2646,24 @@ def download_voice_sample(clone_id: int, user: dict = Depends(auth.current_user)
 MAX_CLONE_VIDEO_BYTES = 40 * 1024 * 1024
 
 
+# The ISO BMFF major brands that carry video (the generic MP4
+# brands a browser recorder writes, plus the codec brands).
+# The ftyp box alone identifies nothing — the audio brands
+# (M4A/M4B/M4P) and the image brands (heic/avif/mif1) share
+# the container, and accepting any brand stored an audio or
+# image file as the clone's video, served back as video/mp4.
+# The mirror of sniff_audio's brand rule.
+_VIDEO_FTYP_BRANDS = (
+    b"isom", b"iso2", b"iso3", b"iso4", b"iso5", b"iso6",
+    b"avc1", b"avc2", b"mp41", b"mp42", b"dash",
+    b"M4V ", b"M4VH", b"av01", b"vp09", b"hvc1", b"hev1",
+)
+
+
 def _sniff_video(data: bytes):
     if data[:4] == b"\x1a\x45\xdf\xa3":
         return ".webm", "video/webm"
-    if len(data) > 12 and data[4:8] == b"ftyp":
+    if len(data) >= 12 and data[4:8] == b"ftyp" and data[8:12] in _VIDEO_FTYP_BRANDS:
         return ".mp4", "video/mp4"
     return None
 
@@ -4376,25 +4446,37 @@ def _hash_pass_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def _check_conversation_pass_on(conn, token: str, user_id: int, clone_id: int) -> bool:
+    """check_conversation_pass's check, run on a caller-supplied
+    connection: join_room uses this form so the pass is verified
+    inside the write transaction that admits the guest — a
+    safe-word rotation retiring the pass either lands first
+    (and this check sees it gone) or waits for the join to
+    commit. An expired pass is deleted on this connection; the
+    caller owns the commit."""
+    row = conn.execute(
+        "SELECT * FROM conversation_passes WHERE token_hash = ?",
+        (_hash_pass_token(token),),
+    ).fetchone()
+    if row is None or row["user_id"] != user_id or row["clone_id"] != clone_id:
+        return False
+    expires = datetime.strptime(row["expires_at"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+    if expires <= datetime.now(timezone.utc):
+        conn.execute("DELETE FROM conversation_passes WHERE token_hash = ?", (_hash_pass_token(token),))
+        return False
+    return True
+
+
 def check_conversation_pass(token: str, user_id: int, clone_id: int) -> bool:
     """True when the token is a live conversation pass for this
     user and clone. Later rounds (live talk) gate on this."""
     conn = db.connect()
     try:
-        row = conn.execute(
-            "SELECT * FROM conversation_passes WHERE token_hash = ?",
-            (_hash_pass_token(token),),
-        ).fetchone()
-        if row is None or row["user_id"] != user_id or row["clone_id"] != clone_id:
-            return False
-        expires = datetime.strptime(row["expires_at"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
-        if expires <= datetime.now(timezone.utc):
-            conn.execute("DELETE FROM conversation_passes WHERE token_hash = ?", (_hash_pass_token(token),))
-            conn.commit()
-            return False
+        live = _check_conversation_pass_on(conn, token, user_id, clone_id)
+        conn.commit()  # persists the expired-pass cleanup, if any
+        return live
     finally:
         conn.close()
-    return True
 
 
 class SafeWordSetBody(BaseModel):
@@ -4880,7 +4962,20 @@ def _room_for_write(conn, room_id: int, user: dict, *, guest_circle: bool = Fals
     connection, closes that gap: what the write acts on is what
     the write just saw. Refusals mirror _room_participant's
     shapes (404 for a guest outside the circle, 409 for an
-    ended room)."""
+    ended room).
+
+    The re-check opens with BEGIN IMMEDIATE, so the write lock
+    is held from the re-read through the caller's mutation and
+    commit: on the deferred opening the module defaults to, the
+    SELECTs below held no lock, and an ending or a removal
+    landing between the re-check and the UPDATE still slipped
+    a mutation into a room that had just ended (or a guest who
+    had just been removed). Under the write lock the ending
+    either lands first (and the re-check sees it) or waits for
+    the mutation to commit. Every caller writes and commits on
+    this same connection, so the transaction this opens is the
+    one their mutation lands in."""
+    conn.execute("BEGIN IMMEDIATE")
     row = conn.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
     if row is None or user["id"] not in (row["owner_id"], row["guest_id"]):
         raise HTTPException(status_code=404, detail="Room not found")
@@ -4995,6 +5090,28 @@ def _confirm_state(clone_id: int, guest_id: int) -> dict:
         "guest_confirmed": guest_ok,
         "ready": owner_ok and guest_ok,
     }
+
+
+def _require_confirmed_on(conn, clone_id: int, guest_id: int) -> None:
+    """_require_confirmed's check, run on a caller-supplied
+    connection: the write endpoints use this form so the
+    confirmation state they act on is read inside the same
+    transaction as the write it gates."""
+    row = conn.execute(
+        "SELECT owner_confirmed_at, guest_confirmed_at FROM room_confirms "
+        "WHERE clone_id = ? AND guest_id = ?",
+        (clone_id, guest_id),
+    ).fetchone()
+    missing = []
+    if row is None or not row["owner_confirmed_at"]:
+        missing.append("the owner has not confirmed this is their clone")
+    if row is None or not row["guest_confirmed_at"]:
+        missing.append("the guest has not confirmed they understand they are talking with an AI twin")
+    if missing:
+        raise HTTPException(
+            status_code=409,
+            detail="Lobby confirmations are not complete: " + "; ".join(missing),
+        )
 
 
 def _require_confirmed(clone_id: int, guest_id: int) -> None:
@@ -5149,27 +5266,7 @@ def create_room(body: RoomCreateBody, request: Request, user: dict = Depends(aut
         link = _connection_between(conn, user["id"], body.guest_id)
         if link is None or link["status"] != "accepted":
             raise HTTPException(status_code=422, detail="That person cannot be added")
-        confirm = conn.execute(
-            "SELECT owner_confirmed_at, guest_confirmed_at FROM room_confirms "
-            "WHERE clone_id = ? AND guest_id = ?",
-            (body.clone_id, body.guest_id),
-        ).fetchone()
-        if (
-            confirm is None
-            or not confirm["owner_confirmed_at"]
-            or not confirm["guest_confirmed_at"]
-        ):
-            missing = []
-            if confirm is None or not confirm["owner_confirmed_at"]:
-                missing.append("the owner has not confirmed this is their clone")
-            if confirm is None or not confirm["guest_confirmed_at"]:
-                missing.append(
-                    "the guest has not confirmed they understand they are talking with an AI twin"
-                )
-            raise HTTPException(
-                status_code=409,
-                detail="Lobby confirmations are not complete: " + "; ".join(missing),
-            )
+        _require_confirmed_on(conn, body.clone_id, body.guest_id)
         cur = conn.execute(
             "INSERT INTO rooms (owner_id, guest_id, clone_id, owner_seen_at) "
             "VALUES (?, ?, ?, datetime('now'))",
@@ -5262,31 +5359,37 @@ def join_room(room_id: int, body: RoomJoinBody, request: Request, user: dict = D
         return _room_view(row, user)  # the owner is in from creation
     if row["status"] != "open":
         raise HTTPException(status_code=409, detail="This room has ended")
-    if not are_connected(row["owner_id"], user["id"]):
-        raise HTTPException(status_code=403, detail="You are no longer in this person's circle")
-    _require_confirmed(row["clone_id"], user["id"])
     conn = db.connect()
     try:
-        clone = conn.execute("SELECT * FROM clones WHERE id = ?", (row["clone_id"],)).fetchone()
-    finally:
-        conn.close()
-    if clone is not None and clone["safe_word_hash"]:
-        if not body.pass_token or not check_conversation_pass(body.pass_token, user["id"], row["clone_id"]):
-            raise HTTPException(status_code=403, detail="Safe-word required")
-    conn = db.connect()
-    try:
-        # Re-check on the write connection: the room may have
-        # ended, or the connection been removed, since the door
-        # checks above ran. The circle refusal keeps join's own
-        # wording (see _room_participant's note on check_circle).
+        # Every door gate is verified HERE, inside the write
+        # transaction that admits the guest — circle membership,
+        # both lobby confirmations, and the safe-word pass. The
+        # safe-word check used to run on its own connections
+        # before this one opened, so a rotation landing between
+        # the check and the join UPDATE retired the pass (and
+        # ended open rooms) yet the guest still walked in on the
+        # stale verification. BEGIN IMMEDIATE holds the write
+        # lock from the first re-read through the join commit:
+        # a rotation or removal either lands first (and the
+        # gates below see it) or waits for the join. The circle
+        # refusal keeps join's own wording (see
+        # _room_participant's note on check_circle).
+        conn.execute("BEGIN IMMEDIATE")
         fresh = conn.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
-        if fresh is None:
+        if fresh is None or user["id"] != fresh["guest_id"]:
             raise HTTPException(status_code=404, detail="Room not found")
         if fresh["status"] != "open":
             raise HTTPException(status_code=409, detail="This room has ended")
         link = _connection_between(conn, fresh["owner_id"], user["id"])
         if link is None or link["status"] != "accepted":
             raise HTTPException(status_code=403, detail="You are no longer in this person's circle")
+        _require_confirmed_on(conn, fresh["clone_id"], user["id"])
+        clone = conn.execute("SELECT * FROM clones WHERE id = ?", (fresh["clone_id"],)).fetchone()
+        if clone is not None and clone["safe_word_hash"]:
+            if not body.pass_token or not _check_conversation_pass_on(
+                conn, body.pass_token, user["id"], fresh["clone_id"]
+            ):
+                raise HTTPException(status_code=403, detail="Safe-word required")
         if fresh["guest_joined_at"] is None:
             conn.execute(
                 "UPDATE rooms SET guest_joined_at = datetime('now'), guest_seen_at = datetime('now') WHERE id = ?",
