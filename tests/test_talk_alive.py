@@ -214,9 +214,9 @@ def test_stage_is_alive_interruptible_and_camera_optional():
 
 
 def test_demo_is_labelled_no_signup_and_reaches_no_account_data():
-    # Landing offers the demo under Create my clone.
+    # Landing offers See how it works under Create my Twin.
     assert 'id="welcome-demo"' in HTML
-    assert "Try the demo — no sign-up" in HTML
+    assert "See how it works" in HTML
     assert HTML.index('id="welcome-create"') < HTML.index('id="welcome-demo"')
     # The demo screen labels the fictional clone at all times and
     # carries the watermark and the gentle create CTA.
@@ -224,7 +224,7 @@ def test_demo_is_labelled_no_signup_and_reaches_no_account_data():
     assert demo.count("Demo — a sample clone, not a real person") >= 2
     assert "Meet Maya" in demo
     assert 'class="watermark">TwinVisit' in demo
-    assert 'id="demo-create"' in demo and "Create my clone" in demo
+    assert 'id="demo-create"' in demo and "Create my Twin" in demo
     assert 'id="demo-camera" class="chat-camera hidden"' in demo
     # Replies are scripted on the device: the demo code makes no
     # API call at all, so it needs no account and can reach no

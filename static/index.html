@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TwinVisit">
-<link rel="stylesheet" href="/style.css?v=26">
+<link rel="stylesheet" href="/style.css?v=27">
 <link rel="preload" as="image" href="/avatar/maya.webp">
 <link rel="preload" as="image" href="/avatar/clone.webp">
 </head>
@@ -37,9 +37,17 @@
         <div class="talk-avatar" data-character="maya" aria-hidden="true"><img class="face face-base" src="/avatar/maya.webp" alt="" draggable="false"><img class="face face-smile" src="/avatar/maya-smile.webp" alt="" draggable="false"><img class="face face-talk" src="/avatar/maya-talk.webp" alt="" draggable="false"><img class="face face-blink" src="/avatar/maya-blink.webp" alt="" draggable="false"></div>
       </div>
       <div class="landing-actions">
-        <button id="welcome-create" class="btn primary big">Create my clone</button>
-        <button id="welcome-demo" class="btn demo big">Try the demo — no sign-up</button>
+        <button id="welcome-create" class="btn primary big">Create my Twin</button>
+        <button id="welcome-demo" class="btn demo big">See how it works</button>
         <p class="center">Already have an account? <button id="welcome-signin" class="linklike">Sign in</button></p>
+        <ul class="trust-row" aria-label="Why TwinVisit is private">
+          <li>🔒 Private by default</li>
+          <li>👨‍👩‍👧 You control family access</li>
+          <li>🌍 14 languages</li>
+        </ul>
+        <label class="landing-language">Your language
+          <select id="landing-language" aria-label="Your language"></select>
+        </label>
       </div>
       <div id="install-hint" class="install-hint hidden">
         <img src="/icons/icon-192.png" alt="">
@@ -51,7 +59,7 @@
         <summary>How it works</summary>
         <p>1. Create your account. We email you a 5-digit code to finish.</p>
         <p>2. Say one short phrase on camera. That single recording is your consent and your voice sample.</p>
-        <p>3. Your clone is ready — mirror yourself, talk with it, or bring it live to your circle.</p>
+        <p>3. Your clone is ready — mirror yourself, talk with it, or bring it live to your family.</p>
         <p class="fine">Only you can make your clone, and only people you accept can ever talk with it. Every recording carries the TwinVisit watermark, always on, with no off switch. Your clone speaks with a device voice for now — not your own cloned voice yet.</p>
       </details>
       <div class="landing-footer">
@@ -124,7 +132,7 @@
     <h1>Meet Maya</h1>
     <p class="demo-label">Demo — a sample clone, not a real person</p>
     <div class="talk-stage" id="demo-stage" role="button" aria-label="Maya, the demo clone. Tap to interrupt while she is speaking.">
-      <span class="stage-name">Maya · Demo</span><span class="call-timer" id="demo-timer">00:00</span><span class="emo-label hidden" id="demo-emo"></span>
+      <span class="stage-name">Maya · Demo</span><span class="call-timer hidden" id="demo-timer" aria-hidden="true">00:00</span><span class="emo-label hidden" id="demo-emo"></span>
       <video id="demo-camera" class="chat-camera hidden" autoplay playsinline muted></video>
       <div class="talk-avatar" data-character="maya" id="demo-avatar" aria-hidden="true"><img class="face face-base" src="/avatar/maya.webp" alt="" draggable="false"><img class="face face-smile" src="/avatar/maya-smile.webp" alt="" draggable="false"><img class="face face-talk" src="/avatar/maya-talk.webp" alt="" draggable="false"><img class="face face-laugh" src="/avatar/maya-laugh.webp" alt="" draggable="false"><img class="face face-concern" src="/avatar/maya-concern.webp" alt="" draggable="false"><img class="face face-blink" src="/avatar/maya-blink.webp" alt="" draggable="false"></div>
       <div class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></div>
@@ -137,7 +145,7 @@
     <p class="fine">This is a demo with a made-up person — nothing you type here is saved or sent anywhere. In the real app, this would be your own clone, made by you, only for people you choose. Maya speaks with a device voice — tap Voice to mute her — and your camera is off unless you turn it on.</p>
     <div id="demo-starters" class="chat-starters" aria-label="Ways to start"></div>
     <ul id="demo-messages" class="list chat-list"></ul>
-    <button id="demo-create" class="btn primary wide big">Create my clone</button>
+    <button id="demo-create" class="btn primary wide big">Create my Twin</button>
     <p class="fine center">Demo — a sample clone, not a real person. Your own clone takes about a minute to make.</p>
     </div>
     <div class="call-controls" role="group" aria-label="Call controls">
@@ -159,22 +167,16 @@
     <h1 id="home-greeting" class="home-greeting">Hello</h1>
     <p id="home-sub" class="home-sub">Your mirror is here.</p>
     <div id="home-clone-card"></div>
-    <button id="home-record-face" class="btn primary action wide-action">🎥 Record my face<span>30 seconds on camera — your twin talks back with your face and voice</span></button>
-    <button class="btn primary action wide-action" data-go="chat">Talk to my clone<span>Chat with your clone — it answers you back</span></button>
-    <div class="action-grid">
-      <button class="btn action" data-go="mirror">Mirror<span>Your clone copies you live</span></button>
-      <button class="btn action" data-go="talk">Say a line<span>Type it, your clone says it</span></button>
-      <button class="btn action" data-go="live">Live Talk<span>Bring your clone to your circle</span></button>
-      <button class="btn action" data-go="connections">My Circle<span>The people you chose</span></button>
+    <button id="home-primary" class="btn primary action wide-action home-primary">Create my Twin<span>One guided recording — about a minute</span></button>
+    <button id="home-record-face" class="btn action wide-action hidden">Improve my Twin<span>Re-record your face and voice — clearer every time</span></button>
+    <div class="home-secondary-grid" aria-label="More">
+      <button class="btn action" data-go="connections">Family<span>People you chose</span></button>
+      <button class="btn action" data-go="clones">Memories<span>Stories your Twin knows</span></button>
+      <button class="btn action" data-go="settings">Settings<span>Vault &amp; privacy</span></button>
     </div>
     <div class="card" id="home-recent-card">
       <h2>Recent moments</h2>
-      <div id="home-recent"><p class="fine">Your recent talks with your clone will rest here.</p></div>
-    </div>
-    <div class="row home-secondary">
-      <button class="btn" data-go="create">＋ New clone</button>
-      <button class="btn ghost" data-go="clones">My clones &amp; settings</button>
-      <button class="btn ghost" data-go="settings">Family Vault</button>
+      <div id="home-recent"><p class="fine">Your recent talks with your Twin will rest here.</p></div>
     </div>
     <div class="card privacy-reminder">
       <svg class="lock" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
@@ -211,7 +213,6 @@
     <div class="card">
       <h2>Say this on camera</h2>
       <p>Before you record, read this plainly: this one recording creates a representation of your appearance and voice. It is your consent and your voice sample in a single take. The recording — face and voice, watermark burned in — is saved in your account only, so your twin can talk back with your own voice and video. Only you can access it, and deleting your clone deletes it. The server checks the phrase and that the recording is real audio — it cannot listen to it or verify your voice.</p>
-      <p id="consent-phrase" class="phrase">Getting your phrase…</p>
       <div id="record-language-row" class="record-language-row">
         <label class="flush"><span id="record-language-label">Your language</span>
           <select id="record-language" aria-label="Recording language"></select>
@@ -221,14 +222,15 @@
           <span id="guide-copy-label">Copy this face</span>
         </div>
       </div>
+      <p id="consent-phrase" class="phrase">Getting your phrase…</p>
       <div class="consent-preview">
         <video id="consent-video" autoplay playsinline muted class="hidden"></video>
         <div class="framing-guide" aria-hidden="true"></div>
         <div id="guide-banner" class="guide-banner hidden" aria-live="polite">
-          <div id="guide-cue" class="guide-cue" aria-hidden="true"></div>
-          <div id="guide-step" class="guide-step">Step 1 / 13</div>
-          <div id="guide-instruction" class="guide-instruction">Look calmly at the camera</div>
           <div class="guide-progress"><div id="guide-progress-fill"></div></div>
+          <div id="guide-cue" class="guide-cue" aria-hidden="true"></div>
+          <div id="guide-instruction" class="guide-instruction">Look calmly at the camera</div>
+          <div id="guide-step" class="guide-step">Step 1 / 13</div>
           <div id="guide-hint" class="guide-hint"></div>
         </div>
         <div id="consent-countdown" class="countdown hidden" aria-hidden="true">3</div>
@@ -240,6 +242,7 @@
         <span id="consent-rec-label" class="record-label">Record</span>
         <span id="consent-timer" class="record-timer" aria-live="polite"></span>
       </div>
+      <p id="guide-stop-note" class="fine center">You can stop at any time — nothing is saved until you finish.</p>
       <p id="record-prompt" class="phrase hidden" aria-live="polite"></p>
       <p class="fine" id="record-guide-note">Face the light, phone at eye level about an arm's length away, your face filling the oval. First look calmly at the camera, then read this paragraph aloud, then follow the expression prompts: "Hello, it is really good to see you. I am listening to you, tell me everything. I am proud of you, today and always. That is a good one, you make me smile. It is okay, I am right here with you."</p>
       <p id="sample-status" class="fine center">One guided recording (about a minute) does it all — your consent, your voice, and your real face and expressions for video calls with your twin. Follow the prompts; it stops by itself.</p>
@@ -253,7 +256,7 @@
       <h2>Your word on it</h2>
       <div class="ack-list">
         <label class="checkbox"><input id="consent-confirm" type="checkbox"> This recording is me, and this clone is mine. It creates a representation of my appearance and voice.</label>
-        <label class="checkbox"><input id="consent-ack-circle" type="checkbox"> Only people I approve can ever access my clone.</label>
+        <label class="checkbox"><input id="consent-ack-circle" type="checkbox"> Only family I approve can ever access my clone.</label>
         <label class="checkbox"><input id="consent-ack-watermark" type="checkbox"> Recordings carry a permanent, visible watermark that cannot be turned off.</label>
       </div>
       <button id="create-finish" class="btn primary wide big" disabled>Create my clone</button>
@@ -266,7 +269,7 @@
   <section id="view-chat" class="view hidden">
     <h1>Talk to my clone</h1>
     <div class="talk-stage" id="chat-stage" role="button" aria-label="Your clone. Tap to interrupt while it is speaking.">
-      <span class="stage-name" id="chat-stage-name">Your clone</span><span class="call-timer" id="chat-timer">00:00</span><span class="emo-label hidden" id="chat-emo"></span>
+      <span class="stage-name" id="chat-stage-name">Your clone</span><span class="call-timer hidden" id="chat-timer" aria-hidden="true">00:00</span><span class="emo-label hidden" id="chat-emo"></span>
       <video id="chat-camera" class="chat-camera hidden" autoplay playsinline muted></video>
       <video id="chat-clone-video" class="chat-clone-video hidden" autoplay loop muted playsinline></video>
       <canvas id="chat-clone-canvas" class="chat-clone-canvas hidden" aria-hidden="true"></canvas>
@@ -275,7 +278,6 @@
       <p id="chat-caption" class="talk-caption">Hi. It's nice to see you.</p>
       <p id="chat-hint" class="chat-hint hidden">Tap to interrupt</p>
       <p id="chat-status" class="chat-status" aria-live="polite">Here with you</p>
-      <p id="chat-diag" class="chat-diag" aria-live="polite"></p>
       <span class="watermark">TwinVisit</span>
     </div>
     <div class="chat-scroll" id="chat-scroll">
@@ -296,15 +298,24 @@
       <ul id="chat-past" class="list"></ul>
     </details>
     </div>
-    <div class="call-controls" role="group" aria-label="Call controls">
-      <button id="chat-mute" class="call-btn" aria-pressed="false"><span class="call-ico">🎤</span><span>Mute</span></button>
-      <button id="chat-voice" class="call-btn" aria-pressed="true"><span class="call-ico">🔊</span><span>Voice on</span></button>
-      <button id="chat-camera-toggle" class="call-btn" aria-pressed="false"><span class="call-ico">📷</span><span>Camera</span></button>
-      <button id="chat-end" class="call-btn end"><span class="call-ico">📞</span><span>End call</span></button>
+    <div class="call-controls simple" role="group" aria-label="Call controls">
+      <button id="chat-talk" class="btn primary talk-big">🎤 Talk</button>
+      <button id="chat-type-toggle" class="btn" aria-expanded="false">Type instead</button>
+      <button id="chat-more" class="btn" aria-expanded="false" aria-label="More options">•••</button>
+      <button id="chat-end" class="btn end-btn">End</button>
+    </div>
+    <div id="chat-more-sheet" class="more-sheet hidden" role="group" aria-label="More call options">
+      <div class="more-grid">
+        <button id="chat-mute" class="call-btn" aria-pressed="false"><span class="call-ico">🎤</span><span>Mute</span></button>
+        <button id="chat-voice" class="call-btn" aria-pressed="true"><span class="call-ico">🔊</span><span>Voice on</span></button>
+        <button id="chat-camera-toggle" class="call-btn" aria-pressed="false"><span class="call-ico">📷</span><span>Camera</span></button>
+        <button id="chat-test-sound" class="call-btn"><span class="call-ico">🔊</span><span>Test sound</span></button>
+      </div>
+      <p class="fine">No sound? Check your phone volume and silent switch, then tap Test sound. A slow connection makes your Twin pause longer before answering.</p>
+      <p id="chat-diag" class="chat-diag" aria-live="polite"></p>
     </div>
     <button id="chat-hear" class="btn primary wide hidden">🔊 Tap to hear your clone's voice</button>
-    <button id="chat-test-sound" class="btn wide">🔊 Test sound</button>
-    <div class="row chat-input-row">
+    <div class="row chat-input-row hidden" id="chat-composer">
       <input id="chat-text" type="text" placeholder="Talk to your clone…" maxlength="500" aria-label="Message to your clone">
       <button id="chat-mic" class="btn hidden" aria-label="Speak instead of typing">🎤</button>
       <button id="chat-send" class="btn primary">Send</button>
@@ -454,7 +465,7 @@
       <ul id="mem-list" class="list"></ul>
 
       <h2>Time Capsule</h2>
-      <p class="fine">A message for someone in your circle, delivered in the app when its time arrives. Nothing is emailed.</p>
+      <p class="fine">A message for someone in your family, delivered in the app when its time arrives. Nothing is emailed.</p>
       <label>For
         <select id="cap-recipient"></select>
       </label>
@@ -474,7 +485,7 @@
       <ul id="cap-list" class="list"></ul>
 
       <h2>Family safe-word</h2>
-      <p class="fine">A family secret word (8+ characters). Your circle must type it before talking with this clone. Only a hash is stored, never the word.</p>
+      <p class="fine">A family secret word (8+ characters). Your family must type it before talking with this clone. Only a hash is stored, never the word.</p>
       <p id="safeword-state" class="fine"></p>
       <label>Safe-word <input id="safeword-word" type="text" maxlength="80"></label>
       <label>Your account password <input id="safeword-password" type="password" autocomplete="current-password"></label>
@@ -499,14 +510,14 @@
   <!-- Live Talk -->
   <section id="view-live" class="view hidden">
     <h1>Live Talk</h1>
-    <p class="lede">Your clone, live with one person from your circle. It speaks with a device voice — not your cloned voice yet — and camera pictures stay on each device, never uploaded. This is not a streamed video call.</p>
+    <p class="lede">Your clone, live with one person from your family. It speaks with a device voice — not your cloned voice yet — and camera pictures stay on each device, never uploaded. This is not a streamed video call.</p>
 
     <div id="live-setup" class="card">
       <h2>Start a room</h2>
       <label>Clone
         <select id="live-clone-select"></select>
       </label>
-      <label>Guest — a person in your circle
+      <label>Guest — a person in your family
         <select id="live-guest-select"></select>
       </label>
       <p id="precall-summary" class="precall-summary">Choose who is joining, and your clone will be part of the conversation — clearly labelled, always.</p>
@@ -625,7 +636,7 @@
 
     <details class="card">
       <summary>Check-ins</summary>
-      <p class="fine">A weekly plan to check in on someone in your circle. Nothing is pushed or emailed — your due list here is the delivery.</p>
+      <p class="fine">A weekly plan to check in on someone in your family. Nothing is pushed or emailed — your due list here is the delivery.</p>
       <label>Clone
         <select id="ci-clone"></select>
       </label>
@@ -662,7 +673,7 @@
 
   <!-- Circle -->
   <section id="view-connections" class="view hidden">
-    <h1>My Circle</h1>
+    <h1>Family</h1>
     <p class="lede">The people you choose. Only they can talk with your clone — invite by their exact email, and nobody is added without a yes.</p>
     <div class="card">
       <h2>Invite someone</h2>
@@ -675,15 +686,15 @@
       <ul id="conn-incoming" class="list"></ul>
     </div>
     <div class="card">
-      <h2>Your circle</h2>
+      <h2>Your family</h2>
       <ul id="conn-circle" class="list"></ul>
       <h2>Waiting for a yes</h2>
       <ul id="conn-outgoing" class="list"></ul>
     </div>
     <details class="card">
       <summary>Shared with you</summary>
-      <p class="fine">Clones your circle chose to share. A family safe-word unlocks asking for about 15 minutes.</p>
-      <label>Circle member
+      <p class="fine">Clones your family chose to share. A family safe-word unlocks asking for about 15 minutes.</p>
+      <label>Family member
         <select id="shared-owner"></select>
       </label>
       <button id="shared-load" class="btn">See their shared clones</button>
@@ -742,17 +753,17 @@
       <p>Consent is a recorded attestation, not a voice verification. You record yourself in the browser speaking the clone's consent phrase and confirm that recording is you; the server checks that an in-browser recording arrived with the exact phrase text and that its bytes are real audio. The server cannot listen to the recording: it does not verify that the voice is yours or that the words spoken match the phrase, and a clone activates on that attestation. Server-side voice verification is a hard gate that must be built and passing before any future voice-cloning step may use stored samples — until then, samples are only stored, never used to build a voice. Accounts are for adults — you must confirm you are 18 or older to register. One trade-off, stated plainly: registering with an email that already has an account says so (HTTP 409), so sign-up can reveal whether an email is registered; that is accepted for this version, while sign-in returns one generic message and spends the same checking time either way.</p>
       <h2>Sessions</h2>
       <p>Your sign-in token is kept in your tab's session storage — never in local storage — so a page reload (common on phones while the camera is recording) restores your session instead of signing you out, and it is cleared when you close the tab. While it is stored, what protects it is the app's defence against cross-site scripting: a strict Content Security Policy, and all user text shown only as plain text, never as markup.</p>
-      <h2>Your circle, memories and capsules</h2>
-      <p><strong>Connections.</strong> You can invite one person at a time, by their exact account email; there is no way to search or browse accounts. A request shares nothing by itself. Only a person you accepted — or who accepted you — is in a circle, and only circle members can ever interact with a clone. Either side can remove a connection at any time, and access stops immediately.</p>
-      <p><strong>Memories.</strong> The stories, answers, phrases, milestones and notes you save to a clone are private to your account. The single exception is a switch you control per clone — "share memory with my circle", off unless you turn it on — and even then your accepted connections can only read that clone's Q&amp;A and story entries. Nothing else is shared, and turning the switch off ends the access.</p>
-      <p><strong>Time capsules.</strong> A capsule is a message you schedule for a circle member (or your whole circle). It is stored on this server and appears in that person's in-app inbox only when its delivery time arrives — never before. In this version delivery is inside the app only: nothing is emailed or pushed. You can edit or delete a capsule any time before it is delivered.</p>
+      <h2>Your family, memories and capsules</h2>
+      <p><strong>Connections.</strong> You can invite one person at a time, by their exact account email; there is no way to search or browse accounts. A request shares nothing by itself. Only a person you accepted — or who accepted you — is in your family, and only family members can ever interact with a clone. Either side can remove a connection at any time, and access stops immediately.</p>
+      <p><strong>Memories.</strong> The stories, answers, phrases, milestones and notes you save to a clone are private to your account. The single exception is a switch you control per clone — "share memory with my family", off unless you turn it on — and even then your accepted connections can only read that clone's Q&amp;A and story entries. Nothing else is shared, and turning the switch off ends the access.</p>
+      <p><strong>Time capsules.</strong> A capsule is a message you schedule for a family member (or your whole family). It is stored on this server and appears in that person's in-app inbox only when its delivery time arrives — never before. In this version delivery is inside the app only: nothing is emailed or pushed. You can edit or delete a capsule any time before it is delivered.</p>
       <h2>Family vault and safe-words</h2>
       <p><strong>Never used for training.</strong> Your voice samples and memories are never used to train any model or system. The vault page lets you record a timestamped attestation of that lock, and export everything that is yours — clones, memories, capsules, talk lines and past talks — as one JSON file, available only to you. Stated honestly: your data is protected by your account and the app's access checks; the app does not add a separate encryption layer, and this notice does not claim one.</p>
-      <p><strong>Safe-words.</strong> A clone can carry one family safe-word, a shared family secret you pass to your family outside the app. It is stored only as a strong salted hash — the same treatment as your password; the word itself is never stored. A circle member must type the word before talking with that clone, and a correct word earns a pass that expires in about 15 minutes. Changing or removing a safe-word requires your account password. A safe-word is a family check, not proof of identity — anyone who knows the word passes it, so share it the way you would a house key.</p>
+      <p><strong>Safe-words.</strong> A clone can carry one family safe-word, a shared family secret you pass to your family outside the app. It is stored only as a strong salted hash — the same treatment as your password; the word itself is never stored. A family member must type the word before talking with that clone, and a correct word earns a pass that expires in about 15 minutes. Changing or removing a safe-word requires your account password. A safe-word is a family check, not proof of identity — anyone who knows the word passes it, so share it the way you would a house key.</p>
       <h2>Live Talk rooms, check-ins and summaries</h2>
-      <p><strong>Rooms.</strong> A Live Talk room is only ever between a clone's owner and one person in their circle, and before the first room between a guest and a clone, both sides record a one-time lobby confirmation — the owner confirming the clone is theirs, the guest confirming they understand they are talking with an AI twin — each with its timestamp. The room's panel always carries an "AI Twin" badge. What the server stores for a room is its text channel: the lines, moods, reactions and captions the two of you send, in order, so both sides see the same conversation — plus who opened and ended it. Camera pictures are never part of it: your mirror view and your guest's own camera preview are shown on each person's own device and never uploaded, and the room is not a streamed video call. Each device speaks the clone's lines with its own device speech. If a clone has a family safe-word, the guest must hold a live conversation pass (see above) to join. Ending a room keeps a short summary for the owner — duration, number of lines, number of reactions, who ended it — and the room's text stays with the owner's and guest's accounts until the clone or an account is deleted.</p>
+      <p><strong>Rooms.</strong> A Live Talk room is only ever between a clone's owner and one person in their family, and before the first room between a guest and a clone, both sides record a one-time lobby confirmation — the owner confirming the clone is theirs, the guest confirming they understand they are talking with an AI twin — each with its timestamp. The room's panel always carries an "AI Twin" badge. What the server stores for a room is its text channel: the lines, moods, reactions and captions the two of you send, in order, so both sides see the same conversation — plus who opened and ended it. Camera pictures are never part of it: your mirror view and your guest's own camera preview are shown on each person's own device and never uploaded, and the room is not a streamed video call. Each device speaks the clone's lines with its own device speech. If a clone has a family safe-word, the guest must hold a live conversation pass (see above) to join. Ending a room keeps a short summary for the owner — duration, number of lines, number of reactions, who ended it — and the room's text stays with the owner's and guest's accounts until the clone or an account is deleted.</p>
       <p><strong>Translation.</strong> "Say it in another language" runs on your own device, using the browser's built-in on-device translator when it offers one. Your line is never sent to a translation service. When the browser has no on-device translator, the line is spoken exactly as typed, and the app says so instead of pretending it translated.</p>
-      <p><strong>Check-ins.</strong> A check-in is a plan you save — a person in your circle, a weekday, a local time, a message. Nothing is sent automatically: no push, no email. Your in-app "due today" list is the whole delivery, and what happens next (a capsule, a room) is your tap.</p>
+      <p><strong>Check-ins.</strong> A check-in is a plan you save — a person in your family, a weekday, a local time, a message. Nothing is sent automatically: no push, no email. Your in-app "due today" list is the whole delivery, and what happens next (a capsule, a room) is your tap.</p>
       <p><strong>One small device preference.</strong> Your connection-mode choice (Full / Light / Voice only) is remembered in this browser's local storage under one key, so the picture setting survives a reload. It holds nothing but that choice — your sign-in token is never in local storage (see Sessions above).</p>
       <h2>Account codes</h2>
       <p>Sign-up is finished with a 5-digit code emailed to you, and a forgotten password is reset the same way. Only a hash of each code is stored, each code expires in 10 minutes and allows only a few tries, and a code is never shown inside the app — it only ever travels by email. Asking for a reset code always gets the same answer whether or not the email has an account, so that form cannot be used to check who is registered. A successful password reset replaces your password and signs your account out on every device.</p>
@@ -788,10 +799,10 @@
   <button data-go="mirror"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 21v-3"/></svg>Mirror</button>
   <button data-go="talk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12Z"/><path d="M8.5 11h.01M12 11h.01M15.5 11h.01"/></svg>Talk</button>
   <button data-go="live"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="13" height="12" rx="3"/><path d="m16 10.5 5-3v9l-5-3"/></svg>Live</button>
-  <button data-go="connections"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c.8-3.2 3-5 6-5s5.2 1.8 6 5"/><circle cx="17" cy="9" r="2.8"/><path d="M16.5 15.2c2.4.3 4 1.9 4.6 4.8"/></svg>Circle</button>
+  <button data-go="connections"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c.8-3.2 3-5 6-5s5.2 1.8 6 5"/><circle cx="17" cy="9" r="2.8"/><path d="M16.5 15.2c2.4.3 4 1.9 4.6 4.8"/></svg>Family</button>
 </nav>
 
 <script src="/vendor/mediapipe-pose/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk"></script>
-<script src="/app.js?v=26"></script>
+<script src="/app.js?v=27"></script>
 </body>
 </html>

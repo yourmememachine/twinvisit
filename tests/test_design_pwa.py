@@ -37,7 +37,7 @@ def test_create_needs_three_acknowledgements_and_recording():
                    "state.sampleBlob"):
         assert needle in JS, needle
     # The words say what each tick means, plainly.
-    assert "Only people I approve can ever access my clone." in HTML
+    assert "Only family I approve can ever access my clone." in HTML
     assert "permanent, visible watermark" in HTML
 
 

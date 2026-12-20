@@ -54,9 +54,10 @@ def test_bottom_nav_is_five_tabs():
         assert f'data-go="{view}"' in nav
 
 
-def test_talk_to_my_clone_is_first_home_action():
+def test_home_has_one_state_based_primary():
     home = HTML[HTML.index('id="view-home"'):HTML.index('id="view-create"')]
-    assert home.index('data-go="chat"') < home.index('data-go="mirror"')
-    assert "Talk to my clone" in home
+    assert 'id="home-primary"' in home
+    assert "Create my Twin" in home
+    assert "Improve my Twin" in home
     assert 'id="view-chat"' in HTML
     assert '"/ask"' in JS or "/ask\"" in JS

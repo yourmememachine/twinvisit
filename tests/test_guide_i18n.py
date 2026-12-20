@@ -71,6 +71,6 @@ def test_clone_language_backend():
     assert 'clone.get("language")' in MAIN
 
 
-def test_shell_v26():
-    assert "twinvisit-shell-v26" in (ROOT / "static/sw.js").read_text()
-    assert "/app.js?v=26" in HTML
+def test_shell_v27():
+    assert "twinvisit-shell-v27" in (ROOT / "static/sw.js").read_text()
+    assert "/app.js?v=27" in HTML

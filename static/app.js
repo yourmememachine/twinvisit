@@ -515,52 +515,71 @@ function renderHome() {
   const hour = new Date().getHours();
   const part = hour < 12 ? "Good morning." : hour < 18 ? "Good afternoon." : "Good evening.";
   $("home-greeting").textContent = part;
-  $("home-sub").textContent = "Your mirror is here.";
-  if (typeof refreshRecordFaceButtons === "function") refreshRecordFaceButtons();
+  const act = activeClone();
+  $("home-sub").textContent = act
+    ? act.name + " is here, ready when you are."
+    : "One guided recording and your Twin talks back.";
   const card = $("home-clone-card");
   card.innerHTML = "";
   card.className = "clone-hero";
   const figure = avatarFigure("clone");
+  figure.id = "home-portrait";
   const text = document.createElement("div");
   text.className = "clone-hero-text";
   const title = document.createElement("h2");
   const line = document.createElement("p");
   line.className = "fine";
-  const act = activeClone();
+  const primary = $("home-primary");
+  const improve = $("home-record-face");
   if (act) {
     title.textContent = act.name;
     const ready = document.createElement("p");
     ready.className = "ready-line";
     ready.textContent = "Ready";
-    line.textContent = "Your clone is active and waiting for you.";
+    line.textContent = "Your Twin is active and waiting for you.";
     text.append(title, ready, line);
     card.append(figure, text);
+    if (act.has_clone_video) loadHomePortrait(act, figure);
+    primary.firstChild.textContent = "Talk to " + act.name;
+    primary.querySelector("span").textContent =
+      "Video call — your face, your voice, any language";
+    primary.onclick = () => { primeSpeech(); show("chat"); };
+    improve.classList.remove("hidden");
     renderRecentMoments(act);
     return;
   }
-  if (state.clones.length) {
-    title.textContent = "Almost there";
-    line.textContent = "Your clone is not finished yet — one short recording and it is ready.";
-    const btn = document.createElement("button");
-    btn.className = "btn primary wide big";
-    btn.textContent = "Finish my clone";
-    btn.addEventListener("click", () => show("create"));
-    text.append(title, line, btn);
-  } else {
-    title.textContent = "No clone yet";
-    line.textContent = "Make yours in about a minute — one short recording on camera, made by you, for the people you choose.";
-    const btn = document.createElement("button");
-    btn.className = "btn primary wide big";
-    btn.textContent = "Create my clone";
-    btn.addEventListener("click", () => show("create"));
-    text.append(title, line, btn);
-  }
+  title.textContent = state.clones.length ? "Almost there" : "No Twin yet";
+  line.textContent = state.clones.length
+    ? "One short guided recording and your Twin is ready."
+    : "Make yours in about a minute — one guided recording, made by you, for the family you choose.";
+  text.append(title, line);
   card.append(figure, text);
+  primary.firstChild.textContent = "Create my Twin";
+  primary.querySelector("span").textContent =
+    "One guided recording — about a minute";
+  primary.onclick = () => show("create");
+  improve.classList.add("hidden");
   $("home-recent").innerHTML = "";
   const p = document.createElement("p");
   p.className = "fine";
-  p.textContent = "Your recent talks with your clone will rest here.";
+  p.textContent = "Your recent talks with your Twin will rest here.";
   $("home-recent").appendChild(p);
+}
+
+/* Home portrait: the owner's real neutral frame from the face
+   bank when it exists; the illustrated figure until then. */
+async function loadHomePortrait(clone, figure) {
+  try {
+    const res = await fetch("/api/clones/" + clone.id + "/face-bank/neutral.jpg", {
+      headers: state.token ? { Authorization: "Bearer " + state.token } : {},
+    });
+    if (!res.ok || !figure.isConnected) return;
+    const img = document.createElement("img");
+    img.className = "home-portrait-img";
+    img.alt = "";
+    img.src = URL.createObjectURL(await res.blob());
+    figure.replaceChildren(img);
+  } catch (e) { /* illustrated portrait stays */ }
 }
 
 /* Recent moments: the last talk or two, honestly — nothing is
@@ -656,6 +675,10 @@ function fillCloneSelects() {
   });
   updateStageNames();
   if (typeof refreshRecordFaceButtons === "function") refreshRecordFaceButtons();
+  /* One Twin needs no picker on the call screen. */
+  const chatSel = $("chat-clone-select");
+  if (chatSel && chatSel.closest("label"))
+    chatSel.closest("label").classList.toggle("hidden", state.clones.length <= 1);
 }
 
 /* The stage always names whose clone this is, top-left. */
@@ -1083,6 +1106,22 @@ function guideLang() {
   return GUIDE_I18N[code] ? code : "en-US";
 }
 function guideText() { return GUIDE_I18N[guideLang()]; }
+const GUIDE_STOP_NOTE = {
+  "en-US": "You can stop at any time — nothing is saved until you finish.",
+  "hi-IN": "आप कभी भी रुक सकते हैं — समाप्त करने तक कुछ भी सहेजा नहीं जाता।",
+  "te-IN": "మీరు ఎప్పుడైనా ఆపవచ్చు — పూర్తయ్యే వరకు ఏదీ సేవ్ కాదు.",
+  "es-ES": "Puedes parar en cualquier momento: nada se guarda hasta que termines.",
+  "fr-FR": "Vous pouvez arrêter à tout moment — rien n'est enregistré avant la fin.",
+  "ar-SA": "يمكنك التوقف في أي وقت — لا يُحفظ شيء حتى تنتهي.",
+  "ur-PK": "آپ کسی بھی وقت رک سکتے ہیں — ختم ہونے تک کچھ محفوظ نہیں ہوتا۔",
+  "pa-IN": "ਤੁਸੀਂ ਕਿਸੇ ਵੀ ਵੇਲੇ ਰੁਕ ਸਕਦੇ ਹੋ — ਖ਼ਤਮ ਹੋਣ ਤੱਕ ਕੁਝ ਸੰਭਾਲਿਆ ਨਹੀਂ ਜਾਂਦਾ।",
+  "ta-IN": "எப்போது வேண்டுமானாலும் நிறுத்தலாம் — முடிக்கும் வரை எதுவும் சேமிக்கப்படாது.",
+  "bn-IN": "আপনি যেকোনো সময় থামতে পারেন — শেষ না করা পর্যন্ত কিছু সংরক্ষিত হয় না।",
+  "pt-PT": "Pode parar a qualquer momento — nada é guardado até terminar.",
+  "de-DE": "Sie können jederzeit stoppen — bis zum Ende wird nichts gespeichert.",
+  "zh-CN": "你可以随时停止——完成之前不会保存任何内容。",
+  "zh-TW": "你可以隨時停止——完成之前不會儲存任何內容。",
+};
 /* Large drawn face to copy — no reading needed. Pure SVG shapes
    in the app's teal/gold world; brows, eyes and mouth change per
    expression, blink/read animate. */
@@ -1157,6 +1196,10 @@ function applyGuideLanguage(code, persist) {
   if ($("record-quick-label")) $("record-quick-label").textContent = t.quick;
   if ($("sample-status") && !state.sampleBlob) $("sample-status").textContent = t.intro;
   if ($("record-guide-note")) $("record-guide-note").textContent = t.follow;
+  if ($("guide-stop-note")) $("guide-stop-note").textContent =
+    GUIDE_STOP_NOTE[code] || GUIDE_STOP_NOTE["en-US"];
+  const landingSel = $("landing-language");
+  if (landingSel) landingSel.value = code;
   if (persist) {
     try { localStorage.setItem(GUIDE_LANG_KEY, code); } catch (e) { /* private mode */ }
     if (state.draft && state.draft.language !== code) {
@@ -1188,6 +1231,26 @@ function initGuideLanguage(clone) {
   applyGuideLanguage(code, false);
   setGuideCue("neutral");
 }
+
+(function initLandingLanguage() {
+  const sel = $("landing-language");
+  if (!sel) return;
+  GUIDE_LANGUAGES.forEach(([code, name]) => {
+    const opt = document.createElement("option");
+    opt.value = code; opt.textContent = name;
+    sel.appendChild(opt);
+  });
+  let saved = "";
+  try { saved = localStorage.getItem(GUIDE_LANG_KEY) || ""; } catch (e) { saved = ""; }
+  const nav = (navigator.language || "").toLowerCase();
+  const codes = GUIDE_LANGUAGES.map(([c]) => c);
+  sel.value = (saved && GUIDE_I18N[saved]) ? saved
+    : (codes.find((c) => c.toLowerCase() === nav)
+       || codes.find((c) => c.split("-")[0] === nav.split("-")[0])
+       || "en-US");
+  state.guideLanguage = sel.value;
+  sel.addEventListener("change", () => applyGuideLanguage(sel.value, true));
+})();
 
 /* ---------- create: one screen ---------- */
 /* No wizard. The screen opens with a draft clone already made
@@ -1256,8 +1319,7 @@ $("chat-record-face").addEventListener("click", recordMyFace);
 function refreshRecordFaceButtons() {
   const act = activeClone();
   const home = $("home-record-face");
-  if (home) home.firstChild.textContent =
-    act && act.has_clone_video ? "🎥 Re-record my face" : "🎥 Record my face";
+  if (home) home.classList.toggle("hidden", !act);
   const chatBtn = $("chat-record-face");
   const sel = cloneById($("chat-clone-select").value);
   if (chatBtn) chatBtn.classList.toggle("hidden", !sel || !!sel.has_clone_video);
@@ -3391,7 +3453,7 @@ if (SpeechRec) {
       if (ev && ev.error !== "aborted") {
         setChatMode("idle", "Mic didn't catch that — type instead, or tap the mic again");
         toast("Mic didn't catch that — type instead, or tap the mic again");
-        $("chat-text").focus();
+        openChatComposer(true);
       } };
     try { rec.start(); } catch (e) { done(); }
   });
@@ -3425,7 +3487,7 @@ const DEMO_MEMORIES = [
   { keys: ["consent", "permission", "agree", "allowed", "clone someone", "someone else"],
     answer: "Consent comes first here. Only you can make your own clone, by recording yourself saying so on camera. Nobody can clone another person, and nobody can be cloned after they are gone if they never agreed while alive." },
   { keys: ["circle", "who can", "family see", "private", "privacy", "share"],
-    answer: "Your clone talks only with your circle — the people you invite and accept, one by one. Nobody is added without a yes from both sides. In the real app, this would be your own clone, made by you, only for people you choose." },
+    answer: "Your clone talks only with your family — the people you invite and accept, one by one. Nobody is added without a yes from both sides. In the real app, this would be your own clone, made by you, only for people you choose." },
   { keys: ["watermark", "mark", "fake", "real", "recognise", "recognize"],
     answer: "See the TwinVisit mark on my stage? Every recording carries that watermark burned into the picture, always on, with no off switch. A clone should always be recognisable as a clone." },
   { keys: ["what are you", "who are you", "clone", "how does this work", "app", "real person", "demo"],
@@ -3675,15 +3737,15 @@ async function loadConnections() {
     state.circle = out.circle;
     const incoming = $("conn-incoming"), circle = $("conn-circle"), outgoing = $("conn-outgoing");
     [incoming, circle, outgoing].forEach((l) => { l.innerHTML = ""; });
-    if (!out.incoming.length) emptyItem(incoming, "No requests waiting. When someone asks to join your circle, they will appear here.");
+    if (!out.incoming.length) emptyItem(incoming, "No requests waiting. When someone asks to join your family, they will appear here.");
     out.incoming.forEach((c) => {
-      const { li, actions } = memberCard(c.other, "Wants to join your circle — nothing is shared until you accept.");
+      const { li, actions } = memberCard(c.other, "Wants to join your family — nothing is shared until you accept. Nothing is shared until you say yes.");
       const accept = document.createElement("button"); accept.className = "btn small primary"; accept.textContent = "Accept";
       accept.addEventListener("click", async () => {
         try {
           await api("/api/connections/" + c.id + "/accept", { method: "POST" });
           await loadConnections();
-          toast("Accepted. They are in your circle now.");
+          toast("Accepted. They are in your family now.");
         } catch (e) { toast(e.message || "That request could not be accepted. Please try again."); }
       });
       const decline = document.createElement("button"); decline.className = "btn small ghost"; decline.textContent = "Decline";
@@ -3696,13 +3758,13 @@ async function loadConnections() {
       actions.append(accept, decline);
       incoming.appendChild(li);
     });
-    if (!out.circle.length) emptyItem(circle, "Your circle is empty for now. Invite someone you trust above — they choose whether to accept.");
+    if (!out.circle.length) emptyItem(circle, "Your family list is empty for now. Invite someone you trust above — they choose whether to accept.");
     out.circle.forEach((c) => {
       const { li, actions } = memberCard(c.other, "Can talk with your clone · Can join Live Talk · Can view shared moments");
       const remove = document.createElement("button"); remove.className = "btn small"; remove.textContent = "Remove";
       remove.addEventListener("click", async () => {
         const answer = await confirmInApp(
-          "Remove this person from your circle? Their access stops at once.", "Remove");
+          "Remove this person from your family? They can no longer talk with your Twin.", "Remove");
         if (!answer) return;
         try {
           await api("/api/connections/" + c.id, { method: "DELETE" });
@@ -3752,7 +3814,7 @@ function fillCapsuleRecipients() {
   if (!sel) return;
   sel.innerHTML = "";
   const all = document.createElement("option");
-  all.value = ""; all.textContent = "My whole circle";
+  all.value = ""; all.textContent = "My whole family";
   sel.appendChild(all);
   (state.circle || []).forEach((c) => {
     if (!c.other) return;
@@ -3768,10 +3830,10 @@ $("shared-load").addEventListener("click", async () => {
   const list = $("shared-list");
   list.innerHTML = "";
   const ownerId = $("shared-owner").value;
-  if (!ownerId) { $("shared-error").textContent = "Your circle is empty."; return; }
+  if (!ownerId) { $("shared-error").textContent = "Your family list is empty."; return; }
   try {
     const out = await api("/api/users/" + ownerId + "/shared-clones");
-    if (!out.clones.length) emptyItem(list, "This person has not shared any clone memory with their circle.");
+    if (!out.clones.length) emptyItem(list, "This person has not shared any clone memory with their family.");
     out.clones.forEach((c) => {
       const li = document.createElement("li");
       const wrap = document.createElement("span");
@@ -3827,7 +3889,7 @@ async function loadInbox() {
     out.capsules.forEach((c) => {
       const li = document.createElement("li");
       const span = document.createElement("span");
-      const from = c.from ? personLabel(c.from) : "Your circle";
+      const from = c.from ? personLabel(c.from) : "Your family";
       span.textContent = (c.kind === "call_reminder" ? "Call reminder" : "Message") + " from " + from +
         (c.clone_name ? " (" + c.clone_name + ")" : "") + ": " + c.text;
       li.appendChild(span);
@@ -3964,7 +4026,7 @@ async function loadCapsules(seq) {
       const li = document.createElement("li");
       const span = document.createElement("span");
       span.textContent = (c.kind === "call_reminder" ? "Call reminder" : "Message") + " · " +
-        (c.recipient_id ? "one person" : "my circle") + " · at " + c.deliver_at_utc + " UTC" +
+        (c.recipient_id ? "one person" : "my family") + " · at " + c.deliver_at_utc + " UTC" +
         (c.delivered ? " · delivered" : " · waiting") + " — " + c.text;
       const del = document.createElement("button");
       del.className = "btn small"; del.textContent = "Delete";
@@ -5002,6 +5064,41 @@ $("demo-voice").addEventListener("click", () => setVoiceOn(!voiceOn));
 $("chat-voice").addEventListener("click", () => setVoiceOn(!voiceOn));
 $("chat-end").addEventListener("click", () => {
   interruptChat(true); stopChatCamera(); show("home");
+});
+/* Simple call controls: one huge Talk, Type instead reveals the
+   composer, More holds the rest. Talk uses speech recognition
+   where the browser offers it; otherwise it opens typing. */
+function openChatComposer(focus) {
+  const row = $("chat-composer");
+  row.classList.remove("hidden");
+  $("chat-type-toggle").setAttribute("aria-expanded", "true");
+  if (focus) $("chat-text").focus();
+}
+$("chat-type-toggle").addEventListener("click", () => {
+  primeSpeech();
+  const row = $("chat-composer");
+  const opening = row.classList.contains("hidden");
+  row.classList.toggle("hidden", !opening);
+  $("chat-type-toggle").setAttribute("aria-expanded", opening ? "true" : "false");
+  if (opening) $("chat-text").focus();
+});
+/* Record-my-face lives in More, not on the call face. */
+(function () {
+  const btn = $("chat-record-face"), sheet = $("chat-more-sheet");
+  if (btn && sheet) { btn.classList.add("wide"); sheet.appendChild(btn); }
+})();
+$("chat-more").addEventListener("click", () => {
+  const sheet = $("chat-more-sheet");
+  const opening = sheet.classList.contains("hidden");
+  sheet.classList.toggle("hidden", !opening);
+  $("chat-more").setAttribute("aria-expanded", opening ? "true" : "false");
+});
+$("chat-talk").addEventListener("click", () => {
+  primeSpeech();
+  const mic = $("chat-mic");
+  if (mic && !mic.classList.contains("hidden")) { mic.click(); return; }
+  openChatComposer(true);
+  setChatMode("idle", "Type your message below");
 });
 /* One tap, inside the gesture: prime, then speak the last reply. */
 $("demo-hear").addEventListener("click", () => {
