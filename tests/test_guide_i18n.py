@@ -11,7 +11,8 @@ MAIN = (ROOT / "app/main.py").read_text()
 DB = (ROOT / "app/db.py").read_text()
 
 GUIDE_CODES = ["en-US", "hi-IN", "te-IN", "es-ES", "fr-FR", "ar-SA",
-               "ur-PK", "pa-IN", "ta-IN", "bn-IN", "pt-PT", "de-DE"]
+               "ur-PK", "pa-IN", "ta-IN", "bn-IN", "pt-PT", "de-DE",
+               "zh-CN", "zh-TW"]
 KEYS = ["picker", "copy", "step", "neutral", "smile", "happy",
         "surprised", "sad", "thinking", "stern", "blink", "done",
         "show", "hold", "light", "bright", "closer", "straight",
@@ -38,7 +39,8 @@ def test_all_guide_languages_complete():
         assert seg.count("read:[") == 1, code
     # native picker names (no English needed to find your language)
     for name in ("हिन्दी", "తెలుగు", "Español", "Français", "العربية",
-                 "اردو", "ਪੰਜਾਬੀ", "தமிழ்", "বাংলা", "Português", "Deutsch"):
+                 "اردو", "ਪੰਜਾਬੀ", "தமிழ்", "বাংলা", "Português", "Deutsch",
+                 "简体中文", "繁體中文"):
         assert name in JS, name
 
 
@@ -69,6 +71,6 @@ def test_clone_language_backend():
     assert 'clone.get("language")' in MAIN
 
 
-def test_shell_v25():
-    assert "twinvisit-shell-v25" in (ROOT / "static/sw.js").read_text()
-    assert "/app.js?v=25" in HTML
+def test_shell_v26():
+    assert "twinvisit-shell-v26" in (ROOT / "static/sw.js").read_text()
+    assert "/app.js?v=26" in HTML

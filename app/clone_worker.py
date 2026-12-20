@@ -35,6 +35,7 @@ PIPER_VOICES = {
     "fr": "piper/fr/fr_FR/tom/medium/fr_FR-tom-medium.onnx",
     "hi": "piper/hi/hi_IN/rohan/medium/hi_IN-rohan-medium.onnx",
     "te": "piper/te/te_IN/venkatesh/medium/te_IN-venkatesh-medium.onnx",
+    "zh": "piper/zh/zh_CN/huayan/medium/zh_CN-huayan-medium.onnx",
 }
 
 _converter = None

@@ -679,6 +679,7 @@ const GUIDE_LANGUAGES = [
   ["es-ES", "Español"], ["fr-FR", "Français"], ["ar-SA", "العربية"],
   ["ur-PK", "اردو"], ["pa-IN", "ਪੰਜਾਬੀ"], ["ta-IN", "தமிழ்"],
   ["bn-IN", "বাংলা"], ["pt-PT", "Português"], ["de-DE", "Deutsch"],
+  ["zh-CN", "简体中文"], ["zh-TW", "繁體中文"],
 ];
 const GUIDE_RTL = new Set(["ar-SA", "ur-PK"]);
 const GUIDE_LANG_KEY = "twinvisit_guide_language";
@@ -1019,6 +1020,62 @@ const GUIDE_I18N = {
   recorded:"Aufgenommen. Hören Sie sie an oder nehmen Sie neu auf, dann kreuzen Sie jedes Kästchen unten an.",
   tooDark:"Es wirkt zu dunkel — wenden Sie sich zu einem Fenster oder einer Lampe, damit Ihr Klon Ihr Gesicht lernen kann. Sie können trotzdem aufnehmen.",
   tooBright:"Es wirkt sehr hell — sanftes Licht auf dem Gesicht ist am besten. Sie können trotzdem aufnehmen." },
+"zh-CN": { picker:"你的语言", copy:"模仿这个表情", step:"步骤",
+  neutral:"平静地看着镜头。深呼吸。",
+  read:["朗读：“你好，见到你真的很高兴。我一直等着和你说话。”",
+        "朗读：“我在听你说话。把一切都告诉我，慢慢来，我在这里。”",
+        "朗读：“我为你感到骄傲，今天和永远。无论发生什么，我们一起面对。”",
+        "朗读：“这个说得好。你总是知道怎么让我微笑。”",
+        "朗读：“没关系。深呼吸。我就在你身边，我不会离开。”"],
+  smile:"轻轻微笑", happy:"开心地大笑——露出牙齿",
+  surprised:"做出惊讶的表情", sad:"做出难过又温柔的表情",
+  thinking:"做出思考的表情", stern:"做出严肃的表情",
+  blink:"慢慢眨两次眼", done:"完成了——非常好。",
+  show:"做给我看…", hold:"保持住… ✓",
+  light:"请让你的脸上有更多光线", bright:"太亮了——柔和的光线最好",
+  closer:"靠近一点——让你的脸填满椭圆框",
+  straight:"正对镜头，把脸放在椭圆框中间",
+  hear:"我能听到你 ✓ 继续读",
+  cant:"我听不到你——用正常的声音朗读，靠近手机",
+  noVoice:"我没有听到你的声音。用正常的声音朗读这段：",
+  louder:"大声一点，靠近手机——你的真实声音需要清晰的说话声",
+  follow:"跟着视频上的指示做。它会自动继续——或者点“停止”。",
+  quick:"快速模式——只有平静的脸 + 朗读（大约35秒）",
+  intro:"一次引导录制（大约一分钟）就能完成全部——你的同意、你的声音、你真实的脸和表情。模仿每个表情，用你的语言朗读；它会自动停止。",
+  checking:"正在检查你的录制…",
+  silence:"这段录制大多是沉默，所以你的克隆无法从中学习你的真实声音。正在自动重新开始——用正常的声音朗读，靠近手机。",
+  good:"录得很好——你的声音很清晰。回放听一下，或者重新录制——然后勾选下面的每个框。",
+  recorded:"已录制。回放听一下，或者重新录制——然后勾选下面的每个框。",
+  tooDark:"看起来太暗了——面对窗户或台灯，让你的克隆能看清你的脸。你仍然可以录制。",
+  tooBright:"看起来非常亮——脸上有柔和的光线效果最好。你仍然可以录制。" },
+"zh-TW": { picker:"你的語言", copy:"模仿這個表情", step:"步驟",
+  neutral:"平靜地看著鏡頭。深呼吸。",
+  read:["朗讀：「你好，見到你真的很高興。我一直等著和你說話。」",
+        "朗讀：「我在聽你說話。把一切都告訴我，慢慢來，我在這裡。」",
+        "朗讀：「我為你感到驕傲，今天和永遠。無論發生什麼，我們一起面對。」",
+        "朗讀：「這個說得好。你總是知道怎麼讓我微笑。」",
+        "朗讀：「沒關係。深呼吸。我就在你身邊，我不會離開。」"],
+  smile:"輕輕微笑", happy:"開心地大笑——露出牙齒",
+  surprised:"做出驚訝的表情", sad:"做出難過又溫柔的表情",
+  thinking:"做出思考的表情", stern:"做出嚴肅的表情",
+  blink:"慢慢眨兩次眼", done:"完成了——非常好。",
+  show:"做給我看…", hold:"保持住… ✓",
+  light:"請讓你的臉上有更多光線", bright:"太亮了——柔和的光線最好",
+  closer:"靠近一點——讓你的臉填滿橢圓框",
+  straight:"正對鏡頭，把臉放在橢圓框中間",
+  hear:"我能聽到你 ✓ 繼續讀",
+  cant:"我聽不到你——用正常的聲音朗讀，靠近手機",
+  noVoice:"我沒有聽到你的聲音。用正常的聲音朗讀這段：",
+  louder:"大聲一點，靠近手機——你的真實聲音需要清晰的說話聲",
+  follow:"跟著影片上的指示做。它會自動繼續——或者點「停止」。",
+  quick:"快速模式——只有平靜的臉 + 朗讀（大約35秒）",
+  intro:"一次引導錄製（大約一分鐘）就能完成全部——你的同意、你的聲音、你真實的臉和表情。模仿每個表情，用你的語言朗讀；它會自動停止。",
+  checking:"正在檢查你的錄製…",
+  silence:"這段錄製大多是沉默，所以你的分身無法從中學習你的真實聲音。正在自動重新開始——用正常的聲音朗讀，靠近手機。",
+  good:"錄得很好——你的聲音很清晰。回放聽一下，或者重新錄製——然後勾選下面的每個框。",
+  recorded:"已錄製。回放聽一下，或者重新錄製——然後勾選下面的每個框。",
+  tooDark:"看起來太暗了——面對窗戶或檯燈，讓你的分身能看清你的臉。你仍然可以錄製。",
+  tooBright:"看起來非常亮——臉上有柔和的光線效果最好。你仍然可以錄製。" },
 };
 function guideLang() {
   const sel = $("record-language");
@@ -1122,8 +1179,9 @@ function initGuideLanguage(clone) {
   let saved = "";
   try { saved = localStorage.getItem(GUIDE_LANG_KEY) || ""; } catch (e) { saved = ""; }
   const nav = (navigator.language || "").toLowerCase();
-  const navMatch = GUIDE_LANGUAGES.map(([c]) => c)
-    .find((c) => c.toLowerCase() === nav || c.split("-")[0] === nav.split("-")[0]);
+  const navCodes = GUIDE_LANGUAGES.map(([c]) => c);
+  const navMatch = navCodes.find((c) => c.toLowerCase() === nav)
+    || navCodes.find((c) => c.split("-")[0] === nav.split("-")[0]);
   const code = (saved && GUIDE_I18N[saved]) ? saved
     : (clone && GUIDE_I18N[clone.language]) ? clone.language
     : (navMatch || "en-US");
@@ -2091,6 +2149,7 @@ const TALK_LANGUAGES = [
   ["ar-SA", "Arabic"],
   ["ru-RU", "Russian"],
   ["zh-CN", "Mandarin Chinese"],
+  ["zh-TW", "Traditional Chinese"],
   ["ja-JP", "Japanese"],
   ["ko-KR", "Korean"],
 ];

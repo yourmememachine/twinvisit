@@ -34,6 +34,7 @@ LANGUAGES = [
     ("ar-SA", "Arabic"),
     ("ru-RU", "Russian"),
     ("zh-CN", "Mandarin Chinese"),
+    ("zh-TW", "Traditional Chinese"),
     ("ja-JP", "Japanese"),
     ("ko-KR", "Korean"),
 ]
