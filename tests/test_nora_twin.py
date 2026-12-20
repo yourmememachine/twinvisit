@@ -36,7 +36,7 @@ def test_expression_bank_and_switching():
 
 
 def test_guided_paragraph_and_quality_gate():
-    assert "Read this paragraph aloud" in HTML
+    assert "read this paragraph aloud" in HTML
     assert "checkSampleQuality" in JS
     assert "mostly silence" in JS
     main = (ROOT / "app/main.py").read_text()

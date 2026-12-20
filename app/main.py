@@ -43,7 +43,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
-from . import auth, brain, db, voice, languages, mailer, otp, passwords, phrases, ratelimit, segments
+from . import auth, brain, db, facebank, voice, languages, mailer, otp, passwords, phrases, ratelimit, segments
 
 MAX_VOICE_SAMPLE_BYTES = 5 * 1024 * 1024  # 5 MB cap per sample, enforced while streaming
 
@@ -861,6 +861,9 @@ def _clone_dict(row, viewer_id: int | None = None) -> dict:
     item = dict(row)
     item["has_voice_sample"] = bool(item.pop("voice_sample_path", None))
     item["has_clone_video"] = bool(item.pop("clone_video_path", None))
+    item["has_face_bank"] = bool(
+        item.get("user_id") and item.get("id") and facebank.has_bank(
+            db.data_dir() / "uploads" / f"user_{item['user_id']}" / f"clone_{item['id']}"))
     # The safe-word itself is never exposed — only whether one is set.
     item["safe_word_set"] = bool(item.pop("safe_word_hash", None))
     item["share_memory"] = bool(item.get("share_memory", 0))
@@ -2968,9 +2971,10 @@ async def upload_clone_video(
     request: Request,
     file: UploadFile = File(...),
     recorded_in_browser: bool = Form(False),
+    expression_windows: str = Form(""),
     user: dict = Depends(auth.current_user),
 ):
-    """Save the guided 30-second recording: the owner's face and
+    """Save the guided recording: the owner's face and
     voice, watermark burned into every frame by the browser canvas
     recorder before it ever leaves the device. Owner-only, stored
     per clone, deletable with the clone/account."""
@@ -3036,6 +3040,18 @@ async def upload_clone_video(
             # already run).
             target.unlink(missing_ok=True)
             raise HTTPException(status_code=404, detail="Clone not found")
+        # Cut the expression/viseme bank from this recording in the
+        # background: real frames of the owner, no generative drift.
+        windows = None
+        try:
+            parsed = json.loads(expression_windows) if expression_windows else None
+            if isinstance(parsed, dict):
+                windows = parsed
+        except ValueError:
+            windows = None
+        threading.Thread(
+            target=lambda: facebank.build_bank(target, folder, windows),
+            daemon=True).start()
         return _clone_dict(row)
     finally:
         if not renamed:
@@ -3054,6 +3070,42 @@ def get_clone_video(clone_id: int, user: dict = Depends(auth.current_user)):
         media_type="video/webm" if stored.suffix == ".webm" else "video/mp4",
         headers={"X-Content-Type-Options": "nosniff",
                  "Content-Disposition": "inline"})
+
+
+@app.get("/api/clones/{clone_id}/face-bank")
+def get_face_bank(clone_id: int, user: dict = Depends(auth.current_user)):
+    """Manifest of the owner's expression/viseme bank (real frames
+    cut from their own enrollment video). Owner-only, like the
+    clone video; voice samples are never served here."""
+    clone = _own_clone(clone_id, user)
+    folder = db.uploads_dir(user["id"], clone_id)
+    manifest = facebank.bank_dir(folder) / "manifest.json"
+    if not manifest.exists():
+        # Build lazily from an existing recording (older clones).
+        video = clone.get("clone_video_path")
+        if video and Path(video).exists():
+            threading.Thread(
+                target=lambda: facebank.build_bank(Path(video), folder),
+                daemon=True).start()
+        raise HTTPException(status_code=404, detail="Face bank is being prepared")
+    return JSONResponse(json.loads(manifest.read_text()),
+                        headers={"X-Content-Type-Options": "nosniff"})
+
+
+@app.get("/api/clones/{clone_id}/face-bank/{name}")
+def get_face_bank_frame(clone_id: int, name: str,
+                        user: dict = Depends(auth.current_user)):
+    _own_clone(clone_id, user)
+    if not facebank.NAME_OK.match(name):
+        raise HTTPException(status_code=404, detail="Frame not found")
+    folder = db.uploads_dir(user["id"], clone_id)
+    path = (facebank.bank_dir(folder) / name).resolve()
+    if facebank.bank_dir(folder).resolve() not in path.parents or not path.exists():
+        raise HTTPException(status_code=404, detail="Frame not found")
+    return FileResponse(path, media_type="image/jpeg",
+                        headers={"X-Content-Type-Options": "nosniff",
+                                 "Content-Disposition": "inline",
+                                 "Cache-Control": "private, max-age=3600"})
 
 
 class VoiceReplyBody(BaseModel):

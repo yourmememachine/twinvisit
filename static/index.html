@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TwinVisit">
-<link rel="stylesheet" href="/style.css?v=23">
+<link rel="stylesheet" href="/style.css?v=24">
 <link rel="preload" as="image" href="/avatar/maya.webp">
 <link rel="preload" as="image" href="/avatar/clone.webp">
 </head>
@@ -215,6 +215,12 @@
       <div class="consent-preview">
         <video id="consent-video" autoplay playsinline muted class="hidden"></video>
         <div class="framing-guide" aria-hidden="true"></div>
+        <div id="guide-banner" class="guide-banner hidden" aria-live="polite">
+          <div id="guide-step" class="guide-step">Step 1 of 9</div>
+          <div id="guide-instruction" class="guide-instruction">Look calmly at the camera</div>
+          <div class="guide-progress"><div id="guide-progress-fill"></div></div>
+          <div id="guide-hint" class="guide-hint"></div>
+        </div>
         <div id="consent-countdown" class="countdown hidden" aria-hidden="true">3</div>
       </div>
       <div class="record-row">
@@ -225,10 +231,12 @@
         <span id="consent-timer" class="record-timer" aria-live="polite"></span>
       </div>
       <p id="record-prompt" class="phrase hidden" aria-live="polite"></p>
-      <p class="fine">Read this paragraph aloud during your 30 seconds, smiling and nodding as prompted: "Hello, it is really good to see you. I am listening to you, tell me everything. I am proud of you, today and always. That is a good one, you make me smile. It is okay, I am right here with you."</p>
-      <p id="sample-status" class="fine center">One 30-second recording does it all — your consent, your voice, and your face for video calls with your twin. Read the phrase first, then follow the prompts. It stops by itself.</p>
+      <p class="fine">Face the light, phone at eye level about an arm's length away, your face filling the oval. First look calmly at the camera, then read this paragraph aloud, then follow the expression prompts: "Hello, it is really good to see you. I am listening to you, tell me everything. I am proud of you, today and always. That is a good one, you make me smile. It is okay, I am right here with you."</p>
+      <p id="sample-status" class="fine center">One guided recording (about a minute) does it all — your consent, your voice, and your real face and expressions for video calls with your twin. Follow the prompts; it stops by itself.</p>
+      <label class="checkbox"><input id="record-quick" type="checkbox"> Quick mode — calm face + reading only (about 35 seconds)</label>
       <audio id="sample-preview" controls class="hidden"></audio>
       <div id="consent-download"></div>
+      <button id="record-retake" class="btn small ghost hidden">↺ Retake recording</button>
     </div>
 
     <div class="card">
@@ -774,6 +782,6 @@
 </nav>
 
 <script src="/vendor/mediapipe-pose/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk"></script>
-<script src="/app.js?v=23"></script>
+<script src="/app.js?v=24"></script>
 </body>
 </html>

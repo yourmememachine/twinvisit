@@ -803,6 +803,24 @@ $("consent-rec-btn").addEventListener("click", async () => {
   $("consent-video").classList.remove("hidden");
   /* A gentle countdown, so the first words are never clipped:
      settle into the frame, breathe, then read. */
+  /* Quality gate: too dark a room makes a poor clone. Sample the
+     preview brightness and say so plainly before recording. */
+  try {
+    $("consent-video").classList.remove("hidden");
+    await new Promise((r) => setTimeout(r, 600));
+    const probe = document.createElement("canvas");
+    probe.width = 32; probe.height = 24;
+    const pctx = probe.getContext("2d");
+    pctx.drawImage($("consent-video"), 0, 0, 32, 24);
+    const px = pctx.getImageData(0, 0, 32, 24).data;
+    let sum = 0;
+    for (let i = 0; i < px.length; i += 4) sum += (px[i] + px[i + 1] + px[i + 2]) / 3;
+    const mean = sum / (px.length / 4);
+    if (mean < 35) $("create-error").textContent =
+      "It looks too dark \u2014 face a window or a lamp so your clone can learn your face. You can still record.";
+    else if (mean > 235) $("create-error").textContent =
+      "It looks very bright \u2014 soft light on your face works best. You can still record.";
+  } catch (e) { /* gate is advisory only */ }
   consentCounting = true;
   const countdown = $("consent-countdown");
   countdown.classList.remove("hidden");
@@ -868,6 +886,8 @@ $("consent-rec-btn").addEventListener("click", async () => {
     if (oldPreviewUrl) URL.revokeObjectURL(oldPreviewUrl);
     preview.classList.remove("hidden");
     $("record-prompt").classList.add("hidden");
+    $("guide-banner").classList.add("hidden");
+    $("record-retake").classList.remove("hidden");
     $("sample-status").textContent = "Checking your recording…";
     checkSampleQuality(state.sampleBlob);
     setConsentRecordingUi(false, "Record again");
@@ -880,35 +900,196 @@ $("consent-rec-btn").addEventListener("click", async () => {
   rec.start();
   sampleRecorder.start();
   setConsentRecordingUi(true, "Stop");
-  /* Guided 30 seconds: consent phrase first, then prompts that
-     give the twin natural voice and face — smiles, nods, warmth.
-     Auto-stops at 35s; retake any time. */
-  const prompts = [
-    "Smile and read aloud: Hello, it is really good to see you. I have been waiting to talk with you.",
-    "Nod slowly and read: I am listening to you. Tell me everything, take your time, I am here.",
-    "Warmly read: I am proud of you, today and always. Whatever happens, we face it together.",
-    "Laugh a little, then read: That is a good one. You always know how to make me smile.",
-    "Gently read: It is okay. Breathe. I am right here with you, and I am not going anywhere.",
+  /* Guided enrollment: big preview, ONE instruction at a time.
+     Neutral -> read aloud (script on screen) -> expressions in
+     shuffled order -> blink. Each expression step auto-detects
+     the face changing into the pose and holding steady, then
+     advances by itself (4s cap so nobody gets stuck). Actual
+     step windows are recorded and sent with the upload, so the
+     server cuts each expression from exactly its window. */
+  const quick = $("record-quick") && $("record-quick").checked;
+  const exprPrompts = [
+    ["smile", "Smile gently 🙂"],
+    ["happy", "Big happy smile — show your teeth 😄"],
+    ["surprised", "Look surprised 😮"],
+    ["sad", "Look sad and gentle 🥺"],
+    ["thinking", "Look thoughtful, like thinking 🤔"],
+    ["stern", "Look serious and stern 😠"],
   ];
-  const promptEl = $("record-prompt");
-  promptEl.classList.remove("hidden");
-  promptEl.textContent = "Read the phrase above out loud.";
+  for (let i = exprPrompts.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [exprPrompts[i], exprPrompts[j]] = [exprPrompts[j], exprPrompts[i]];
+  }
+  const readLines = [
+    "Read aloud: \u201cHello, it is really good to see you. I have been waiting to talk with you.\u201d",
+    "Read aloud: \u201cI am listening to you. Tell me everything, take your time, I am here.\u201d",
+    "Read aloud: \u201cI am proud of you, today and always. Whatever happens, we face it together.\u201d",
+    "Read aloud: \u201cThat is a good one. You always know how to make me smile.\u201d",
+    "Read aloud: \u201cIt is okay. Breathe. I am right here with you, and I am not going anywhere.\u201d",
+  ];
+  const steps = [
+    { name: "neutral", text: "Look calmly at the camera. Breathe.", secs: 2.5, detect: false },
+    ...readLines.map((text) => ({ name: "read", text, secs: 6, detect: false })),
+    ...(quick ? [] : exprPrompts.map(([name, text]) =>
+      ({ name, text, secs: 4, detect: true }))),
+    ...(quick ? [] : [{ name: "blink", text: "Blink slowly, twice 😌", secs: 4, detect: true }]),
+  ];
+  const windows = {};
+  const banner = $("guide-banner"), promptEl = $("record-prompt");
+  banner.classList.remove("hidden");
+  promptEl.classList.add("hidden");
+  $("record-retake").classList.add("hidden");
   const startedAt = Date.now();
-  const tick = () => {
-    const secs = Math.floor((Date.now() - startedAt) / 1000);
-    $("consent-timer").textContent = "● " + secs + "s / 30s";
-    if (secs >= 8) {
-      const idx = Math.min(prompts.length - 1, Math.floor((secs - 8) / 5));
-      promptEl.textContent = prompts[idx];
+  const elapsed = () => (Date.now() - startedAt) / 1000;
+  let stepIdx = -1, stepStart = 0, baseline = null, changedAt = 0, steadySince = 0;
+  /* Voice auto-detect: live mic level while reading. A read step
+     only counts when real speech is heard; silence extends the
+     step with a plain hint instead of accepting a dead sample. */
+  let micAnalyser = null, micData = null, voicedTicks = 0, readTicks = 0;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC && consentStream.getAudioTracks().length) {
+      if (!audioCtx) audioCtx = new AC();
+      const src = audioCtx.createMediaStreamSource(
+        new MediaStream([consentStream.getAudioTracks()[0]]));
+      micAnalyser = audioCtx.createAnalyser();
+      micAnalyser.fftSize = 512;
+      micData = new Uint8Array(micAnalyser.fftSize);
+      src.connect(micAnalyser);
     }
-    if (secs >= 35 && consentRecorder && consentRecorder.state === "recording") {
-      consentRecorder.stop();
-      if (sampleRecorder && sampleRecorder.state === "recording") sampleRecorder.stop();
+  } catch (e) { micAnalyser = null; }
+  const micLevel = () => {
+    if (!micAnalyser) return -1;
+    micAnalyser.getByteTimeDomainData(micData);
+    let sum = 0;
+    for (let i = 0; i < micData.length; i += 4) {
+      const v = (micData[i] - 128) / 128; sum += v * v;
+    }
+    return Math.sqrt(sum / (micData.length / 4));
+  };
+  /* Tiny face-region sampler for auto-detect + quality hints:
+     mouth band change = expression moved; eye band dip = blink;
+     overall brightness = light hint; centre-vs-edge = distance. */
+  const probe = document.createElement("canvas");
+  probe.width = 48; probe.height = 36;
+  const sampleFace = () => {
+    try {
+      const v = $("consent-video");
+      if (!v.videoWidth) return null;
+      const c = probe.getContext("2d", { willReadFrequently: true });
+      c.drawImage(v, 0, 0, 48, 36);
+      const px = c.getImageData(0, 0, 48, 36).data;
+      const band = (y0, y1, x0, x1) => {
+        let sum = 0, n = 0;
+        for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+          const i = (y * 48 + x) * 4;
+          sum += (px[i] + px[i + 1] + px[i + 2]) / 3; n++;
+        }
+        return sum / n;
+      };
+      return { all: band(0, 36, 0, 48), mouth: band(20, 30, 16, 32),
+               eyes: band(11, 17, 12, 36), centre: band(8, 28, 14, 34),
+               edge: (band(0, 36, 0, 8) + band(0, 36, 40, 48)) / 2,
+               left: band(8, 28, 4, 18), right: band(8, 28, 30, 44) };
+    } catch (e) { return null; }
+  };
+  const showStep = () => {
+    const step = steps[stepIdx];
+    $("guide-step").textContent = "Step " + (stepIdx + 1) + " of " + steps.length;
+    $("guide-instruction").textContent = step.text;
+    $("guide-progress-fill").style.width =
+      Math.round(stepIdx / steps.length * 100) + "%";
+    $("guide-hint").textContent = "";
+    baseline = sampleFace(); changedAt = 0; steadySince = 0;
+  };
+  const advance = () => {
+    const now = elapsed();
+    if (stepIdx >= 0) {
+      const name = steps[stepIdx].name;
+      if (name === "read") {
+        windows.read = [windows.read ? windows.read[0] : stepStart, now];
+      } else windows[name] = [stepStart, now];
+    }
+    stepIdx++; stepStart = now;
+    if (stepIdx >= steps.length) {
+      state.expressionWindows = windows;
+      $("guide-progress-fill").style.width = "100%";
+      $("guide-instruction").textContent = "Done — perfect. 🎉";
+      if (consentRecorder && consentRecorder.state === "recording") {
+        consentRecorder.stop();
+        if (sampleRecorder && sampleRecorder.state === "recording") sampleRecorder.stop();
+      }
+      return;
+    }
+    showStep();
+  };
+  advance();
+  const tick = () => {
+    if (stepIdx >= steps.length) return;
+    const step = steps[stepIdx];
+    const inStep = elapsed() - stepStart;
+    $("consent-timer").textContent =
+      "\u25cf " + Math.floor(elapsed()) + "s";
+    const s = sampleFace();
+    if (s) {
+      const hint = s.all < 35 ? "More light on your face, please 💡"
+        : s.all > 235 ? "Too bright — soft light is best"
+        : Math.abs(s.centre - s.edge) < 6 ? "Move closer — fill the oval with your face"
+        : Math.abs(s.left - s.right) > 45 ? "Face the camera straight, centre your face in the oval"
+        : "";
+      if (hint) $("guide-hint").textContent = hint;
+      else if (step.detect && !changedAt) $("guide-hint").textContent = "Show me…";
+      else if (step.detect && changedAt) $("guide-hint").textContent = "Hold it… ✓";
+      if (step.detect && baseline && inStep > 0.7) {
+        const delta = step.name === "blink"
+          ? Math.abs(s.eyes - baseline.eyes)
+          : Math.abs(s.mouth - baseline.mouth) + Math.abs(s.eyes - baseline.eyes) * 0.5;
+        if (!changedAt && delta > 4) { changedAt = elapsed(); steadySince = elapsed(); }
+        else if (changedAt) {
+          /* pose held: advance once it has been shown ~1s */
+          if (elapsed() - changedAt > 1.0 && inStep > 1.8) { advance(); return; }
+        }
+      }
+    }
+    if (step.name === "read") {
+      const level = micLevel();
+      if (level >= 0) {
+        readTicks++;
+        if (level > 0.03) voicedTicks++;
+        $("guide-hint").textContent = level > 0.03
+          ? "I can hear you ✓ keep reading"
+          : "I can't hear you — read aloud, normal voice, closer to the phone";
+      }
+    }
+    if (inStep >= step.secs) {
+      /* Last read step: only move on if real speech was heard.
+         Otherwise repeat the reading automatically — a silent
+         sample can never become the clone voice. */
+      const isLastRead = step.name === "read" &&
+        (stepIdx + 1 >= steps.length || steps[stepIdx + 1].name !== "read");
+      if (isLastRead && micAnalyser && readTicks > 20 &&
+          voicedTicks / readTicks < 0.12) {
+        voicedTicks = 0; readTicks = 0;
+        stepStart = elapsed();
+        $("guide-instruction").textContent =
+          "I could not hear your voice. Read this aloud, normal voice:";
+        $("guide-hint").textContent = "Louder, close to the phone — your exact voice needs clean speech";
+        return;
+      }
+      advance();
     }
   };
-  tick();
-  consentTimer = setInterval(tick, 500);
-  $("sample-status").textContent = "Recording your 30 seconds… follow the prompts. It stops by itself — or tap Stop.";
+  consentTimer = setInterval(tick, 250);
+  $("sample-status").textContent =
+    "Follow the instruction on your video. It moves by itself \u2014 or tap Stop.";
+});
+
+$("record-retake").addEventListener("click", () => {
+  state.sampleBlob = null; state.cloneVideoBlob = null;
+  $("record-retake").classList.add("hidden");
+  $("sample-preview").classList.add("hidden");
+  updateCreateFinish();
+  $("consent-rec-btn").click();
 });
 
 $("create-finish").addEventListener("click", async () => {
@@ -931,6 +1112,8 @@ $("create-finish").addEventListener("click", async () => {
       const vform = new FormData();
       vform.append("file", state.cloneVideoBlob, "video." + extForMime(state.cloneVideoMime, "webm"));
       vform.append("recorded_in_browser", "true");
+      if (state.expressionWindows)
+        vform.append("expression_windows", JSON.stringify(state.expressionWindows));
       await api("/api/clones/" + state.draft.id + "/clone-video", { method: "POST", body: vform });
     }
     state.draft = null; state.sampleBlob = null; state.cloneVideoBlob = null;
@@ -982,9 +1165,14 @@ async function checkSampleQuality(blob) {
     if (buf.duration < 8 || ratio < 0.15) {
       state.sampleBlob = null;
       $("sample-status").textContent =
-        "That recording is mostly silence, so your clone cannot learn your voice from it. " +
-        "Record again reading the paragraph out loud, close to the mic.";
+        "That recording is mostly silence, so your clone cannot learn your exact voice from it. " +
+        "Starting again automatically — read aloud in your normal voice, close to the phone.";
       updateCreateFinish();
+      /* Automatic retake: only a clean, loud sample is accepted. */
+      setTimeout(() => {
+        if (!state.sampleBlob && !$("view-create").classList.contains("hidden"))
+          $("consent-rec-btn").click();
+      }, 2500);
       return;
     }
     $("sample-status").textContent =
@@ -1990,6 +2178,7 @@ async function loadCloneVideo() {
     $("chat-avatar").classList.add("hidden");
     document.body.classList.add("clone-fullscreen");
     video.play().catch(() => {});
+    loadFaceBank(clone);
     startPortraitRenderer();
     return;
   }
@@ -2022,12 +2211,140 @@ async function loadCloneVideo() {
        video call: controls/caption/watermark overlay it. */
     document.body.classList.add("clone-fullscreen");
     video.play().catch(() => {});
+    loadFaceBank(clone);
     startPortraitRenderer();
   } catch (e) {
     if (seq !== cloneVideoSeq) return; // a stale failure hides nothing
     document.body.classList.remove("clone-fullscreen");
     video.classList.add("hidden"); $("chat-avatar").classList.remove("hidden"); /* avatar stays */
   }
+}
+
+/* Face bank: real frames of the owner (neutral / expressions /
+   blink / ~24 mouth shapes) cut server-side from the enrollment
+   video. The compositor below draws those real frames — mouth
+   patch from the nearest real mouth shape, expression cross-fade,
+   blink patch — so the face is always the owner's own, never
+   generated. Falls back to the video loop when no bank exists. */
+let faceBank = null; // {cloneId, manifest, images:{name:Image}, visemes:[Image]}
+async function loadFaceBank(clone) {
+  if (!clone || (faceBank && faceBank.cloneId === clone.id)) return;
+  faceBank = null;
+  try {
+    const headers = state.token ? { Authorization: "Bearer " + state.token } : {};
+    const res = await fetch("/api/clones/" + clone.id + "/face-bank", { headers });
+    if (!res.ok) return; // preparing or none: video loop carries the call
+    const manifest = await res.json();
+    const loadImg = async (file) => {
+      const r = await fetch("/api/clones/" + clone.id + "/face-bank/" + file, { headers });
+      if (!r.ok) return null;
+      const img = new Image();
+      img.src = URL.createObjectURL(await r.blob());
+      await img.decode().catch(() => {});
+      return img;
+    };
+    const images = {};
+    for (const name of Object.keys(manifest.frames || {}))
+      images[name] = await loadImg(manifest.frames[name].file);
+    const visemes = [];
+    for (const v of manifest.visemes || []) visemes.push(await loadImg(v.file));
+    if (!images.neutral) return;
+    faceBank = { cloneId: clone.id, manifest, images,
+                 visemes: visemes.filter(Boolean) };
+  } catch (e) { faceBank = null; }
+}
+const BANK_EXPRESSION = {
+  idle: "neutral", smile: "smile", listen: "thinking",
+  warm: "smile", laugh: "happy", gentle: "sad",
+};
+let bankExprFrom = "neutral", bankExprTo = "neutral", bankExprAt = 0;
+function bankSetExpression(name) {
+  const mapped = BANK_EXPRESSION[name] || "neutral";
+  if (mapped !== bankExprTo) {
+    bankExprFrom = bankExprTo; bankExprTo = mapped;
+    bankExprAt = performance.now();
+  }
+}
+/* Mouth-shape timeline from the reply text: vowel/consonant
+   openness classes advanced while speaking, blended with the
+   real audio level. (No phoneme engine on the server yet —
+   amplitude + text classes, honestly.) */
+let visemeText = "", visemeStartedAt = 0;
+function visemeIndex(level, count) {
+  if (!count) return 0;
+  let openness = level;
+  if (visemeText) {
+    const charsPerSec = 13;
+    const pos = Math.floor((performance.now() - visemeStartedAt) / 1000 * charsPerSec);
+    const ch = (visemeText[pos] || " ").toLowerCase();
+    const cls = "aeiou".includes(ch) ? 0.85
+      : "bmp".includes(ch) ? 0.05
+      : "fvsz".includes(ch) ? 0.35
+      : ch === " " ? 0.15 : 0.55;
+    openness = Math.max(level, cls * (0.4 + 0.6 * level));
+  }
+  return Math.min(count - 1, Math.floor(openness * count));
+}
+function drawBankFace(ctx, w, h, level) {
+  const bank = faceBank;
+  if (!bank) return false;
+  const masks = bank.manifest.masks || {};
+  const base = bank.images[bankExprTo] || bank.images.neutral;
+  const prev = bank.images[bankExprFrom];
+  const fade = Math.min(1, (performance.now() - bankExprAt) / 350);
+  /* Blurred cover backdrop, then the square bank frame fitted to
+     width — the whole face stays in frame like a video call. */
+  const cover = Math.max(w, h) / 512;
+  ctx.save();
+  try { ctx.filter = "blur(24px) brightness(0.75)"; } catch (e) {}
+  ctx.drawImage(base, (w - 512 * cover) / 2, (h - 512 * cover) / 2,
+                512 * cover, 512 * cover);
+  try { ctx.filter = "none"; } catch (e) {}
+  const scale = (w * 1.12) / 512;
+  const dw = 512 * scale, dh = 512 * scale;
+  const dx = (w - dw) / 2, dy = (h - dh) / 2 - h * 0.04;
+  const sway = Math.sin(performance.now() / 1600) * 2;
+  ctx.translate(sway, 0);
+  if (prev && prev !== base && fade < 1) ctx.drawImage(prev, dx, dy, dw, dh);
+  ctx.globalAlpha = prev && prev !== base ? fade : 1;
+  ctx.drawImage(base, dx, dy, dw, dh);
+  ctx.globalAlpha = 1;
+  /* Feathered patch: real mouth/eye region blended with a soft
+     radial edge so frame-to-frame head shift never shows a seam. */
+  const patch = (img, mask, alpha) => {
+    if (!img || !mask) return;
+    const px = dx + mask.x * dw, py = dy + mask.y * dh;
+    const pw = mask.w * dw, ph = mask.h * dh;
+    const off = drawBankFace._off ||
+      (drawBankFace._off = document.createElement("canvas"));
+    off.width = Math.max(2, Math.round(pw)); off.height = Math.max(2, Math.round(ph));
+    const octx = off.getContext("2d");
+    octx.clearRect(0, 0, off.width, off.height);
+    octx.drawImage(img, mask.x * 512, mask.y * 512, mask.w * 512, mask.h * 512,
+                   0, 0, off.width, off.height);
+    octx.globalCompositeOperation = "destination-in";
+    const grad = octx.createRadialGradient(
+      off.width / 2, off.height / 2, Math.min(off.width, off.height) * 0.18,
+      off.width / 2, off.height / 2, Math.max(off.width, off.height) * 0.52);
+    grad.addColorStop(0, "rgba(0,0,0,1)");
+    grad.addColorStop(1, "rgba(0,0,0,0)");
+    octx.fillStyle = grad;
+    octx.fillRect(0, 0, off.width, off.height);
+    octx.globalCompositeOperation = "source-over";
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(off, px, py, pw, ph);
+    ctx.restore();
+  };
+  if (chatState.mode === "speaking" && bank.visemes.length) {
+    const idx = visemeIndex(level, bank.visemes.length);
+    patch(bank.visemes[idx], masks.mouth, 0.9);
+  }
+  const blinkPhase = performance.now() % 3400;
+  if (blinkPhase < 150 && bank.images.blink)
+    patch(bank.images.blink, masks.eyes, Math.sin(blinkPhase / 150 * Math.PI) * 0.9);
+  ctx.restore();
+  return true;
 }
 
 /* Expression bank from the enrollment video: the guided
@@ -2051,6 +2368,7 @@ function setExpression(name) {
   if (!video || video.classList.contains("hidden")) return;
   if (!EXPRESSION_BANK[name]) name = "idle";
   currentExpression = name;
+  bankSetExpression(name);
   const dur = video.duration;
   if (!dur || !isFinite(dur)) return;
   const scale = dur / 35;
@@ -2098,7 +2416,11 @@ function startPortraitRenderer() {
       canvas.classList.add("hidden");
       return;
     }
-    const w = canvas.clientWidth, h = canvas.clientHeight;
+    /* Size from the stage, not the canvas: the canvas starts
+       hidden (clientWidth 0) and must still get its first frame. */
+    const stage = $("chat-stage");
+    const w = canvas.clientWidth || (stage && stage.clientWidth) || window.innerWidth;
+    const h = canvas.clientHeight || (stage && stage.clientHeight) || window.innerHeight;
     if (!w || !h) return;
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w; canvas.height = h;
@@ -2112,6 +2434,11 @@ function startPortraitRenderer() {
     const level = parseFloat(
       getComputedStyle(document.documentElement)
         .getPropertyValue("--mouth-level")) || 0;
+    if (faceBank && drawBankFace(ctx, w, h, level)) {
+      canvas.classList.remove("hidden");
+      video.style.visibility = "hidden";
+      return;
+    }
     const sway = Math.sin(performance.now() / 1600) * 2;
     const blink = $("chat-stage").classList.contains("blink") ? 0.985 : 1;
     try {
@@ -2178,6 +2505,7 @@ async function speakSentenceCloned(sentence, clone, token, language, prefetched)
   if (stale()) return true;
   if (!clone.has_voice_sample) return false;
   setChatMode("speaking");
+  visemeText = sentence; visemeStartedAt = performance.now();
   let bytes = null;
   /* Filler in his own voice if generation takes over 1.3s, so
      the call never sits in dead silence (cached server-side). */
@@ -3300,7 +3628,7 @@ function speakOneSegment(text, clone, lang, tuning, hooks) {
       const t = tuning || { rate: 1, pitch: 1 };
       utter.pitch = Math.min(2, Math.max(0, (clone ? clone.pitch : 1) * (t.pitch || 1)));
       utter.rate = Math.min(2, Math.max(0.5, (clone ? clone.speed : 1) * (t.rate || 1)));
-      if (hooks && hooks.onBoundary) utter.onboundary = (e) => hooks.onBoundary((utter.text.slice(e.charIndex || 0).split(/\s+/)[0]) || "");
+      if (hooks && hooks.onBoundary) utter.onboundary = (e) => hooks.onBoundary((utter.text.slice((e && e.charIndex) || 0).split(/\s+/)[0]) || "");
       utter.onstart = () => {
         started = true; speechPrimed = true; window.__realSpeaking = true;
         if (hooks && hooks.onStarted) hooks.onStarted();

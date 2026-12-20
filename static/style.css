@@ -915,3 +915,13 @@ body.clone-fullscreen #chat-test-sound { position:fixed; left:16px; right:16px; 
 
 .chat-clone-canvas{position:absolute;inset:0;width:100%;height:100%;border-radius:inherit}
 body.clone-fullscreen .chat-clone-canvas{position:fixed;inset:0;width:100vw;height:100dvh;border-radius:0;z-index:0}
+
+/* Guided capture: big preview, one instruction at a time */
+.consent-preview video { aspect-ratio: 3/4; max-height: 62dvh; }
+.guide-banner{position:absolute;left:10px;right:10px;bottom:10px;z-index:6;background:rgba(10,34,35,.88);border:1px solid rgba(217,184,117,.5);border-radius:18px;padding:14px 16px;text-align:center}
+.guide-step{color:var(--gold);font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase}
+.guide-instruction{color:var(--ivory);font-family:var(--font-serif);font-size:24px;line-height:1.25;margin:6px 0 10px}
+.guide-progress{height:6px;border-radius:3px;background:rgba(244,239,229,.18);overflow:hidden}
+#guide-progress-fill{height:100%;width:0;background:var(--gold);border-radius:3px;transition:width 300ms ease}
+.guide-hint{color:#F0C9A8;font-size:14px;min-height:20px;margin-top:8px}
+#record-retake{margin-top:10px}
