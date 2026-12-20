@@ -38,6 +38,17 @@ PIPER_VOICES = {
     "zh": "piper/zh/zh_CN/huayan/medium/zh_CN-huayan-medium.onnx",
 }
 
+# Maya demo voice: female models (clone conversion keeps the
+# owner's own timbre and is unchanged). Telugu has no female
+# Piper model, so it falls back to the existing base honestly.
+DEMO_VOICES = {
+    "en": "piper/en/en_US/amy/medium/en_US-amy-medium.onnx",
+    "es": "piper/es/es_MX/claude/high/es_MX-claude-high.onnx",
+    "fr": "piper/fr/fr_FR/siwis/medium/fr_FR-siwis-medium.onnx",
+    "hi": "piper/hi/hi_IN/priyamvada/medium/hi_IN-priyamvada-medium.onnx",
+    "zh": "piper/zh/zh_CN/huayan/medium/zh_CN-huayan-medium.onnx",
+}
+
 _converter = None
 _piper: dict = {}
 _src_se: dict = {}
@@ -55,14 +66,16 @@ def converter():
     return _converter
 
 
-def piper_voice(lang: str):
+def piper_voice(lang: str, demo: bool = False):
     base = (lang or "en").split("-")[0].lower()
-    if base not in PIPER_VOICES:
+    table = DEMO_VOICES if demo and base in DEMO_VOICES else PIPER_VOICES
+    if base not in table:
         base = "en"
-    if base not in _piper:
+    key = ("demo:" if table is DEMO_VOICES else "") + base
+    if key not in _piper:
         from piper import PiperVoice
-        _piper[base] = PiperVoice.load(str(MODELS / PIPER_VOICES[base]))
-    return base, _piper[base]
+        _piper[key] = PiperVoice.load(str(MODELS / table[base]))
+    return base, _piper[key]
 
 
 def _sample_key(sample_path: str) -> str:
@@ -139,7 +152,7 @@ def _synth_wav(voice, text: str, out_path: str, emotion: str = "") -> None:
 def synth(text: str, lang: str, sample_path: str, out_path: str,
           emotion: str = "") -> dict:
     started = time.time()
-    base, voice = piper_voice(lang)
+    base, voice = piper_voice(lang, demo=not sample_path)
     if not sample_path:
         # Demo voice: Piper base only, no clone conversion.
         _synth_wav(voice, text, out_path, emotion)

@@ -3399,8 +3399,18 @@ def demo_chat(body: DemoChatBody, request: Request):
     if mem["name"]:
         lines.append(f"The visitor's name is {mem['name']}.")
     lines.extend(mem["facts"])
-    answer = brain.topic_answer(body.question)
-    source = "live-price" if answer else "fallback"
+    q = body.question.strip().lower().strip("!.?")
+    answer = None
+    if q in ("hello", "hi", "hey", "namaste", "hello maya", "hi maya"):
+        name = mem["name"]
+        answer = (f"Hello{', ' + name if name else ''}! Lovely to "
+                  "see you. Ask me anything — news, prices, advice, "
+                  "in any language.")
+    elif q in ("thanks", "thank you", "bye", "goodbye"):
+        answer = "Any time! I am here whenever you want to talk."
+    if not answer:
+        answer = brain.topic_answer(body.question)
+    source = "instant" if answer else "fallback"
     if not answer and brain.provider() is not None:
         answer = brain.answer("Maya", lines, body.question,
                               summary=mem["summary"], demo=True)

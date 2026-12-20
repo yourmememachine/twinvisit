@@ -360,7 +360,7 @@ def test_bitcoin_single_word_live_price(client, monkeypatch):
         r = client.post("/api/demo/chat", headers=h, json={"question": q})
         assert r.status_code == 200, r.text
         assert "46,905" in r.json()["answer"]
-        assert r.json()["source"] == "live-price"
+        assert r.json()["source"] == "instant"
     assert brain_mod.is_news_question("bitcoin")
 
 
