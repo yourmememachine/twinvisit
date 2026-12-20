@@ -1,4 +1,4 @@
-"""Backend API tests for TwinVisit. Run: .venv/bin/python -m pytest -q"""
+"""Backend API tests for Chayano. Run: .venv/bin/python -m pytest -q"""
 import io
 import sys
 from pathlib import Path
@@ -272,7 +272,7 @@ def test_frontend_routes_return_200(client):
         res = client.get(path)
         assert res.status_code == 200, path
     home = client.get("/").text
-    assert "TwinVisit" in home
+    assert "Chayano" in home
     js = client.get("/app.js").text
     for needle in ["getUserMedia", "MediaRecorder", "speechSynthesis", "Pose"]:
         assert needle in js, needle

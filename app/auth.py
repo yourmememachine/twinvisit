@@ -1,4 +1,4 @@
-"""Local accounts for TwinVisit.
+"""Local accounts for Chayano.
 
 Passwords are stored as salted PBKDF2-SHA256 hashes at 600,000
 iterations (hashes written by the first release, at 200,000

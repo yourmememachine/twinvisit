@@ -1,5 +1,5 @@
 "use strict";
-/* TwinVisit frontend. No build step. Recordings made here stay on
+/* Chayano frontend. No build step. Recordings made here stay on
    this device; the API only stores clone profiles, talk line text,
    and the consent-phrase voice sample recorded in the browser.
    The session token is kept in the tab's session storage (never
@@ -66,7 +66,7 @@ async function api(path, options = {}) {
   } catch (e) {
     // A network failure is not the user's fault and never shows
     // technical words: say what happened and what to do.
-    throw new Error("We couldn't reach TwinVisit just now. Check your connection and try again.");
+    throw new Error("We couldn't reach Chayano just now. Check your connection and try again.");
   }
   if (!res.ok) {
     let msg = "";
@@ -689,7 +689,7 @@ $("consent-rec-btn").addEventListener("click", async () => {
     } catch (e) { stream = null; }
   }
   if (!stream) {
-    $("create-error").textContent = "Recording is off in this browser: it cannot record the marked consent view, and TwinVisit never records without the watermark burned in. Try a current Safari or Chrome.";
+    $("create-error").textContent = "Recording is off in this browser: it cannot record the marked consent view, and Chayano never records without the watermark burned in. Try a current Safari or Chrome.";
     consentStream.getTracks().forEach((t) => t.stop()); consentStream = null;
     return;
   }
@@ -705,7 +705,7 @@ $("consent-rec-btn").addEventListener("click", async () => {
     const box = $("consent-download");
     box.innerHTML = "";
     const a = document.createElement("a");
-    a.href = url; a.download = "twinvisit-consent." + ext;
+    a.href = url; a.download = "chayano-consent." + ext;
     a.textContent = "Download your consent video (stays on your device)";
     a.className = "btn small ghost";
     box.appendChild(a);
@@ -854,7 +854,7 @@ const recordCanvas = document.createElement("canvas");
 recordCanvas.width = 960; recordCanvas.height = 720;
 let recordDrawing = false;
 
-/* Paints the "TwinVisit" watermark into a frame in three places,
+/* Paints the "Chayano" watermark into a frame in three places,
    so no single crop can strip every mark:
    (b) a low-opacity diagonal tiling across the whole frame,
    (c) a semi-transparent mark across the centre, over the clone
@@ -864,7 +864,7 @@ let recordDrawing = false;
    This function takes no options and has no branch that skips a
    mark: if it runs, all three marks are in the frame. */
 function paintWatermark(ctx, W, H) {
-  const label = "TwinVisit";
+  const label = "Chayano";
   // (b) diagonal tiled repetition across the frame.
   ctx.save();
   ctx.globalAlpha = 0.13;
@@ -947,7 +947,7 @@ $("mirror-record").addEventListener("click", () => {
     } catch (e) { stream = null; }
   }
   if (!stream) {
-    $("mirror-status").textContent = "Recording is off in this browser: it cannot record the marked clone view, and TwinVisit never records without the watermark burned in. Try a current Safari or Chrome.";
+    $("mirror-status").textContent = "Recording is off in this browser: it cannot record the marked clone view, and Chayano never records without the watermark burned in. Try a current Safari or Chrome.";
     return;
   }
   const made = makeRecorder(stream, "video");
@@ -962,7 +962,7 @@ $("mirror-record").addEventListener("click", () => {
     $("mirror-recording").src = url;
     const dl = $("mirror-download");
     dl.href = url;
-    dl.setAttribute("download", "twinvisit-session." + ext);
+    dl.setAttribute("download", "chayano-session." + ext);
     $("mirror-playback").classList.remove("hidden");
     $("mirror-record").classList.remove("recording");
     $("mirror-record-label").textContent = "Record";
@@ -973,7 +973,7 @@ $("mirror-record").addEventListener("click", () => {
   state.recorder.start();
   $("mirror-record").classList.add("recording");
   $("mirror-record-label").textContent = "Stop recording";
-  $("mirror-status").textContent = "Recording your mirror — the TwinVisit watermark is burned into every frame and cannot be turned off.";
+  $("mirror-status").textContent = "Recording your mirror — the Chayano watermark is burned into every frame and cannot be turned off.";
 });
 
 /* ---------- talk ---------- */
@@ -1168,7 +1168,7 @@ $("talk-export").addEventListener("click", async () => {
     const text = await api("/api/clones/" + sel.value + "/talks/export");
     const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
     const a = document.createElement("a");
-    a.href = url; a.download = "twinvisit-talks.txt"; a.click();
+    a.href = url; a.download = "chayano-talks.txt"; a.click();
     URL.revokeObjectURL(url);
   } catch (e) { $("talk-error").textContent = e.message; }
 });
@@ -1495,7 +1495,7 @@ const DEMO_MEMORIES = [
   { keys: ["circle", "who can", "family see", "private", "privacy", "share"],
     answer: "Your clone talks only with your circle — the people you invite and accept, one by one. Nobody is added without a yes from both sides. In the real app, this would be your own clone, made by you, only for people you choose." },
   { keys: ["watermark", "mark", "fake", "real", "recognise", "recognize"],
-    answer: "See the TwinVisit mark on my stage? Every recording carries that watermark burned into the picture, always on, with no off switch. A clone should always be recognisable as a clone." },
+    answer: "See the Chayano mark on my stage? Every recording carries that watermark burned into the picture, always on, with no off switch. A clone should always be recognisable as a clone." },
   { keys: ["what are you", "who are you", "clone", "how does this work", "app", "real person", "demo"],
     answer: "I'm Maya, a sample clone made up for this demo — not a real person. In the real app, this would be your own clone, made by you in about a minute: one short recording on camera, then it mirrors you and talks with the people you choose." },
   { keys: ["hello", "hi", "hey", "namaste", "good morning", "good evening"],
@@ -2080,7 +2080,7 @@ $("vault-export").addEventListener("click", async () => {
     const data = await api("/api/vault/export", { method: "POST", body: { password: pw } });
     const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
     const a = document.createElement("a");
-    a.href = url; a.download = "twinvisit-vault.json"; a.click();
+    a.href = url; a.download = "chayano-vault.json"; a.click();
     URL.revokeObjectURL(url);
   } catch (e) { $("export-error").textContent = e.message; }
 });
@@ -2861,7 +2861,7 @@ window.addEventListener("appinstalled", () => {
   installPrompt = null;
   installDismissed = true;
   refreshInstallHint();
-  toast("TwinVisit is on your home screen now.");
+  toast("Chayano is on your home screen now.");
 });
 $("install-btn").addEventListener("click", async () => {
   if (!installPrompt) return;

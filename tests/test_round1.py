@@ -1,4 +1,4 @@
-"""Round-1 foundation tests for TwinVisit: connections (the
+"""Round-1 foundation tests for Chayano: connections (the
 owner's circle), shared relationship memory + ask-my-clone, time
 capsules, and the family vault + safe-word. Run with the rest of
 the suite: .venv/bin/python -m pytest -q"""

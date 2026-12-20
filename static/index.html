@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>TwinVisit — Your clone, like a mirror</title>
+<title>Chayano — Your clone, like a mirror</title>
 <meta name="description" content="Make your own clone in one minute. It mirrors you live and talks with the people you choose.">
 <meta name="theme-color" content="#102F30">
 <link rel="icon" type="image/webp" href="/logo.webp">
@@ -12,14 +12,14 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="TwinVisit">
+<meta name="apple-mobile-web-app-title" content="Chayano">
 <link rel="stylesheet" href="/style.css">
 <link rel="preload" as="image" href="/avatar/maya.webp">
 <link rel="preload" as="image" href="/avatar/clone.webp">
 </head>
 <body>
 <header class="topbar">
-  <div class="brand"><img class="brand-logo" src="/logo.webp" alt="">TwinVisit</div>
+  <div class="brand"><img class="brand-logo" src="/logo.webp" alt="">Chayano</div>
   <div id="account-bar" class="account-bar hidden">
     <span id="account-email"></span>
     <button id="logout-btn" class="btn small ghost">Sign out</button>
@@ -43,7 +43,7 @@
       </div>
       <div id="install-hint" class="install-hint hidden">
         <img src="/icons/icon-192.png" alt="">
-        <p><strong>Keep TwinVisit on your home screen</strong><span id="install-hint-text">Add it like an app — no store, no download.</span></p>
+        <p><strong>Keep Chayano on your home screen</strong><span id="install-hint-text">Add it like an app — no store, no download.</span></p>
         <button id="install-btn" class="btn small primary hidden">Install</button>
         <button id="install-dismiss" class="btn small ghost" aria-label="Dismiss install hint">✕</button>
       </div>
@@ -52,10 +52,11 @@
         <p>1. Create your account. We email you a 6-digit code to finish.</p>
         <p>2. Say one short phrase on camera. That single recording is your consent and your voice sample.</p>
         <p>3. Your clone is ready — mirror yourself, talk with it, or bring it live to your circle.</p>
-        <p class="fine">Only you can make your clone, and only people you accept can ever talk with it. Every recording carries the TwinVisit watermark, always on, with no off switch. Your clone speaks with a device voice for now — not your own cloned voice yet.</p>
+        <p class="fine">Only you can make your clone, and only people you accept can ever talk with it. Every recording carries the Chayano watermark, always on, with no off switch. Your clone speaks with a device voice for now — not your own cloned voice yet.</p>
       </details>
       <div class="landing-footer">
         <p>Made for the people who matter.</p>
+        <p class="fine">Chayano — from <em>chaya</em>, reflection.</p>
         <div class="row">
           <button class="btn small ghost" data-go="privacy">Privacy notice</button>
         </div>
@@ -131,7 +132,7 @@
       <p id="demo-caption" class="talk-caption">Hello! I'm Maya, a sample clone. Ask me something.</p>
       <p id="demo-hint" class="chat-hint hidden">Tap to interrupt</p>
       <p id="demo-status" class="chat-status" aria-live="polite">Here with you</p>
-      <span class="watermark">TwinVisit</span>
+      <span class="watermark">Chayano</span>
     </div>
     <div class="row chat-tools">
       <button id="demo-camera-toggle" class="btn small" aria-pressed="false">Show my camera</button>
@@ -181,7 +182,7 @@
       <p><strong>Voice samples are private.</strong> The one short sample per clone is stored only in your account, capped at 5 MB, and no other account can open it.</p>
       <p><strong>Delete means delete.</strong> Deleting a clone wipes its sample and talk lines; deleting your account wipes everything — every row and every file.</p>
       <p><strong>Your data is not for sale.</strong> Nothing you record or type here is sold or shared. Accounts are for adults (18+) only.</p>
-      <p><strong>Built to be recognised as a clone.</strong> Every recording — session recordings and the consent camera recording alike — carries the TwinVisit watermark burned into the picture itself — a solid mark in the corner, a mark across the centre, and the name tiled faintly over the whole frame — painted into every frame as it records. It is always on: there is no setting to turn it off or remove it inside the app, and if a browser cannot record the marked view, recording is refused rather than made unmarked. Passwords are stored only as strong salted hashes, and sign-in sessions expire.</p>
+      <p><strong>Built to be recognised as a clone.</strong> Every recording — session recordings and the consent camera recording alike — carries the Chayano watermark burned into the picture itself — a solid mark in the corner, a mark across the centre, and the name tiled faintly over the whole frame — painted into every frame as it records. It is always on: there is no setting to turn it off or remove it inside the app, and if a browser cannot record the marked view, recording is refused rather than made unmarked. Passwords are stored only as strong salted hashes, and sign-in sessions expire.</p>
       <p class="fine">Honest scope: your clone speaks with a device voice adjusted to your pitch and speed settings — not your cloned voice yet.</p>
       <button class="btn small" data-go="privacy">Privacy notice</button>
     </details>
@@ -247,7 +248,7 @@
       <p id="chat-caption" class="talk-caption">Hi. It's nice to see you.</p>
       <p id="chat-hint" class="chat-hint hidden">Tap to interrupt</p>
       <p id="chat-status" class="chat-status" aria-live="polite">Here with you</p>
-      <span class="watermark">TwinVisit</span>
+      <span class="watermark">Chayano</span>
     </div>
     <div class="row chat-tools">
       <button id="chat-camera-toggle" class="btn small" aria-pressed="false">Show my clone</button>
@@ -289,7 +290,7 @@
         <video id="mirror-clone" autoplay playsinline muted></video>
         <canvas id="mirror-overlay"></canvas>
         <span class="pane-label">Your mirror</span>
-        <span class="watermark">TwinVisit</span>
+        <span class="watermark">Chayano</span>
       </div>
     </div>
     <p id="mirror-status" class="fine">Your camera is off. When you tap Start camera, your browser will ask permission — your picture stays on this device, and recordings carry the watermark in every frame, always on, no off switch.</p>
@@ -303,7 +304,7 @@
     <div id="mirror-playback" class="hidden">
       <h2>Your recording (this device only)</h2>
       <video id="mirror-recording" controls playsinline></video>
-      <a id="mirror-download" class="btn" download="twinvisit-session.webm">Download recording</a>
+      <a id="mirror-download" class="btn" download="chayano-session.webm">Download recording</a>
     </div>
   </section>
 
@@ -318,7 +319,7 @@
       <div class="talk-avatar" data-character="clone" id="talk-avatar" aria-hidden="true"><img class="face face-base" src="/avatar/clone.webp" alt="" draggable="false"><img class="face face-smile" src="/avatar/clone-smile.webp" alt="" draggable="false"><img class="face face-talk" src="/avatar/clone-talk.webp" alt="" draggable="false"><img class="face face-blink" src="/avatar/clone-blink.webp" alt="" draggable="false"></div>
       <p id="talk-caption" class="talk-caption">Your clone is ready.</p>
       <p class="chat-status">Here with you</p>
-      <span class="watermark">TwinVisit</span>
+      <span class="watermark">Chayano</span>
     </div>
     <p class="fine">Your clone speaks with this device's voice for that language — not your own cloned voice yet. Which voices exist depends on your device. Your own cloned voice arrives with the voice-cloning step.</p>
     <label>Language
@@ -496,7 +497,7 @@
           <div class="talk-avatar hidden" data-character="clone" id="room-clone-figure" aria-hidden="true"><img class="face face-base" src="/avatar/clone.webp" alt="" draggable="false"><img class="face face-smile" src="/avatar/clone-smile.webp" alt="" draggable="false"><img class="face face-talk" src="/avatar/clone-talk.webp" alt="" draggable="false"><img class="face face-blink" src="/avatar/clone-blink.webp" alt="" draggable="false"></div>
           <span class="pane-label">Your clone</span>
           <span class="ai-badge">AI Twin</span>
-          <span class="watermark">TwinVisit</span>
+          <span class="watermark">Chayano</span>
         </div>
       </div>
       <p id="room-live-person" class="phrase live-person hidden">LIVE PERSON — you are talking with the real person now, not the clone.</p>
@@ -694,7 +695,7 @@
       <h2>How long it is kept</h2>
       <p>Until you delete it. Deleting a clone removes that clone, its talk lines, its past talks and its voice sample file. Deleting your account removes everything — every row and every file. There is no other retention period and no backup copy is kept by the app itself. Inside the database file, deletion is thorough: secure deletion is on (deleted content is zeroed, not left in free pages) and the write-ahead log is checkpointed after a deletion, so deleted data does not linger there as far as the database engine allows.</p>
       <h2>The watermark</h2>
-      <p>Every recording — mirror sessions and the consent camera recording alike — carries the TwinVisit watermark burned into the picture itself — a solid mark in the corner, a mark across the centre over the clone, and the name tiled faintly across the whole frame — painted into every frame while it records, so no single crop can strip every mark. It is always on, with no off switch: nothing in the app — no setting, no account option — can turn it off, hide it, or produce a recording without it, and a browser that cannot record the marked view is refused rather than allowed to record unmarked. Honestly stated: this stops removal through the app and casual cropping; it cannot stop a determined person editing video in outside software, and this notice does not claim that.</p>
+      <p>Every recording — mirror sessions and the consent camera recording alike — carries the Chayano watermark burned into the picture itself — a solid mark in the corner, a mark across the centre over the clone, and the name tiled faintly across the whole frame — painted into every frame while it records, so no single crop can strip every mark. It is always on, with no off switch: nothing in the app — no setting, no account option — can turn it off, hide it, or produce a recording without it, and a browser that cannot record the marked view is refused rather than allowed to record unmarked. Honestly stated: this stops removal through the app and casual cropping; it cannot stop a determined person editing video in outside software, and this notice does not claim that.</p>
       <h2>Who can see it</h2>
       <p>Only you, signed in to your account. Clones, samples and talk lines are checked against your account on every request; another account gets a refusal, not your data. Nothing is sold or shared, and your voice sample is used only for your own clone.</p>
       <h2>Consent and age</h2>

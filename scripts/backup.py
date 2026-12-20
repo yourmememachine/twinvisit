@@ -1,4 +1,4 @@
-"""Make a consistent backup of a TwinVisit data directory.
+"""Make a consistent backup of a Chayano data directory.
 
 Usage:
     python scripts/backup.py TARGET_DIR [DATA_DIR]
@@ -6,7 +6,7 @@ Usage:
 Copies the SQLite database with the sqlite3 backup API — a
 consistent snapshot even while the server is running, where a
 plain file copy of a live WAL database can tear — and the
-uploads tree into TARGET_DIR/twinvisit-backup-<timestamp>/,
+uploads tree into TARGET_DIR/chayano-backup-<timestamp>/,
 then prints what was written. DATA_DIR defaults to the
 TWINVISIT_DATA_DIR environment variable, or ./data.
 
@@ -32,7 +32,7 @@ def make_backup(data_dir, target_dir) -> Path:
     target_dir and return the folder written."""
     data_dir = Path(data_dir)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    dest = Path(target_dir) / f"twinvisit-backup-{stamp}"
+    dest = Path(target_dir) / f"chayano-backup-{stamp}"
     dest.mkdir(parents=True, exist_ok=False)
     source_db = data_dir / DB_FILENAME
     if source_db.exists():

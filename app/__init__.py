@@ -1,1 +1,1 @@
-"""TwinVisit application package."""
+"""Chayano application package."""

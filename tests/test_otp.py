@@ -1,4 +1,4 @@
-"""Email one-time-code tests for TwinVisit: two-step sign-up
+"""Email one-time-code tests for Chayano: two-step sign-up
 (email OTP) and the forgot-password flow. Codes are delivered
 through the mailer's capture mode — never the network, and never
 an API response. Run with the rest of the suite:
@@ -298,7 +298,7 @@ def test_mailer_log_mode_marks_the_code_line(client, caplog, monkeypatch):
     from app import mailer
     monkeypatch.setenv("TWINVISIT_MAIL_MODE", "log")
     mailer.outbox.clear()
-    with caplog.at_level(logging.WARNING, logger="twinvisit"):
+    with caplog.at_level(logging.WARNING, logger="chayano"):
         mailer.send_code("someone@example.com", "424242", "signup")
     assert any("[EMAIL-OTP LOG MODE]" in r.message and "424242" in r.message
                for r in caplog.records)

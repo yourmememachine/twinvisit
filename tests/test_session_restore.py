@@ -1,4 +1,4 @@
-"""Session-restore tests for TwinVisit.
+"""Session-restore tests for Chayano.
 
 The bug (found on the owner's real iPhone pass): while recording
 with the camera open, iOS Safari reloaded the page under memory

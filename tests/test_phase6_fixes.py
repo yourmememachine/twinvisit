@@ -193,7 +193,7 @@ def test_safeword_burst_cannot_exceed_cap_and_notifies_once(client, monkeypatch)
     assert len(rows) == 5
     # ...and the owner heard about the trip exactly once.
     notices = [n for n in _notices_for("a@example.com")
-               if n["subject"] == "Safe-word attempts on your TwinVisit clone"]
+               if n["subject"] == "Safe-word attempts on your Chayano clone"]
     assert len(notices) == 1
 
 

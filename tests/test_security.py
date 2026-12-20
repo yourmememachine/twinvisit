@@ -1,4 +1,4 @@
-"""Security battery for TwinVisit: attack tests for auth abuse,
+"""Security battery for Chayano: attack tests for auth abuse,
 injection, cross-site scripting, access control, file handling,
 web hardening, and consent/age bypasses. Every test here is an
 attack that must FAIL. Run with the rest of the suite:
