@@ -141,3 +141,44 @@ def test_memory_match_abstains_on_tie():
     assert _match_qa(entries, "what is the family rule") is None
     entries[1]["answer"] = "Family first always"
     assert _match_qa(entries, "what is the family rule")["id"] == 1
+
+
+def test_long_talk_120_turns_summary_and_recall(client, auth, monkeypatch):
+    from app import brain
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    seen = {}
+
+    def fake_gemini(system, question):
+        seen["system"] = system
+        return "I remember. Tell me more."
+
+    monkeypatch.setattr(brain, "_ask_gemini", fake_gemini)
+    clone = _clone(client, auth)
+    session_id = None
+    for i in range(120):
+        q = ("My dog is called Biscuit." if i == 0
+             else f"Turn {i}: the weather is fine today.")
+        body = {"question": q}
+        if session_id:
+            body["session_id"] = session_id
+        r = client.post(f"/api/clones/{clone['id']}/chat",
+                        json=body, headers=auth)
+        assert r.status_code == 200, r.text
+        session_id = r.json()["session_id"]
+    r = client.post(f"/api/clones/{clone['id']}/chat",
+                    json={"question": "What is my dog called?",
+                          "session_id": session_id}, headers=auth)
+    assert r.status_code == 200
+    # Day-old context: the summary carries turn 0 into the prompt.
+    assert "Biscuit" in seen["system"]
+    assert "Recent conversation" in seen["system"]
+
+
+def test_brain_rotates_providers_at_cap(monkeypatch):
+    from app import brain
+    monkeypatch.setenv("GEMINI_API_KEY", "k1")
+    monkeypatch.setenv("GROQ_API_KEY", "k2")
+    monkeypatch.setattr(brain, "_ask_gemini",
+                        lambda s, q: (_ for _ in ()).throw(RuntimeError("429")))
+    monkeypatch.setattr(brain, "_ask_groq", lambda s, q: "Groq answer.")
+    assert brain.answer("Me", [], "Why is the sky blue?") == "Groq answer."

@@ -3449,6 +3449,30 @@ _MAX_CHAT_SESSIONS_PER_CLONE = 100
 _MAX_CHAT_MESSAGES_PER_SESSION = 500
 
 
+def _fold_summary(conn, session_id: int) -> None:
+    """Fold turns older than the recent window into the session's
+    rolling summary (extractive: what they said, in their words),
+    so day-long context survives without resending everything."""
+    sess = conn.execute(
+        "SELECT summary, summary_upto FROM chat_sessions WHERE id = ?",
+        (session_id,)).fetchone()
+    if sess is None:
+        return
+    rows = conn.execute(
+        "SELECT id, role, text FROM chat_messages WHERE session_id = ? "
+        "AND id > ? ORDER BY id ASC",
+        (session_id, sess["summary_upto"] or 0)).fetchall()
+    if len(rows) <= 60:
+        return
+    fold, keep_from = rows[:-30], rows[-30]["id"]
+    notes = [r["text"].strip() for r in fold if r["role"] == "you"]
+    summary = ((sess["summary"] or "") + " " + " ".join(notes)).strip()
+    conn.execute(
+        "UPDATE chat_sessions SET summary = ?, summary_upto = ? WHERE id = ?",
+        ((summary[:1000] + " … " + summary[-2000:])
+         if len(summary) > 3000 else summary, keep_from - 1, session_id))
+
+
 @app.post("/api/clones/{clone_id}/chat")
 def chat_with_clone(
     clone_id: int, body: ChatBody, request: Request,
@@ -3457,8 +3481,10 @@ def chat_with_clone(
     """One turn of Talk to my clone. Owner only — a circle member
     uses ask/Live Talk, never this. The turn and its answer are
     appended to the talk's transcript in the same transaction."""
-    _rate("ask_user", str(user["id"]), 60, 3600)
-    _rate("ask_ip", _client_key(request), 60, 3600)
+    # A talk can run for days: the guard is against abuse bursts,
+    # not conversation length (600 turns/hour sustained).
+    _rate("chat_user", str(user["id"]), 600, 3600)
+    _rate("chat_ip", _client_key(request), 600, 3600)
     clone = _own_clone(clone_id, user)
     # Answer first, outside any transaction. A saved-memory match
     # always wins (personal facts stay grounded); greetings stay
@@ -3490,8 +3516,27 @@ def chat_with_clone(
                 elif e["body"]:
                     memory_lines.append(
                         (e["title"] + ": " if e["title"] else "") + e["body"])
+            history, summary = [], ""
+            if body.session_id is not None:
+                hconn = db.connect()
+                try:
+                    sess = hconn.execute(
+                        "SELECT summary FROM chat_sessions WHERE id = ? "
+                        "AND user_id = ? AND clone_id = ?",
+                        (body.session_id, user["id"], clone_id)).fetchone()
+                    if sess is not None:
+                        summary = sess["summary"] or ""
+                        rows = hconn.execute(
+                            "SELECT role, text FROM chat_messages "
+                            "WHERE session_id = ? ORDER BY id DESC LIMIT 30",
+                            (body.session_id,)).fetchall()
+                        history = [(r["role"], r["text"])
+                                   for r in reversed(rows)]
+                finally:
+                    hconn.close()
             brain_answer = brain.answer(
-                clone["name"], memory_lines, body.question)
+                clone["name"], memory_lines, body.question,
+                history=history, summary=summary)
         if brain_answer:
             answer, source = brain_answer, "brain"
         else:
@@ -3513,14 +3558,10 @@ def chat_with_clone(
             if session is None:
                 raise HTTPException(status_code=404, detail="Talk not found")
             session_id = session["id"]
-            count = conn.execute(
-                "SELECT COUNT(*) FROM chat_messages WHERE session_id = ?", (session_id,)
-            ).fetchone()[0]
-            if count + 2 > _MAX_CHAT_MESSAGES_PER_SESSION:
-                raise HTTPException(
-                    status_code=422,
-                    detail="This talk is full. Start a new talk to keep going.",
-                )
+            # No length cap: a talk can run for days. Older turns
+            # fold into the rolling summary; the transcript itself
+            # is kept whole for Past talks.
+            _fold_summary(conn, session_id)
         else:
             count = conn.execute(
                 "SELECT COUNT(*) FROM chat_sessions WHERE clone_id = ?", (clone_id,)

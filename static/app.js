@@ -146,7 +146,7 @@ function show(view) {
   if (view === "home") loadClones().then(renderHome).catch(() => {});
   if (view === "create") prepareCreate();
   if (view === "clones") loadClones().then(renderCloneList);
-  if (view === "mirror" || view === "talk" || view === "chat") loadClones().then(fillCloneSelects).then(() => { if (view === "chat") loadCloneVideo(); });
+  if (view === "mirror" || view === "talk" || view === "chat") loadClones().then(fillCloneSelects).then(() => { if (view === "chat") { loadCloneVideo(); resumeTalk(); } });
   if (view === "demo" || view === "chat") startCallTimer(view); else stopCallTimer();
   if (view === "chat") { greetAvatar("chat-avatar"); loadClones().then(() => { renderChatStarters(); renderPastTalks(); }); }
   if (view === "demo") greetAvatar("demo-avatar");
@@ -1545,6 +1545,18 @@ function interruptChat() {
   return true;
 }
 
+/* A talk survives reloads, network drops and days: the session
+   id is kept on the device and the transcript resumes where it
+   left off. */
+async function resumeTalk() {
+  const clone = cloneById($("chat-clone-select").value);
+  if (!clone || chatState.sessionId) return;
+  let saved = null;
+  try { saved = localStorage.getItem("twinvisit-talk-" + clone.id); } catch (e) {}
+  if (saved) openPastTalk(Number(saved)).catch(() => {});
+}
+window.addEventListener("online", () => toast("Back online — your talk is right where you left it."));
+
 async function chatSend(textOverride) {
   primeSpeech(); // inside the tap: unlocks voice on iPhone Safari
   $("chat-error").textContent = "";
@@ -1564,6 +1576,7 @@ async function chatSend(textOverride) {
       body: { question: text, session_id: chatState.sessionId },
     });
     chatState.sessionId = res.session_id;
+    try { localStorage.setItem("twinvisit-talk-" + clone.id, String(res.session_id)); } catch (e) {}
     await chatSpeakReply(res.answer, clone, res.language, startedAt);
     renderPastTalks();
   } catch (e) {

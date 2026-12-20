@@ -134,7 +134,8 @@ def _post_json(url: str, payload: dict, headers: dict) -> dict:
 
 
 def _persona_prompt(clone_name: str, memories: list[str],
-                    headlines: list[str]) -> str:
+                    headlines: list[str], history=None,
+                    summary: str = "") -> str:
     today = datetime.now(timezone.utc).strftime("%A %d %B %Y")
     lines = [
         f"You are {clone_name}, a TwinVisit clone: a digital twin made "
@@ -168,6 +169,14 @@ def _persona_prompt(clone_name: str, memories: list[str],
     if headlines:
         lines.append("\nToday's headlines:")
         lines.extend(f"- {h}" for h in headlines)
+    if summary:
+        lines.append("\nEarlier in this long conversation (summary):")
+        lines.append(summary)
+    if history:
+        lines.append("\nRecent conversation, oldest first:")
+        for role, text in history[-30:]:
+            who = "Them" if role == "you" else "You"
+            lines.append(f"{who}: {text}")
     return "\n".join(lines)
 
 
@@ -212,17 +221,29 @@ def _ask_groq(system: str, question: str) -> str | None:
     return text or None
 
 
-def answer(clone_name: str, memories: list[str], question: str) -> str | None:
+def answer(clone_name: str, memories: list[str], question: str,
+           history=None, summary: str = "") -> str | None:
     """A world-knowledge answer in persona, or None when no key is
-    configured or the provider fails (caller falls back honestly)."""
+    configured or every provider fails (caller falls back
+    honestly). Free providers rotate: if the first is capped or
+    down, the other answers, so a long talk never goes silent."""
     which = provider()
     if which is None:
         return None
     headlines = fetch_headlines() if is_news_question(question) else []
-    system = _persona_prompt(clone_name, memories[:40], headlines)
-    try:
-        if which == "gemini":
-            return _ask_gemini(system, question)
-        return _ask_groq(system, question)
-    except Exception:
-        return None
+    system = _persona_prompt(clone_name, memories[:40], headlines,
+                             history, summary)
+    order = [which] + [p for p in ("gemini", "groq") if p != which]
+    for name in order:
+        if name == "gemini" and not _gemini_key():
+            continue
+        if name == "groq" and not os.environ.get("GROQ_API_KEY"):
+            continue
+        try:
+            out = (_ask_gemini(system, question) if name == "gemini"
+                   else _ask_groq(system, question))
+            if out:
+                return out
+        except Exception:
+            continue
+    return None

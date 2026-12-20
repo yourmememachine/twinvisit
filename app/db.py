@@ -327,6 +327,9 @@ _MIGRATIONS = {
     # delivery and due times can follow daylight saving in the
     # named zone; rows without one keep the offset behaviour.
     "capsules": {"tz_name": "TEXT"},
+    # Rolling summary of a long talk, so context survives hours
+    # or days without resending the whole transcript.
+    "chat_sessions": {"summary": "TEXT", "summary_upto": "INTEGER NOT NULL DEFAULT 0"},
     "checkins": {"tz_name": "TEXT"},
     # Canonical (low, high) pair columns; backfilled in init_db
     # and then covered by a unique index, so a pair of accounts
