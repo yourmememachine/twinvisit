@@ -126,7 +126,8 @@ def synth(text: str, lang: str, sample_path: str, out_path: str) -> dict:
         _src_se[base] = converter().extract_se([tmp])
     converter().convert(
         audio_src_path=tmp, src_se=_src_se[base],
-        tgt_se=target_se(sample_path), output_path=out_path, tau=0.3)
+        tgt_se=target_se(sample_path), output_path=out_path,
+        tau=float(os.environ.get("TWINVISIT_CLONE_TAU", "0.4")))
     os.unlink(tmp)
     import soundfile as sf
     info = sf.info(out_path)

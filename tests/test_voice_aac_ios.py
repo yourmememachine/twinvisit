@@ -45,12 +45,12 @@ def test_voice_audio_mime_and_ui():
     assert '".m4a": "audio/mp4"' in main
     html = (ROOT / "static/index.html").read_text()
     assert 'id="chat-test-sound"' in html and "Test sound" in html
-    assert 'id="chat-diag"' in html and "v=22" in html
+    assert 'id="chat-diag"' in html and "v=23" in html
     js = (ROOT / "static/app.js").read_text()
     assert "setDiag" in js and "play error:" in js
     assert "/test-tone.m4a" in js
     assert (ROOT / "static/test-tone.m4a").stat().st_size > 1000
-    assert "aac-44k-v1" in (ROOT / "app/voice.py").read_text()
+    assert "aac-44k-v3-loudnorm" in (ROOT / "app/voice.py").read_text()
 
 
 def test_webaudio_decode_playback_path():

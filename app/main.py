@@ -2795,6 +2795,34 @@ def _store_voice_sample(clone: dict, user: dict, client_key: str, data: bytes, s
     return row, first_activation
 
 
+def _sample_voiced_ratio(data: bytes):
+    """Fraction of 100ms frames with real speech energy, decoded
+    via ffmpeg. None when undecodable (sniffing already judged
+    the container; quality gate only rejects proven silence)."""
+    import array as _array
+    import math as _math
+    import subprocess as _sp
+    try:
+        proc = _sp.run(
+            ["ffmpeg", "-v", "error", "-i", "pipe:0", "-ac", "1",
+             "-ar", "16000", "-f", "s16le", "pipe:1"],
+            input=data, capture_output=True, timeout=20)
+    except Exception:
+        return None
+    if proc.returncode != 0 or len(proc.stdout) < 64000:  # <2s: too short to judge
+        return None
+    samples = _array.array("h")
+    samples.frombytes(proc.stdout[:len(proc.stdout) // 2 * 2])
+    frame = 1600  # 100ms at 16kHz
+    frames = voiced = 0
+    for i in range(0, len(samples) - frame, frame):
+        seg = samples[i:i + frame]
+        rms = _math.sqrt(sum(x * x for x in seg) / frame) / 32768
+        frames += 1
+        if rms > 0.02:
+            voiced += 1
+    return voiced / frames if frames else None
+
 @app.post("/api/clones/{clone_id}/voice-sample")
 async def upload_voice_sample(
     clone_id: int,
@@ -2847,6 +2875,13 @@ async def upload_voice_sample(
     if sniffed is None:
         raise HTTPException(status_code=422, detail="That recording is not recognisable audio")
     suffix, _media = sniffed
+    voiced = await run_in_threadpool(_sample_voiced_ratio, bytes(data))
+    if voiced is not None and voiced < 0.15:
+        raise HTTPException(
+            status_code=422,
+            detail="That recording is mostly silence. Record again "
+                   "reading the paragraph out loud, close to the mic, "
+                   "so your clone can learn your real voice.")
     if suffix == ".wav":
         duration = _wav_duration_seconds(bytes(data))
         if duration is None or duration < _MIN_WAV_SECONDS:

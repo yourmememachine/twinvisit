@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TwinVisit">
-<link rel="stylesheet" href="/style.css?v=22">
+<link rel="stylesheet" href="/style.css?v=23">
 <link rel="preload" as="image" href="/avatar/maya.webp">
 <link rel="preload" as="image" href="/avatar/clone.webp">
 </head>
@@ -225,6 +225,7 @@
         <span id="consent-timer" class="record-timer" aria-live="polite"></span>
       </div>
       <p id="record-prompt" class="phrase hidden" aria-live="polite"></p>
+      <p class="fine">Read this paragraph aloud during your 30 seconds, smiling and nodding as prompted: "Hello, it is really good to see you. I am listening to you, tell me everything. I am proud of you, today and always. That is a good one, you make me smile. It is okay, I am right here with you."</p>
       <p id="sample-status" class="fine center">One 30-second recording does it all — your consent, your voice, and your face for video calls with your twin. Read the phrase first, then follow the prompts. It stops by itself.</p>
       <audio id="sample-preview" controls class="hidden"></audio>
       <div id="consent-download"></div>
@@ -250,6 +251,7 @@
       <span class="stage-name" id="chat-stage-name">Your clone</span><span class="call-timer" id="chat-timer">00:00</span><span class="emo-label hidden" id="chat-emo"></span>
       <video id="chat-camera" class="chat-camera hidden" autoplay playsinline muted></video>
       <video id="chat-clone-video" class="chat-clone-video hidden" autoplay loop muted playsinline></video>
+      <canvas id="chat-clone-canvas" class="chat-clone-canvas hidden" aria-hidden="true"></canvas>
       <div class="talk-avatar" data-character="clone" id="chat-avatar" aria-hidden="true"><img class="face face-base" src="/avatar/clone.webp" alt="" draggable="false"><img class="face face-smile" src="/avatar/clone-smile.webp" alt="" draggable="false"><img class="face face-talk" src="/avatar/clone-talk.webp" alt="" draggable="false"><img class="face face-laugh" src="/avatar/clone-laugh.webp" alt="" draggable="false"><img class="face face-concern" src="/avatar/clone-concern.webp" alt="" draggable="false"><img class="face face-blink" src="/avatar/clone-blink.webp" alt="" draggable="false"></div>
       <div class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></div>
       <p id="chat-caption" class="talk-caption">Hi. It's nice to see you.</p>
@@ -772,6 +774,6 @@
 </nav>
 
 <script src="/vendor/mediapipe-pose/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk"></script>
-<script src="/app.js?v=22"></script>
+<script src="/app.js?v=23"></script>
 </body>
 </html>

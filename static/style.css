@@ -908,3 +908,10 @@ body.kb-open #bottom-nav{display:none !important}
 body.clone-fullscreen #chat-diag { bottom:calc(252px + var(--safe-bottom, 0px)); }
 body.clone-fullscreen #chat-test-sound { position:fixed; left:16px; right:16px; z-index:10; width:auto;
   bottom:calc(132px + var(--safe-bottom, 0px)); margin-top:0; }
+
+/* Blink pulse + expression-bank face life */
+#chat-stage.blink #chat-clone-video { transform: scaleY(0.985); }
+#chat-clone-video { transition: transform 120ms ease; }
+
+.chat-clone-canvas{position:absolute;inset:0;width:100%;height:100%;border-radius:inherit}
+body.clone-fullscreen .chat-clone-canvas{position:fixed;inset:0;width:100vw;height:100dvh;border-radius:0;z-index:0}

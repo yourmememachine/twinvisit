@@ -111,7 +111,7 @@ def _provider_fingerprint(sample_path: str | None = None,
                  hashlib.sha256((ref_text or "").encode()).hexdigest()]
     else:
         parts = [which]
-    parts.append("aac-44k-v1")  # iPhone-safe delivery format
+    parts.append("aac-44k-v3-loudnorm")  # iPhone-safe delivery format
     return "\n".join(parts)
 
 
@@ -396,6 +396,7 @@ def _transcode_aac(wav_path: Path) -> Path:
     try:
         proc = subprocess.run(
             ["ffmpeg", "-y", "-v", "error", "-i", str(wav_path),
+             "-af", "loudnorm=I=-18:TP=-1.5:LRA=11",
              "-ar", "44100", "-ac", "1", "-c:a", "aac",
              "-b:a", "64k", "-movflags", "+faststart", str(tmp)],
             timeout=60, stdout=subprocess.DEVNULL,

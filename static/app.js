@@ -868,7 +868,8 @@ $("consent-rec-btn").addEventListener("click", async () => {
     if (oldPreviewUrl) URL.revokeObjectURL(oldPreviewUrl);
     preview.classList.remove("hidden");
     $("record-prompt").classList.add("hidden");
-    $("sample-status").textContent = "Recorded. Play it back, or record again — then tick each box below.";
+    $("sample-status").textContent = "Checking your recording…";
+    checkSampleQuality(state.sampleBlob);
     setConsentRecordingUi(false, "Record again");
     if (consentStream) { consentStream.getTracks().forEach((t) => t.stop()); consentStream = null; }
     $("consent-video").classList.add("hidden");
@@ -883,11 +884,11 @@ $("consent-rec-btn").addEventListener("click", async () => {
      give the twin natural voice and face — smiles, nods, warmth.
      Auto-stops at 35s; retake any time. */
   const prompts = [
-    "Now smile and say: Hello, it is really good to see you.",
-    "Nod slowly, and say: I am listening. Tell me everything.",
-    "Say warmly: I am proud of you. I always will be.",
-    "Laugh a little, then say: That is a good one.",
-    "Say gently: It is okay. I am right here with you.",
+    "Smile and read aloud: Hello, it is really good to see you. I have been waiting to talk with you.",
+    "Nod slowly and read: I am listening to you. Tell me everything, take your time, I am here.",
+    "Warmly read: I am proud of you, today and always. Whatever happens, we face it together.",
+    "Laugh a little, then read: That is a good one. You always know how to make me smile.",
+    "Gently read: It is okay. Breathe. I am right here with you, and I am not going anywhere.",
   ];
   const promptEl = $("record-prompt");
   promptEl.classList.remove("hidden");
@@ -956,6 +957,44 @@ $("create-finish").addEventListener("click", async () => {
     updateCreateFinish();
   }
 });
+
+/* Sample quality gate: a mostly-silent recording cannot teach
+   the clone a voice. Decode locally, measure voiced frames,
+   and ask for a re-record with a clear reason instead of
+   building a weak clone. */
+async function checkSampleQuality(blob) {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC || !blob) throw new Error("no-decode");
+    if (!audioCtx) audioCtx = new AC();
+    const buf = await audioCtx.decodeAudioData(await blob.arrayBuffer());
+    const ch = buf.getChannelData(0);
+    const frame = Math.floor(buf.sampleRate / 10);
+    let frames = 0, voiced = 0;
+    for (let i = 0; i + frame < ch.length; i += frame) {
+      let sum = 0;
+      for (let j = i; j < i + frame; j += 8) sum += ch[j] * ch[j];
+      const rms = Math.sqrt(sum / (frame / 8));
+      frames++;
+      if (rms > 0.02) voiced++;
+    }
+    const ratio = frames ? voiced / frames : 0;
+    if (buf.duration < 8 || ratio < 0.15) {
+      state.sampleBlob = null;
+      $("sample-status").textContent =
+        "That recording is mostly silence, so your clone cannot learn your voice from it. " +
+        "Record again reading the paragraph out loud, close to the mic.";
+      updateCreateFinish();
+      return;
+    }
+    $("sample-status").textContent =
+      "Good recording — your voice came through clearly. Play it back, or record again — then tick each box below.";
+  } catch (e) {
+    $("sample-status").textContent =
+      "Recorded. Play it back, or record again — then tick each box below.";
+  }
+  updateCreateFinish();
+}
 
 /* ---------- mirror ---------- */
 let pose = null, poseRunning = false, poseMisses = 0, poseHintShown = false;
@@ -1200,8 +1239,14 @@ function setDiag(msg) {
   const el = $("chat-diag");
   if (el) el.textContent = msg;
 }
+let streamSink = null; // WebAudio -> MediaStream -> <audio>
 function primeSpeech() {
   if (!voiceOn) return;
+  /* iOS: play-and-record session keeps media volume and ignores
+     the silent switch for call audio. */
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = "play-and-record";
+  } catch (e) { /* older iOS */ }
   /* WebAudio unlock: resume + one silent buffer inside the tap. */
   try {
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -1354,6 +1399,9 @@ function setEmotion(which, emo) {
   if (!stage) return;
   Object.keys(EMOTIONS).forEach((e) => stage.classList.remove("emo-" + e));
   if (emo !== "neutral") stage.classList.add("emo-" + emo);
+  if (which === "chat" && chatState.mode === "speaking") {
+    setExpression(EMOTION_EXPRESSION[emo] || "idle");
+  }
   const label = $(which + "-emo");
   if (label) {
     label.textContent = EMOTIONS[emo].label;
@@ -1675,7 +1723,29 @@ async function playCloneAudio(bytes) {
       const analyser = audioCtx.createAnalyser();
       analyser.fftSize = 512;
       source.connect(analyser);
-      analyser.connect(audioCtx.destination);
+      /* Key iOS route: WebAudio -> MediaStreamDestination ->
+         hidden <audio> element. Media-element playback uses
+         media volume and ignores the silent switch, unlike
+         direct WebAudio destination output on iPhone. */
+      let routed = false;
+      try {
+        if (audioCtx.createMediaStreamDestination) {
+          if (!streamSink) {
+            const dest = audioCtx.createMediaStreamDestination();
+            const el = new Audio();
+            el.playsInline = true;
+            el.muted = false;
+            el.volume = 1;
+            el.srcObject = dest.stream;
+            streamSink = { dest, el };
+          }
+          analyser.connect(streamSink.dest);
+          const p = streamSink.el.play();
+          if (p && p.catch) p.catch(() => {});
+          routed = true;
+        }
+      } catch (e) { routed = false; }
+      if (!routed) analyser.connect(audioCtx.destination);
       chatState.cloneSource = source;
       chatState.cloneAudioResolve = resolve;
       source.onended = () => {
@@ -1819,6 +1889,11 @@ function setChatMode(mode, statusText) {
     speaking: "Speaking…",
   };
   $("chat-status").textContent = statusText || labels[mode] || labels.idle;
+  if (mode === "listening") setExpression("listen");
+  else if (mode === "thinking") setExpression("idle");
+  else if (mode === "speaking") {
+    setExpression(EMOTION_EXPRESSION[currentEmotion.chat] || "idle");
+  } else setExpression("idle");
 }
 
 /* Keep the newest message visible inside its own scroll region,
@@ -1892,6 +1967,9 @@ function clearCloneVideo() {
     video.removeAttribute("src");
     try { video.load(); } catch (e) { /* nothing loaded */ }
     video.classList.add("hidden");
+    video.style.visibility = "";
+    const canvas = $("chat-clone-canvas");
+    if (canvas) canvas.classList.add("hidden");
   }
   if (cloneVideoUrl) URL.revokeObjectURL(cloneVideoUrl);
   cloneVideoUrl = null;
@@ -1912,6 +1990,7 @@ async function loadCloneVideo() {
     $("chat-avatar").classList.add("hidden");
     document.body.classList.add("clone-fullscreen");
     video.play().catch(() => {});
+    startPortraitRenderer();
     return;
   }
   // A different clone is selected: never keep showing the last one.
@@ -1943,11 +2022,120 @@ async function loadCloneVideo() {
        video call: controls/caption/watermark overlay it. */
     document.body.classList.add("clone-fullscreen");
     video.play().catch(() => {});
+    startPortraitRenderer();
   } catch (e) {
     if (seq !== cloneVideoSeq) return; // a stale failure hides nothing
     document.body.classList.remove("clone-fullscreen");
     video.classList.add("hidden"); $("chat-avatar").classList.remove("hidden"); /* avatar stays */
   }
+}
+
+/* Expression bank from the enrollment video: the guided
+   recording captures idle / smile / listen-nod / warm / laugh /
+   gentle in known windows. The call switches segments by state
+   and emotion, looping inside the window — alive
+   face from the owner's own recording, no render wait. Blink
+   is a periodic eyelid pulse on the stage. */
+const EXPRESSION_BANK = {
+  idle: [0, 8], smile: [8, 13], listen: [13, 18],
+  warm: [18, 23], laugh: [23, 28], gentle: [28, 35],
+};
+const EMOTION_EXPRESSION = {
+  happy: "smile", playful: "laugh", warm: "warm",
+  concerned: "gentle", sad: "gentle", thoughtful: "listen",
+  neutral: "idle",
+};
+let currentExpression = "idle";
+function setExpression(name) {
+  const video = $("chat-clone-video");
+  if (!video || video.classList.contains("hidden")) return;
+  if (!EXPRESSION_BANK[name]) name = "idle";
+  currentExpression = name;
+  const dur = video.duration;
+  if (!dur || !isFinite(dur)) return;
+  const scale = dur / 35;
+  const [a, b] = EXPRESSION_BANK[name];
+  const start = a * scale, end = Math.min(dur - 0.05, b * scale);
+  if (video.currentTime < start || video.currentTime >= end) {
+    try { video.currentTime = start; } catch (e) { /* not seekable yet */ }
+  }
+  video.dataset.exprStart = String(start);
+  video.dataset.exprEnd = String(end);
+  video.play().catch(() => {});
+}
+document.addEventListener("DOMContentLoaded", () => {
+  const video = $("chat-clone-video");
+  if (video) video.addEventListener("timeupdate", () => {
+    const end = parseFloat(video.dataset.exprEnd || "0");
+    const start = parseFloat(video.dataset.exprStart || "0");
+    if (end && video.currentTime >= end) {
+      try { video.currentTime = start; } catch (e) { /* ignore */ }
+    }
+  });
+  setInterval(() => {
+    const stage = $("chat-stage");
+    if (!stage || $("view-chat").classList.contains("hidden")) return;
+    stage.classList.add("blink");
+    setTimeout(() => stage.classList.remove("blink"), 160);
+  }, 3400);
+});
+
+/* Canvas portrait renderer: draws the owner's expression-bank
+   video with a subtle mouth-region warp driven by the clone
+   audio level (viseme openness), head sway and blink — his real
+   face talking, no artificial ellipse mouth. Falls back to the
+   plain video element if canvas drawing fails. */
+let portraitRaf = null;
+function startPortraitRenderer() {
+  const video = $("chat-clone-video");
+  const canvas = $("chat-clone-canvas");
+  if (!video || !canvas || portraitRaf) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const draw = () => {
+    portraitRaf = requestAnimationFrame(draw);
+    if (video.classList.contains("hidden") || video.readyState < 2) {
+      canvas.classList.add("hidden");
+      return;
+    }
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (!w || !h) return;
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w; canvas.height = h;
+    }
+    const vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw || !vh) return;
+    /* cover-fit source crop */
+    const scale = Math.max(w / vw, h / vh);
+    const sw = w / scale, sh = h / scale;
+    const sx = (vw - sw) / 2, sy = (vh - sh) / 2;
+    const level = parseFloat(
+      getComputedStyle(document.documentElement)
+        .getPropertyValue("--mouth-level")) || 0;
+    const sway = Math.sin(performance.now() / 1600) * 2;
+    const blink = $("chat-stage").classList.contains("blink") ? 0.985 : 1;
+    try {
+      ctx.save();
+      ctx.translate(sway, 0);
+      ctx.scale(1, blink);
+      /* upper face (eyes/brows) unwarped */
+      const split = 0.62;
+      ctx.drawImage(video, sx, sy, sw, sh * split,
+        0, 0, w, h * split);
+      /* mouth/jaw region: gentle vertical stretch with voice
+         level so lips part as he speaks */
+      const stretch = 1 + level * 0.06;
+      ctx.drawImage(video, sx, sy + sh * split, sw, sh * (1 - split),
+        0, h * split, w, h * (1 - split) * stretch);
+      ctx.restore();
+      canvas.classList.remove("hidden");
+      video.style.visibility = "hidden";
+    } catch (e) {
+      canvas.classList.add("hidden");
+      video.style.visibility = "";
+    }
+  };
+  draw();
 }
 
 /* Returns the cloned audio bytes (ArrayBuffer for WebAudio
@@ -1991,10 +2179,20 @@ async function speakSentenceCloned(sentence, clone, token, language, prefetched)
   if (!clone.has_voice_sample) return false;
   setChatMode("speaking");
   let bytes = null;
+  /* Filler in his own voice if generation takes over 1.3s, so
+     the call never sits in dead silence (cached server-side). */
+  const fillerTimer = setTimeout(async () => {
+    if (stale()) return;
+    try {
+      const filler = await fetchClonedSentence("Hmm.", clone, language);
+      if (filler && !stale() && !bytes) await playCloneAudio(filler);
+    } catch (e) { /* filler is optional */ }
+  }, 1300);
   try {
     bytes = prefetched ? await prefetched
       : await fetchClonedSentence(sentence, clone, language);
   } catch (e) { bytes = null; }
+  clearTimeout(fillerTimer);
   if (stale()) return true;
   if (!bytes) return false; // caller falls back, clearly labelled
   const video = $("chat-clone-video");

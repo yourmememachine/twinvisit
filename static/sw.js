@@ -3,12 +3,12 @@
    the installed app opens instantly and offline-of-network still
    shows its face. It never caches /api/ or any account data —
    those requests always go to the network, untouched. */
-const SHELL_CACHE = "twinvisit-shell-v22";
+const SHELL_CACHE = "twinvisit-shell-v23";
 const SHELL_FILES = [
   "/",
   "/index.html",
-  "/style.css?v=22",
-  "/app.js?v=22",
+  "/style.css?v=23",
+  "/app.js?v=23",
   "/test-tone.m4a",
   "/logo.webp",
   "/avatar/maya.webp",
