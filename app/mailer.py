@@ -38,11 +38,14 @@ A code is NEVER returned in an API response, an error message, or
 any frontend state, in any mode — it only ever travels by email
 (or, in log mode, into the server's own log).
 """
+import base64
 import json
 import logging
 import os
 import smtplib
+import socket
 import ssl
+import urllib.parse
 import urllib.request
 from email.message import EmailMessage
 from email.utils import parseaddr
@@ -110,13 +113,80 @@ def _notice_message(to_email: str, subject: str, body: str) -> EmailMessage:
     return msg
 
 
+def _proxy_url() -> str:
+    return (os.environ.get("https_proxy")
+            or os.environ.get("HTTPS_PROXY") or "").strip()
+
+
+def _connect_via_proxy(proxy_url: str, host: str, port: int,
+                       timeout: float) -> socket.socket:
+    """HTTP CONNECT tunnel through the egress proxy to host:port.
+
+    Some hosts block direct outbound TCP (SMTP included) but allow
+    the configured HTTPS proxy; CONNECT gives a plain socket to
+    the SMTP server, over which STARTTLS then runs as usual.
+    Proxy credentials come from the URL userinfo and are never
+    logged."""
+    parsed = urllib.parse.urlparse(
+        proxy_url if "://" in proxy_url else f"http://{proxy_url}")
+    if not parsed.hostname:
+        raise MailDeliveryError("Email could not be sent")
+    sock = socket.create_connection(
+        (parsed.hostname, parsed.port or 3128), timeout=timeout)
+    try:
+        lines = [f"CONNECT {host}:{port} HTTP/1.1",
+                 f"Host: {host}:{port}"]
+        if parsed.username:
+            creds = urllib.parse.unquote(parsed.username)
+            if parsed.password:
+                creds += ":" + urllib.parse.unquote(parsed.password)
+            token = base64.b64encode(creds.encode()).decode()
+            lines.append(f"Proxy-Authorization: Basic {token}")
+        sock.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
+        response = b""
+        while b"\r\n\r\n" not in response:
+            chunk = sock.recv(4096)
+            if not chunk:
+                raise MailDeliveryError("Email could not be sent")
+            response += chunk
+            if len(response) > 65536:
+                raise MailDeliveryError("Email could not be sent")
+        status = response.split(b"\r\n", 1)[0]
+        if b" 200" not in status:
+            raise MailDeliveryError("Email could not be sent")
+    except Exception:
+        sock.close()
+        raise
+    return sock
+
+
+class _ProxiedSMTP(smtplib.SMTP):
+    """SMTP whose socket is a CONNECT tunnel via the egress proxy."""
+
+    def __init__(self, proxy_url: str, host: str, port: int,
+                 timeout: float):
+        self._proxy_url = proxy_url
+        super().__init__(host, port, timeout=timeout)
+
+    def _get_socket(self, host, port, timeout):
+        return _connect_via_proxy(self._proxy_url, host, port, timeout)
+
+
 def _send_smtp_message(msg: EmailMessage) -> None:
     host = os.environ["SMTP_HOST"]
-    port = int(os.environ.get("SMTP_PORT", "587"))
     user = os.environ.get("SMTP_USER", "")
     password = os.environ.get("SMTP_PASSWORD", "")
     try:
-        with smtplib.SMTP(host, port, timeout=15) as smtp:
+        # Parsed and range-checked inside the try: a malformed
+        # SMTP_PORT is a delivery failure (MailDeliveryError the
+        # caller handles), never a bare ValueError 500.
+        port = int(os.environ.get("SMTP_PORT", "587"))
+        if not 1 <= port <= 65535:
+            raise ValueError(f"SMTP_PORT out of range: {port}")
+        proxy = _proxy_url()
+        smtp_cls = (lambda h, p, timeout: _ProxiedSMTP(proxy, h, p, timeout)
+                    ) if proxy else smtplib.SMTP
+        with smtp_cls(host, port, timeout=15) as smtp:
             smtp.starttls(context=ssl.create_default_context())
             if user:
                 smtp.login(user, password)
