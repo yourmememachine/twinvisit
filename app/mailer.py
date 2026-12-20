@@ -4,10 +4,13 @@ The same channels also carry plain security notices (send_notice):
 no code, best-effort, never allowed to fail the action they
 report. Codes follow the stricter rules below.
 
-Modes, chosen by environment — no paid service, no third-party
-account, nothing but the standard library:
+Modes, chosen by environment:
 
-- SMTP mode (the production path): when SMTP_HOST is set, codes are
+- API mode (the production path on hosts where outbound SMTP is
+  blocked): when BREVO_API_KEY is set, codes are sent over HTTPS
+  via Brevo's transactional email API, with the sender taken from
+  SMTP_FROM.
+- SMTP mode: when SMTP_HOST is set, codes are
   sent with smtplib over TLS using SMTP_HOST / SMTP_PORT /
   SMTP_USER / SMTP_PASSWORD / SMTP_FROM. At launch the owner points
   these at any mailbox they control (see DEPLOY.md).
@@ -24,7 +27,7 @@ account, nothing but the standard library:
 
 A fourth mode, "capture", exists only for the test suite: codes are
 appended to the in-process `outbox` list instead of being sent.
-Select a mode explicitly with TWINVISIT_MAIL_MODE=smtp|log|capture.
+Select a mode explicitly with TWINVISIT_MAIL_MODE=api|smtp|log|capture.
 Capture is honoured ONLY when TWINVISIT_ALLOW_CAPTURE=1 is also
 set (the test suite sets it): capture parks live codes in process
 memory, so the mode name alone must never be enough to switch a
@@ -35,11 +38,14 @@ A code is NEVER returned in an API response, an error message, or
 any frontend state, in any mode — it only ever travels by email
 (or, in log mode, into the server's own log).
 """
+import json
 import logging
 import os
 import smtplib
 import ssl
+import urllib.request
 from email.message import EmailMessage
+from email.utils import parseaddr
 
 _log = logging.getLogger("twinvisit")
 
@@ -59,8 +65,10 @@ def mode() -> str:
         # fall through to the unconfigured failure below rather
         # than parking live codes in memory in a normal run.
         return "unconfigured"
-    if forced in ("smtp", "log", "capture"):
+    if forced in ("api", "smtp", "log", "capture"):
         return forced
+    if os.environ.get("BREVO_API_KEY"):
+        return "api"
     if os.environ.get("SMTP_HOST"):
         return "smtp"
     # Nothing configured and nothing explicitly chosen: there is no
@@ -122,11 +130,60 @@ def _send_smtp(to_email: str, code: str, purpose: str) -> None:
     _send_smtp_message(_message(to_email, code, purpose))
 
 
+_BREVO_API_URL = "https://api.brevo.com/v3/smtp/email"
+
+
+def _sender() -> dict:
+    name, email = parseaddr(
+        os.environ.get("SMTP_FROM", "TwinVisit <no-reply@localhost>"))
+    if not email:
+        email = "no-reply@localhost"
+    return {"name": name or "TwinVisit", "email": email}
+
+
+def _send_api_message(msg: EmailMessage) -> None:
+    """Send via Brevo's HTTPS API (for hosts where outbound SMTP
+    is blocked). The API key travels only in the request header;
+    failures log the exception type only — never the key, the
+    payload, or the code."""
+    payload = {
+        "sender": _sender(),
+        "to": [{"email": msg["To"]}],
+        "subject": msg["Subject"],
+        "textContent": msg.get_content(),
+    }
+    request = urllib.request.Request(
+        _BREVO_API_URL,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "api-key": os.environ.get("BREVO_API_KEY", ""),
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            if not 200 <= response.status < 300:
+                raise MailDeliveryError("Email could not be sent")
+    except MailDeliveryError:
+        _log.error("Email delivery to %s failed: non-2xx API response",
+                   msg["To"])
+        raise
+    except Exception as exc:
+        _log.error("Email delivery to %s failed: %s",
+                   msg["To"], type(exc).__name__)
+        raise MailDeliveryError("Email could not be sent") from exc
+
+
 def send_code(to_email: str, code: str, purpose: str) -> None:
     """Deliver a one-time code. `purpose` is "signup" or "reset"."""
     current = mode()
     if current == "capture":
         outbox.append({"to": to_email, "code": code, "purpose": purpose})
+        return
+    if current == "api":
+        _send_api_message(_message(to_email, code, purpose))
         return
     if current == "smtp":
         _send_smtp(to_email, code, purpose)
@@ -135,9 +192,9 @@ def send_code(to_email: str, code: str, purpose: str) -> None:
         # Fail loudly: the operator must choose SMTP or explicit
         # log mode. The code itself is never logged on this path.
         _log.error(
-            "Email delivery is not configured: set SMTP_HOST for real "
-            "delivery, or TWINVISIT_MAIL_MODE=log for a local test copy. "
-            "A code for %s was NOT sent.", to_email,
+            "Email delivery is not configured: set BREVO_API_KEY or "
+            "SMTP_HOST for real delivery, or TWINVISIT_MAIL_MODE=log "
+            "for a local test copy. A code for %s was NOT sent.", to_email,
         )
         raise MailDeliveryError("Email delivery is not configured")
     # Log mode (explicitly selected only): clearly marked single
@@ -168,9 +225,12 @@ def send_notice(to_email: str, subject: str, body: str) -> bool:
              "subject": subject, "body": body}
         )
         return True
-    if current == "smtp":
+    if current in ("api", "smtp"):
         try:
-            _send_smtp_message(_notice_message(to_email, subject, body))
+            if current == "api":
+                _send_api_message(_notice_message(to_email, subject, body))
+            else:
+                _send_smtp_message(_notice_message(to_email, subject, body))
             return True
         except Exception:
             _log.error("Security notice to %s could not be delivered", to_email)
