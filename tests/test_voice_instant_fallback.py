@@ -11,7 +11,7 @@ def test_f5_local_falls_back_instantly():
     # Instant return happens BEFORE the 2.5s instant window loop.
     assert fn.index('job.provider === "f5-local"') < fn.index("const deadline")
     assert "pollClonedVoiceNote(clone, job.key, token)" in fn
-    assert "Hear it in my voice when ready" in fn
+    assert "setChatMode(\"speaking\")" in fn
 
 
 def test_ios_unlock_robust():
@@ -33,7 +33,7 @@ def test_watchdog_retries_once_before_hear_button():
 
 def test_status_line_never_silent():
     assert 'speaking: "Speaking…"' in APP_JS
-    assert "Your cloned voice is preparing" in APP_JS
+    assert "Your cloned voice is preparing" not in APP_JS  # status must not stick on preparing
     assert "Your cloned voice is ready — tap Hear it in my voice" in APP_JS
     assert "hear-ready" in APP_JS
 

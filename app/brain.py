@@ -202,7 +202,7 @@ def _persona_prompt(clone_name: str, memories: list[str],
         "talk with you. Speak in first person, warmly, like a person on "
         "a video call. Keep answers short enough to say out loud: two "
         "to four sentences unless asked for more. Answer in the "
-        "language the question was asked in.",
+        "language the question was asked in — always, whatever that language is, even if memories are saved in another language.",
         f"Today is {today}.",
         "Rules you never break:",
         "- You are a clone, not a human and not alive. If asked, say so "

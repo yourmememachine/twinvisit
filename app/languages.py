@@ -47,3 +47,48 @@ DEFAULT_LANGUAGE = "en-US"
 
 def is_allowed(code) -> bool:
     return isinstance(code, str) and code in ALLOWED_LANGUAGES
+
+import re as _re
+
+_SCRIPTS = [
+    ("hi-IN", "\u0900-\u097F"), ("te-IN", "\u0C00-\u0C7F"),
+    ("ta-IN", "\u0B80-\u0BFF"), ("pa-IN", "\u0A00-\u0A7F"),
+    ("gu-IN", "\u0A80-\u0AFF"), ("kn-IN", "\u0C80-\u0CFF"),
+    ("ml-IN", "\u0D00-\u0D7F"), ("bn-IN", "\u0980-\u09FF"),
+    ("ur-PK", "\u0600-\u06FF"), ("ru-RU", "\u0400-\u04FF"),
+    ("zh-CN", "\u4E00-\u9FFF"), ("ja-JP", "\u3040-\u30FF"),
+    ("ko-KR", "\uAC00-\uD7AF"), ("th-TH", "\u0E00-\u0E7F"),
+    ("he-IL", "\u0590-\u05FF"), ("el-GR", "\u0370-\u03FF"),
+]
+_LATIN_HINTS = {
+    "es-ES": "hola gracias qué cómo estás quiero dónde cuándo por favor buenos días".split(),
+    "fr-FR": "bonjour merci comment allez vous je tu où quand s'il vous plaît".split(),
+    "de-DE": "hallo danke wie geht es ich und wo wann bitte guten".split(),
+    "it-IT": "ciao grazie come stai io dove quando per favore buongiorno".split(),
+    "pt-PT": "olá obrigado como você onde quando por favor bom dia".split(),
+    "nl-NL": "hallo dank je hoe gaat het ik waar wanneer alsjeblieft".split(),
+    "tr-TR": "merhaba teşekkür nasılsın ben nerede ne zaman lütfen".split(),
+    "id-ID": "halo terima kasih apa kabar saya di mana kapan tolong".split(),
+    "hi-IN": "namaste kaise ho aap mera mujhe kya hai dhanyavaad".split(),
+    "te-IN": "namaskaram ela unnaru meeru naaku enti dhanyavaadaalu".split(),
+}
+
+def detect(text):
+    """Best-effort BCP-47 tag for any language, not only the picker
+    allowlist: script first, then Latin word hints."""
+    if not text:
+        return DEFAULT_LANGUAGE
+    best, best_n = None, 0
+    for code, rng in _SCRIPTS:
+        n = len(_re.findall(f"[{rng}]", text))
+        if n > best_n:
+            best, best_n = code, n
+    if best and best_n >= 2:
+        return best
+    words = set(_re.findall(r"[^\W\d_]+", text.lower(), flags=_re.UNICODE))
+    best, best_n = None, 0
+    for code, hints in _LATIN_HINTS.items():
+        n = sum(1 for h in hints if h in words)
+        if n > best_n:
+            best, best_n = code, n
+    return best if best_n >= 1 else DEFAULT_LANGUAGE

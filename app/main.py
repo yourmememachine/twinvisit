@@ -3822,10 +3822,20 @@ def _chat_smalltalk(question: str, clone_name: str) -> str | None:
     return None
 
 
+_FALLBACK_I18N = {
+    "hi-IN": "यह अच्छा सवाल है। मैंने अभी इसका जवाब नहीं बचाया है, इसलिए मैं कुछ बनाकर नहीं कहूँगा। इसे मेरी यादों में जोड़ दीजिए, फिर मैं याद रखूँगा।",
+    "te-IN": "అది మంచి ప్రశ్న. దీనికి సమాధానం నేను ఇంకా దాచుకోలేదు, కాబట్టి ఊహించి చెప్పను. నా జ్ఞాపకాల్లో చేర్చండి, అప్పుడు గుర్తుంచుకుంటాను.",
+    "es-ES": "Es una buena pregunta. Todavía no guardé una respuesta para eso, así que no voy a inventarla. Añádela a mis recuerdos y la recordaré.",
+    "fr-FR": "C'est une bonne question. Je n'ai pas encore enregistré de réponse à cela, alors je ne vais pas l'inventer. Ajoutez-la à mes souvenirs et je m'en souviendrai.",
+}
+
 def _chat_warm_fallback(question: str, clone_name: str) -> str:
     """Honest miss, said warmly: acknowledge the question, admit
     nothing is saved, never invent an answer."""
     name = clone_name.strip() or "your clone"
+    local = _FALLBACK_I18N.get(languages.detect(question))
+    if local:
+        return local
     variants = (
         "That's a good question. I haven't saved an answer for that yet, "
         "so I won't make one up. Add it to my memories and ask me again — "
@@ -3945,7 +3955,7 @@ def chat_with_clone(
         else:
             answer = smalltalk or _chat_warm_fallback(body.question, clone["name"])
             source = "fallback"
-        language = languages.DEFAULT_LANGUAGE
+        language = languages.detect(body.question)
         matched, memory_id = False, None
     conn = db.connect()
     try:

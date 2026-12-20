@@ -61,13 +61,17 @@ async function api(path, options = {}) {
     body = JSON.stringify(body);
   }
   let res;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), options.timeout || 45000);
   try {
-    res = await fetch(path, { method: options.method || "GET", headers, body });
+    res = await fetch(path, { method: options.method || "GET", headers, body, signal: ctrl.signal });
   } catch (e) {
+    if (e && e.name === "AbortError")
+      throw new Error("That took too long and was stopped. Nothing was lost — please try again.");
     // A network failure is not the user's fault and never shows
     // technical words: say what happened and what to do.
     throw new Error("We couldn't reach TwinVisit just now. Check your connection and try again.");
-  }
+  } finally { clearTimeout(timer); }
   if (!res.ok) {
     let msg = "";
     try { msg = (await res.json()).detail || ""; } catch (e) { /* no detail sent */ }
@@ -174,6 +178,7 @@ function greetAvatar(id) {
 }
 
 function show(view) {
+  if (view === "talk") view = "chat"; // declutter: Talk means the video call
   ["auth", "demo", "home", "create", "chat", "mirror", "talk", "clones", "privacy", "connections", "settings", "live"].forEach((v) => {
     $("view-" + v).classList.toggle("hidden", v !== view);
   });
@@ -1839,8 +1844,7 @@ async function speakSentenceCloned(sentence, clone, token) {
      appears when it is ready. */
   if (job.provider === "f5-local" && job.status !== "ready") {
     pollClonedVoiceNote(clone, job.key, token);
-    setChatMode("speaking",
-      "Speaking… your cloned voice is preparing — tap Hear it in my voice when ready");
+    setChatMode("speaking");
     return false;
   }
   const deadline = Date.now() + 2500;
@@ -1952,9 +1956,7 @@ async function chatSpeakReply(answer, clone, language, startedAt) {
     await chatSleep(140); // a breath between sentences
   }
   if (token === chatState.speakToken) {
-    setChatMode("idle", chatState.clonedNotePending
-      ? "Your cloned voice is preparing — tap Hear it in my voice when ready"
-      : "Here with you");
+    setChatMode("idle");
   }
 }
 
@@ -2020,6 +2022,7 @@ async function chatSend(textOverride) {
     });
     chatState.sessionId = res.session_id;
     try { localStorage.setItem("twinvisit-talk-" + clone.id, String(res.session_id)); } catch (e) {}
+    chatState.lang = res.language || chatState.lang;
     await chatSpeakReply(res.answer, clone, res.language, startedAt);
     renderPastTalks();
   } catch (e) {
@@ -2182,7 +2185,7 @@ if (SpeechRec) {
     if (chatState.recognition) { chatState.recognition.stop(); return; }
     const rec = new SpeechRec();
     chatState.recognition = rec;
-    rec.lang = navigator.language || "en-US";
+    rec.lang = chatState.lang || navigator.language || "en-US";
     rec.interimResults = true;
     $("chat-mic").textContent = "●";
     setChatMode("listening");
@@ -2202,7 +2205,12 @@ if (SpeechRec) {
       if (chatState.mode === "listening") setChatMode("idle");
     };
     rec.onend = done;
-    rec.onerror = done;
+    rec.onerror = (ev) => { done();
+      if (ev && ev.error !== "aborted") {
+        setChatMode("idle", "Mic didn't catch that — type instead, or tap the mic again");
+        toast("Mic didn't catch that — type instead, or tap the mic again");
+        $("chat-text").focus();
+      } };
     try { rec.start(); } catch (e) { done(); }
   });
 }
@@ -2406,7 +2414,7 @@ if (SpeechRec) {
     if (demoState.recognition) { demoState.recognition.stop(); return; }
     const rec = new SpeechRec();
     demoState.recognition = rec;
-    rec.lang = navigator.language || "en-US";
+    rec.lang = chatState.lang || navigator.language || "en-US";
     rec.interimResults = true;
     $("demo-mic").textContent = "●";
     setDemoMode("listening");
@@ -2426,7 +2434,12 @@ if (SpeechRec) {
       if (demoState.mode === "listening") setDemoMode("idle");
     };
     rec.onend = done;
-    rec.onerror = done;
+    rec.onerror = (ev) => { done();
+      if (ev && ev.error !== "aborted") {
+        setChatMode("idle", "Mic didn't catch that — type instead, or tap the mic again");
+        toast("Mic didn't catch that — type instead, or tap the mic again");
+        $("chat-text").focus();
+      } };
     try { rec.start(); } catch (e) { done(); }
   });
 }
@@ -2945,10 +2958,10 @@ function speakOneSegment(text, clone, lang, tuning, hooks) {
       utter.rate = Math.min(2, Math.max(0.5, (clone ? clone.speed : 1) * (t.rate || 1)));
       if (hooks && hooks.onBoundary) utter.onboundary = hooks.onBoundary;
       utter.onstart = () => {
-        started = true; speechPrimed = true;
+        started = true; speechPrimed = true; window.__realSpeaking = true;
         if (hooks && hooks.onStarted) hooks.onStarted();
       };
-      utter.onend = settle;
+      utter.onend = () => { window.__realSpeaking = false; settle(); };
       utter.onerror = (ev) => {
         if (!started && !retried) { retry(); return; }
         if (!started && hooks && hooks.onBlocked &&
@@ -2989,9 +3002,8 @@ async function speakCloneLine(text, clone, lang, tuning, hooks) {
   if (!("speechSynthesis" in window) || !voiceOn) return;
   const segments = splitSegments(text);
   if (lang && segments.length === 1) segments[0].language = lang;
-  if (speechSynthesis.speaking || speechSynthesis.pending) {
+  if (window.__realSpeaking) {
     speechSynthesis.cancel();
-    /* iOS drops an utterance spoken in the same tick as cancel(). */
     await new Promise((resolve) => setTimeout(resolve, 90));
   }
   document.querySelectorAll(".clone-speaking").forEach((el) => el.classList.add("speaking"));

@@ -866,3 +866,14 @@ body.clone-fullscreen #view-chat .chat-input-row {
   bottom: calc(10px + var(--safe-bottom, 0px)); margin: 0;
 }
 body.clone-fullscreen header, body.clone-fullscreen .app-header { display: none !important; }
+
+/* Declutter (owner order): core = video-call twin, record, circle basics.
+   Secondary/confusing controls removed from UI (APIs kept). */
+#view-home [data-go="talk"], #chat-starters, #chat-new, #chat-past-card,
+#view-chat .chat-scroll .fine, #shared-load, #inbox-load,
+#room-owner-tools, #live-room div:has(> #showtell-send), #view-live details:has(#ci-text), #conn-mode-room, label:has(#conn-mode-room),
+#mood-row, #reaction-row,
+label:has(#detail-look), label:has(#detail-pitch), label:has(#detail-speed) { display: none !important; }
+/* Status/watermark no overlap, no clipping */
+body.clone-fullscreen #chat-status { left: 16px; right: auto; max-width: 62vw; white-space: normal; text-align: left; }
+body.clone-fullscreen #chat-caption { max-height: 96px; overflow: hidden; }
