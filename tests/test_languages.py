@@ -1,4 +1,4 @@
-"""Multilingual Talk tests for Chayano.
+"""Multilingual Talk tests for TwinVisit.
 
 The owner's order: "it should talk any language." These tests pin:
 

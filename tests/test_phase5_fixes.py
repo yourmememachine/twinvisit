@@ -240,7 +240,7 @@ def test_reset_completion_emails_a_notice(client):
     code = _code_for("a@example.com", "reset")
     assert _verify_reset(client, code).status_code == 200
     subjects = [n["subject"] for n in _notices_for("a@example.com")]
-    assert "Your Chayano password was reset" in subjects
+    assert "Your TwinVisit password was reset" in subjects
 
 
 def test_account_deletion_clears_reset_events(client):

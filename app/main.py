@@ -1,4 +1,4 @@
-"""Chayano server.
+"""TwinVisit server.
 
 Storage-minimal by design:
 - Mirror and Talk recordings are made in the browser and stay on the
@@ -174,10 +174,10 @@ def _safe_export_name(clone_id: int) -> str:
     return f"clone-{int(clone_id)}-talks.txt"
 
 
-_log = logging.getLogger("chayano")
+_log = logging.getLogger("twinvisit")
 
 ONE_WORKER_NOTICE = (
-    "ONE-WORKER DEPLOYMENT REQUIRED: Chayano must run with exactly "
+    "ONE-WORKER DEPLOYMENT REQUIRED: TwinVisit must run with exactly "
     "one server worker (--workers 1). Rate-limit counters live in this "
     "process, so running more than one worker silently weakens every "
     "rate limit. See README.md / DEPLOY.md."
@@ -248,7 +248,7 @@ async def _lifespan(_app):
 
 # The interactive API schema pages are disabled: the public surface
 # is the app itself, and an open schema map only helps probing.
-app = FastAPI(title="Chayano", lifespan=_lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="TwinVisit", lifespan=_lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
 @app.exception_handler(sqlite3.IntegrityError)
@@ -623,7 +623,7 @@ def _valid_email(value) -> bool:
     anywhere (a comma would let one submitted string name several
     recipients), a non-empty local part, and a domain of real
     labels with at least one dot. Deliberately narrower than the
-    full RFC: an address Chayano cannot write to in this shape is
+    full RFC: an address TwinVisit cannot write to in this shape is
     refused at the door instead of failing later — or worse,
     delivering somewhere unintended."""
     if not isinstance(value, str):
@@ -1160,9 +1160,9 @@ def password_reset_request(body: ResetRequestBody, request: Request):
         # about the answer: the caller still gets the generic line.
         mailer.send_notice(
             email,
-            "Password reset requests paused on your Chayano account",
+            "Password reset requests paused on your TwinVisit account",
             "So many wrong reset codes were tried for your "
-            "Chayano account that issuing new reset codes is "
+            "TwinVisit account that issuing new reset codes is "
             "paused for a while (up to a day). A code that was "
             "already sent to you still works.\n\n"
             "If you are trying to reset your password, wait and "
@@ -1279,13 +1279,13 @@ def password_reset_verify(body: ResetVerifyBody, request: Request):
     # Best-effort — the reset already happened either way.
     mailer.send_notice(
         email,
-        "Your Chayano password was reset",
-        "The password on your Chayano account was just reset "
+        "Your TwinVisit password was reset",
+        "The password on your TwinVisit account was just reset "
         "with an emailed code, and every signed-in session was "
         "signed out.\n\n"
         "If this was you, no action is needed. If it was not "
         "you, someone may have access to your email account — "
-        "secure that account first, then reset your Chayano "
+        "secure that account first, then reset your TwinVisit "
         "password again.\n",
     )
     return {"ok": True}
@@ -1374,8 +1374,8 @@ def login(body: LoginBody, request: Request, background: BackgroundTasks):
     background.add_task(
         mailer.send_notice,
         email,
-        "New sign-in to your Chayano account",
-        "Your Chayano account was just signed in with its "
+        "New sign-in to your TwinVisit account",
+        "Your TwinVisit account was just signed in with its "
         f"password.\n\nTime: {when}\nFrom: {ip}\n\n"
         "If this was you, no action is needed. If it was not "
         "you, reset your password right away — a reset signs out "
@@ -1571,8 +1571,8 @@ def _start_login_challenge(user_row, email: str, now: float) -> dict:
     # that plainly. Best-effort — the sign-in never waits on it.
     mailer.send_notice(
         email,
-        "Extra sign-in check on your Chayano account",
-        "Someone signed in to your Chayano account with the correct "
+        "Extra sign-in check on your TwinVisit account",
+        "Someone signed in to your TwinVisit account with the correct "
         "password, but recent failed sign-in attempts meant an extra "
         "check was required: a one-time code was sent in a separate "
         "email, and the sign-in only completes when that code is "
@@ -1752,8 +1752,8 @@ def change_password(
     # a failed notice never undoes a change that already happened.
     mailer.send_notice(
         user["email"],
-        "Your Chayano password was changed",
-        "The password on your Chayano account was just changed, "
+        "Your TwinVisit password was changed",
+        "The password on your TwinVisit account was just changed, "
         "and every other signed-in session was signed out.\n\n"
         "If this was you, no action is needed. If it was not you, "
         "reset your password from the sign-in page right away.\n",
@@ -2200,10 +2200,10 @@ def delete_account(
     # owner asked for and proved with their password.
     mailer.send_notice(
         email,
-        "Your Chayano account has been deleted",
-        "Your Chayano account and the data stored with it have "
+        "Your TwinVisit account has been deleted",
+        "Your TwinVisit account and the data stored with it have "
         "been deleted, as requested. This address will not receive "
-        "further messages from Chayano.\n\n"
+        "further messages from TwinVisit.\n\n"
         "If you did not ask for this deletion, please contact us "
         "as soon as you can.\n",
     )
@@ -2553,7 +2553,7 @@ async def upload_voice_sample(
         mailer.send_notice(
             user["email"],
             f"Your clone {row['name']} is now active",
-            f"Your Chayano clone {row['name']} was just "
+            f"Your TwinVisit clone {row['name']} was just "
             "activated with the voice sample you recorded.\n\n"
             "If this was not you, sign in and delete the clone — "
             "and reset your password if you do not recognise "
@@ -2647,7 +2647,7 @@ def export_talks(clone_id: int, user: dict = Depends(auth.current_user)):
         ).fetchall()
     finally:
         conn.close()
-    lines = [f"# Chayano - talk lines for {clone['name']}"]
+    lines = [f"# TwinVisit - talk lines for {clone['name']}"]
     lines += [f"[{r['created_at']}] ({r['language']}) {r['text']}" for r in rows]
     return PlainTextResponse(
         "\n".join(lines) + "\n",
@@ -4161,7 +4161,7 @@ def vault_export(body: PasswordConfirmBody, user: dict = Depends(auth.current_us
         json.dumps(payload, indent=2, ensure_ascii=False),
         media_type="application/json",
         headers={
-            "Content-Disposition": 'attachment; filename="chayano-vault.json"',
+            "Content-Disposition": 'attachment; filename="twinvisit-vault.json"',
             "X-Content-Type-Options": "nosniff",
         },
     )
@@ -4308,7 +4308,7 @@ def set_safe_word(clone_id: int, body: SafeWordSetBody, request: Request, user: 
     mailer.send_notice(
         user["email"],
         f"Safe-word set for {row['name']}",
-        f"The family safe-word for your Chayano clone "
+        f"The family safe-word for your TwinVisit clone "
         f"{row['name']} was just set or changed. Passes earned "
         "under the old word were retired and any open rooms "
         "were ended.\n\n"
@@ -4346,7 +4346,7 @@ def remove_safe_word(clone_id: int, body: SafeWordRemoveBody, user: dict = Depen
     mailer.send_notice(
         user["email"],
         f"Safe-word removed for {row['name']}",
-        f"The family safe-word for your Chayano clone "
+        f"The family safe-word for your TwinVisit clone "
         f"{row['name']} was just removed. Passes earned under "
         "it were retired and any open rooms were ended; your "
         "circle can now talk to this clone without the word "
@@ -4377,7 +4377,7 @@ def _notify_safeword_cap(owner_email: str, clone_name: str, cap: int) -> None:
     either way."""
     mailer.send_notice(
         owner_email,
-        "Safe-word attempts on your Chayano clone",
+        "Safe-word attempts on your TwinVisit clone",
         f"Someone in your circle tried the family safe-word "
         f"for your clone {clone_name} {cap} times in a "
         f"row without getting it right, so further tries "
@@ -5872,11 +5872,11 @@ def health():
             conn.close()
     except Exception:
         return Response(
-            json.dumps({"ok": False, "app": "Chayano", "db": "unreachable"}),
+            json.dumps({"ok": False, "app": "TwinVisit", "db": "unreachable"}),
             status_code=503,
             media_type="application/json",
         )
-    return {"ok": True, "app": "Chayano", "db": "ok"}
+    return {"ok": True, "app": "TwinVisit", "db": "ok"}
 
 
 app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")

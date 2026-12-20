@@ -1,4 +1,4 @@
-"""Hardening tests for Chayano: abuse controls, recorded-
+"""Hardening tests for TwinVisit: abuse controls, recorded-
 attestation samples, content sniffing, session expiry, data rights,
 and safe rendering. Run with the rest of the suite:
 .venv/bin/python -m pytest -q"""

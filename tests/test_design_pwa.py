@@ -43,7 +43,7 @@ def test_create_needs_three_acknowledgements_and_recording():
 
 def test_manifest_is_installable_and_icons_exist():
     manifest = json.loads((ROOT / "static" / "manifest.webmanifest").read_text())
-    assert manifest["name"] == "Chayano"
+    assert manifest["name"] == "TwinVisit"
     assert manifest["display"] == "standalone"
     assert manifest["theme_color"] == "#102F30"
     assert manifest["background_color"] == "#102F30"

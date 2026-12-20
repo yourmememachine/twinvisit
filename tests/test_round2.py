@@ -1,4 +1,4 @@
-"""Round-2 tests for Chayano: the Live Talk room (lobby
+"""Round-2 tests for TwinVisit: the Live Talk room (lobby
 dual-party confirmations, access gates, polling event channel,
 whisper / co-pilot / take-over, moods, reactions, show & tell),
 code-switching segments, proactive check-ins and post-call

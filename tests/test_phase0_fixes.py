@@ -1,4 +1,4 @@
-"""Phase-0 fix-round regression tests for Chayano.
+"""Phase-0 fix-round regression tests for TwinVisit.
 
 Each test here pins one of the fix-round behaviours: the consent
 gate (activation only through the recorded voice sample), room

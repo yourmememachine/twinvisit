@@ -404,7 +404,7 @@ def test_password_change_and_account_delete_send_notices(client):
         "current_password": PW, "new_password": "An0ther!Pass-7"}, headers=_h(tok))
     assert done.status_code == 200, done.text
     subjects = [n["subject"] for n in _notices_for("a@example.com")]
-    assert "Your Chayano password was changed" in subjects
+    assert "Your TwinVisit password was changed" in subjects
     # Deletion: the notice is sent once the deletion has
     # committed, to the address captured beforehand, so it is in
     # the outbox even though the account is gone.
@@ -412,7 +412,7 @@ def test_password_change_and_account_delete_send_notices(client):
                           json={"password": "An0ther!Pass-7"}, headers=_h(tok))
     assert gone.status_code == 200, gone.text
     subjects = [n["subject"] for n in _notices_for("a@example.com")]
-    assert "Your Chayano account has been deleted" in subjects
+    assert "Your TwinVisit account has been deleted" in subjects
 
 
 def test_notice_delivery_failure_never_raises(monkeypatch):

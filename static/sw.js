@@ -1,9 +1,9 @@
 "use strict";
-/* Chayano service worker: caches ONLY the static app shell so
+/* TwinVisit service worker: caches ONLY the static app shell so
    the installed app opens instantly and offline-of-network still
    shows its face. It never caches /api/ or any account data —
    those requests always go to the network, untouched. */
-const SHELL_CACHE = "chayano-shell-v3";
+const SHELL_CACHE = "twinvisit-shell-v2";
 const SHELL_FILES = [
   "/",
   "/index.html",

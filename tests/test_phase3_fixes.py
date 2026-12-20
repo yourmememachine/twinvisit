@@ -193,7 +193,7 @@ def test_delete_account_deletes_checkins_addressed_to_deleter(client):
     assert len(capsules) == 1 and capsules[0]["recipient_id"] == placeholder_id
     # And the notice went out (after the commit) to B's address.
     subjects = [n["subject"] for n in _notices_for("b@example.com")]
-    assert "Your Chayano account has been deleted" in subjects
+    assert "Your TwinVisit account has been deleted" in subjects
 
 
 def test_failed_account_deletion_sends_no_notice(client, monkeypatch):
@@ -209,7 +209,7 @@ def test_failed_account_deletion_sends_no_notice(client, monkeypatch):
     # No "your account has been deleted" notice for a deletion
     # that never happened, and the account is still standing.
     subjects = [n["subject"] for n in _notices_for("a@example.com")]
-    assert "Your Chayano account has been deleted" not in subjects
+    assert "Your TwinVisit account has been deleted" not in subjects
     assert _db("SELECT COUNT(*) AS n FROM users WHERE id = ?", (uid,))[0]["n"] == 1
 
 

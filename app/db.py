@@ -1,4 +1,4 @@
-"""SQLite storage for Chayano (standard library only).
+"""SQLite storage for TwinVisit (standard library only).
 
 One database file holds users, sessions, clones and talk lines.
 Voice sample files live on disk under the data directory, one folder

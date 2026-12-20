@@ -1,4 +1,4 @@
-"""Email delivery for Chayano's one-time codes and notices.
+"""Email delivery for TwinVisit's one-time codes and notices.
 
 The same channels also carry plain security notices (send_notice):
 no code, best-effort, never allowed to fail the action they
@@ -41,7 +41,7 @@ import smtplib
 import ssl
 from email.message import EmailMessage
 
-_log = logging.getLogger("chayano")
+_log = logging.getLogger("twinvisit")
 
 # Capture-mode deliveries (tests only). Entries are dicts with
 # "to", "code" and "purpose" keys. Never populated in smtp/log mode.
@@ -71,21 +71,21 @@ def mode() -> str:
 
 def _message(to_email: str, code: str, purpose: str) -> EmailMessage:
     if purpose == "signup":
-        subject = "Your Chayano sign-up code"
+        subject = "Your TwinVisit sign-up code"
         action = "finish creating your account"
     elif purpose == "login":
-        subject = "Your Chayano sign-in code"
+        subject = "Your TwinVisit sign-in code"
         action = "finish signing in"
     else:
-        subject = "Your Chayano password reset code"
+        subject = "Your TwinVisit password reset code"
         action = "reset your password"
     msg = EmailMessage()
     msg["Subject"] = subject
-    msg["From"] = os.environ.get("SMTP_FROM", "Chayano <no-reply@localhost>")
+    msg["From"] = os.environ.get("SMTP_FROM", "TwinVisit <no-reply@localhost>")
     msg["To"] = to_email
     msg.set_content(
         f"Your code is: {code}\n\n"
-        f"Type it into Chayano to {action}. "
+        f"Type it into TwinVisit to {action}. "
         "The code expires in 10 minutes and can be tried only a few times.\n\n"
         "If you did not ask for this code, you can ignore this email — "
         "nothing changes on any account without the code.\n"
@@ -96,7 +96,7 @@ def _message(to_email: str, code: str, purpose: str) -> EmailMessage:
 def _notice_message(to_email: str, subject: str, body: str) -> EmailMessage:
     msg = EmailMessage()
     msg["Subject"] = subject
-    msg["From"] = os.environ.get("SMTP_FROM", "Chayano <no-reply@localhost>")
+    msg["From"] = os.environ.get("SMTP_FROM", "TwinVisit <no-reply@localhost>")
     msg["To"] = to_email
     msg.set_content(body)
     return msg

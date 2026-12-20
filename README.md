@@ -1,10 +1,10 @@
-# Chayano
+# TwinVisit
 
 A web app for everyone: each user creates their own body and voice
 clone and uses it like a mirror. The clone mirrors you live on camera,
 and it can say anything you type using your saved voice settings.
 
-Home on the web (not yet purchased): chayano.com — see DEPLOY.md.
+Home on the web (not yet purchased): twinvisit.com — see DEPLOY.md.
 
 ## What it does
 
@@ -61,7 +61,7 @@ Home on the web (not yet purchased): chayano.com — see DEPLOY.md.
   follows you on the clone side; if it does not load, the styled
   mirror still works.
   Session recordings are drawn frame by frame from the clone view —
-  clone feed, pose dots and the "Chayano" watermark are painted
+  clone feed, pose dots and the "TwinVisit" watermark are painted
   onto a canvas and the canvas is recorded — so the downloaded file
   is the watermarked clone view you saw, in the format your browser
   actually supports (mp4 on iPhones, webm on most desktop browsers).
@@ -480,7 +480,7 @@ every session and the old password while the new one works.
 app/        FastAPI server: main.py (routes), auth.py, db.py, phrases.py, ratelimit.py, otp.py (one-time codes), mailer.py (code email delivery)
 static/     Frontend served by the backend: index.html, app.js, style.css (no build step)
 tests/      Backend API, hardening, and frontend smoke tests
-DEPLOY.md   How chayano.com would be pointed at this app, and what going live costs
+DEPLOY.md   How twinvisit.com would be pointed at this app, and what going live costs
 PRIVACY.md  The privacy notice, same text as the in-app Privacy view
 ```
 

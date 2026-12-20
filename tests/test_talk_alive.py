@@ -223,7 +223,7 @@ def test_demo_is_labelled_no_signup_and_reaches_no_account_data():
     demo = HTML[HTML.index('id="view-demo"'):HTML.index('id="view-home"')]
     assert demo.count("Demo — a sample clone, not a real person") >= 2
     assert "Meet Maya" in demo
-    assert 'class="watermark">Chayano' in demo
+    assert 'class="watermark">TwinVisit' in demo
     assert 'id="demo-create"' in demo and "Create my clone" in demo
     assert 'id="demo-camera" class="chat-camera hidden"' in demo
     # Replies are scripted on the device: the demo code makes no

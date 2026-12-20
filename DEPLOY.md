@@ -1,6 +1,6 @@
-# Deploying Chayano at chayano.com
+# Deploying TwinVisit at twinvisit.com
 
-Status: **the domain chayano.com has not been purchased.** It was
+Status: **the domain twinvisit.com has not been purchased.** It was
 checked as available at a standard .com price (about $11–12 for one
 year at an at-cost registrar such as Cloudflare or Porkbun, same price
 at renewal). Nothing in this document claims the domain is owned or
@@ -44,11 +44,11 @@ because the app is storage-minimal by design:
    Cloudflare (free plan) so DNS, Pages, Workers, and R2 sit in one
    place.
 2. **DNS.** In Cloudflare DNS, create the records the host gives you:
-   - `chayano.com` (apex) → the Pages project (Cloudflare creates
+   - `twinvisit.com` (apex) → the Pages project (Cloudflare creates
      this link itself when you add the custom domain).
-   - `www.chayano.com` → the same Pages project, so both spellings
+   - `www.twinvisit.com` → the same Pages project, so both spellings
      open the site.
-   - The API hostname (for example `api.chayano.com`) → the Worker
+   - The API hostname (for example `api.twinvisit.com`) → the Worker
      or server host, once the API is split from the static frontend.
    Until the split is needed, the simplest live shape is the FastAPI
    server on one small host serving both the frontend and the API,
@@ -108,8 +108,8 @@ because the app is storage-minimal by design:
    `uploads/` voice samples into an R2 bucket and the SQLite rows into
    the hosted database, keeping the same per-user folder layout
    (`user_<id>/clone_<id>/`). The 5 MB audio cap keeps this move small.
-6. **Verify after pointing DNS.** Open https://chayano.com and
-   https://www.chayano.com, create a test account (including
+6. **Verify after pointing DNS.** Open https://twinvisit.com and
+   https://www.twinvisit.com, create a test account (including
    typing in the emailed sign-up code — if no code arrives, email
    is not configured; see below), create and
    activate a clone with its consent phrase, run Mirror Mode with the
@@ -175,7 +175,7 @@ asks for a fresh code.
 .venv/bin/python scripts/backup.py /path/to/backups
 ```
 
-It writes a timestamped folder (`chayano-backup-<date>-<time>`)
+It writes a timestamped folder (`twinvisit-backup-<date>-<time>`)
 holding a consistent copy of the database — made with SQLite's
 backup API, so it is safe to run while the server is up — plus a
 copy of the `uploads` tree (the voice samples). It prints every

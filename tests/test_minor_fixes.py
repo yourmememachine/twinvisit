@@ -134,7 +134,7 @@ def test_deleted_clone_data_not_in_db_or_wal(client, tmp_path):
 
 def test_one_worker_guard_states_assumption(caplog):
     from app import main
-    with caplog.at_level("WARNING", logger="chayano"):
+    with caplog.at_level("WARNING", logger="twinvisit"):
         main._assert_one_worker()
     assert "ONE-WORKER" in caplog.text and "one server worker" in main.ONE_WORKER_NOTICE
 

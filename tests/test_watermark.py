@@ -1,9 +1,9 @@
-"""Watermark-hardening tests for Chayano.
+"""Watermark-hardening tests for TwinVisit.
 
 The owner's rule: in any case the watermark should not be deleted.
 These tests pin the code so it stays true:
 
-- the frame painter paints the "Chayano" watermark into every
+- the frame painter paints the "TwinVisit" watermark into every
   recorded frame in three placements (solid corner mark, centre mark
   over the clone figure, faint diagonal tiling), from one painter
   function that takes no options and has no branch that can skip a
@@ -225,7 +225,7 @@ def test_unmarked_recording_is_refused_with_the_reason_shown():
 def test_download_is_built_only_from_recorded_canvas_chunks():
     # One session download name, fed by the recorded chunks of the
     # canvas stream — no second path re-saves or exports the feed.
-    assert JS.count("chayano-session.") == 1
+    assert JS.count("twinvisit-session.") == 1
     assert "new Blob(state.recordedChunks" in JS
     assert '$("mirror-recording").src = url' in JS
     assert '$("mirror-download")' in JS
@@ -286,7 +286,7 @@ def test_consent_download_built_only_from_painted_canvas_chunks():
     region = _consent_region()
     # One consent download name, fed by the chunks recorded from the
     # painted canvas stream — no second path saves the raw feed.
-    assert JS.count("chayano-consent.") == 1
+    assert JS.count("twinvisit-consent.") == 1
     assert "new Blob(chunks" in region
     assert "consentDrawing = true;" in region
     assert "drawConsentFrame();" in region
