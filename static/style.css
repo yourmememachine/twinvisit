@@ -1262,3 +1262,13 @@ body.demo-fullscreen #demo-caption, .talk-caption {
 #create-finish:not(.ready){opacity:.75}
 .flash-attention{animation:flashAttention 1.2s ease-in-out 2;outline:3px solid #d9b875;outline-offset:3px;border-radius:12px}
 @keyframes flashAttention{50%{outline-color:#fff3d6;transform:scale(1.03)}}
+
+/* Full-screen Safari instruction when in-app browser blocks camera */
+.safari-camera-overlay{position:fixed;inset:0;z-index:9999;background:#102f30;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box}
+.safari-camera-card{max-width:420px;width:100%;color:#f4efe5;text-align:left}
+.safari-camera-card h2{font-size:32px;line-height:1.15;margin:0 0 16px}
+.safari-camera-card p{font-size:19px;line-height:1.45}
+.safari-camera-card ol{font-size:22px;line-height:1.7;padding-left:28px;margin:16px 0 28px}
+.safari-copy-btn{display:block;width:100%;min-height:64px;font-size:20px;font-weight:700;border:0;border-radius:16px;background:#d9b875;color:#102f30;cursor:pointer}
+.safari-copy-note{min-height:28px;text-align:center;color:#d9b875}
+.safari-close-btn{display:block;margin:8px auto 0;min-height:48px;padding:0 28px;font-size:17px;border:1px solid #d9b875;border-radius:14px;background:transparent;color:#f4efe5;cursor:pointer}

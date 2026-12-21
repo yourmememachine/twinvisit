@@ -113,9 +113,59 @@ function inAppBrowser() {
   // WKWebView inside another app: AppleWebKit but no Safari token.
   return /AppleWebKit/.test(ua) && !/Safari\//.test(ua);
 }
+/* ONE big full-screen instruction when the camera is blocked by an
+   in-app browser (InvalidStateError): no small red text to miss. */
+let safariOverlayShown = false;
+function showSafariCameraOverlay() {
+  if (safariOverlayShown || document.getElementById("safari-camera-overlay")) return;
+  safariOverlayShown = true;
+  const box = document.createElement("div");
+  box.id = "safari-camera-overlay";
+  box.className = "safari-camera-overlay";
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-modal", "true");
+  box.setAttribute("aria-label", "Open TwinVisit in Safari to record");
+  box.innerHTML =
+    '<div class="safari-camera-card">' +
+    "<h2>Camera is blocked in this app</h2>" +
+    "<p>Recording only works in Safari. Do this:</p>" +
+    "<ol>" +
+    "<li>Open the <strong>Safari</strong> app (blue compass)</li>" +
+    "<li>Type <strong>twinvisit.com</strong></li>" +
+    "<li>Sign in</li>" +
+    "<li>Tap <strong>Record</strong></li>" +
+    "</ol>" +
+    '<button type="button" id="safari-copy-address" class="safari-copy-btn">Copy twinvisit.com</button>' +
+    '<p id="safari-copy-note" class="safari-copy-note" role="status"></p>' +
+    '<button type="button" id="safari-overlay-close" class="safari-close-btn">Back</button>' +
+    "</div>";
+  document.body.appendChild(box);
+  const copyBtn = box.querySelector("#safari-copy-address");
+  const note = box.querySelector("#safari-copy-note");
+  copyBtn.onclick = async () => {
+    let ok = false;
+    try { await navigator.clipboard.writeText("https://twinvisit.com"); ok = true; }
+    catch (e) {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = "https://twinvisit.com";
+        ta.style.position = "fixed"; ta.style.opacity = "0";
+        document.body.appendChild(ta); ta.select();
+        ok = document.execCommand("copy"); ta.remove();
+      } catch (e2) { ok = false; }
+    }
+    note.textContent = ok ? "Copied — paste it in Safari." : "Type twinvisit.com in Safari.";
+    copyBtn.textContent = ok ? "Copied ✓" : "Copy twinvisit.com";
+  };
+  box.querySelector("#safari-overlay-close").onclick = () => {
+    box.remove(); safariOverlayShown = false;
+  };
+  copyBtn.focus();
+}
 function cameraErrorMessage(e, what) {
   const name = (e && e.name) || "";
   const thing = what || "Camera/microphone";
+  if (name === "InvalidStateError") showSafariCameraOverlay();
   if (name === "NotAllowedError" || name === "SecurityError")
     return thing + " blocked. Tap Allow when asked — if no popup, iPhone Settings → Safari → Camera → Allow and Microphone → Allow, then tap Record again.";
   if (name === "InvalidStateError" && inAppBrowser())
@@ -133,6 +183,12 @@ async function acquireMedia(opts) {
   (opts.stopFirst || []).forEach(stopStreamTracks);
   if (opts.stopFirst && opts.stopFirst.some(Boolean))
     await new Promise((r) => setTimeout(r, 300)); // let iOS release the camera
+  if (inAppBrowser()) {
+    // Detected in-app browser: camera is blocked there — don't retry
+    // into the same InvalidStateError, show the Safari instruction.
+    showSafariCameraOverlay();
+    const e = new Error("in-app browser camera blocked"); e.name = "InvalidStateError"; throw e;
+  }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     const e = new Error("no mediaDevices"); e.name = "InvalidStateError"; throw e;
   }
