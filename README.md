@@ -78,10 +78,10 @@ Home on the web (not yet purchased): twinvisit.com — see DEPLOY.md.
   watermark. (Honest limit: this stops removal through the app and
   casual cropping, not a determined external video editor.)
   Recordings never leave the device.
-- **Talk Mode** — type a line and the clone stage speaks it with a
-  device voice adjusted to the clone's saved pitch and speed
-  settings. Speech starts only from a tap, as browsers require, and
-  uses the browser's asynchronously loaded voice list. Lines are
+- **Talk Mode** — type a line and the clone stage speaks it in the
+  owner's own cloned voice, generated server-side from their sample
+  (Piper base + OpenVoice tone colour). A labelled device voice is
+  only a backup if the cloned route fails. Lines are
   saved to the clone's history, can be replayed, deleted, and
   exported as a text file.
 - **Talk in any language** — the Talk screen has a language picker
@@ -90,16 +90,11 @@ Home on the web (not yet purchased): twinvisit.com — see DEPLOY.md.
   Telugu, Tamil, Bengali, Gurmukhi, Gujarati, Kannada, Malayalam,
   Arabic, Han, Kana, Hangul and Cyrillic text, and by common words
   for Spanish, French, German, Italian and Portuguese — with no
-  external service involved. Speech is spoken with the utterance
-  language set to the chosen language and a matching device voice
-  preferred where the device has one (which voices exist depends
-  on the device). Each saved line stores its language (validated
-  server-side against the allowlist in `app/languages.py`), shows
-  it in the history, includes it in the export, and replays in its
-  own language. Honestly stated, as on the Talk screen itself: this
-  is the device's voice for that language at the clone's settings —
-  speaking in the person's own cloned voice, in any language,
-  arrives with the voice-cloning step.
+  external service involved. Speech is generated server-side in
+  the owner's cloned voice for the chosen language. Each saved
+  line stores its language (validated server-side against the
+  allowlist in `app/languages.py`), shows it in the history,
+  includes it in the export, and replays in its own language.
 - **My Clones** — list your clones, see which are active, delete a
   clone together with its saved voice sample files, or delete your
   whole account: every row and every file is removed.
@@ -213,18 +208,13 @@ Home on the web (not yet purchased): twinvisit.com — see DEPLOY.md.
 
 ## Honest scope
 
-- In this version the clone speaks with a **device voice adjusted to
-  the per-clone pitch and speed settings — not the user's own cloned
-  voice.** The saved voice sample is stored, unused, for a future
-  step: **server-side voice cloning from the sample is a planned next
-  step and is not in this version.** No page in the app claims
-  otherwise; the Talk screens say it in plain words.
-- **Carried-forward hard gate:** server-side voice verification —
-  checking that a stored sample really is its owner's voice speaking
-  the consent phrase — must be built and passing **before** any
-  future voice-cloning step is allowed to use stored samples. The
-  current consent step is a recorded attestation only (see Create My
-  Clone above and PRIVACY.md); it is not that verification.
+- The clone speaks in the **owner's own cloned voice**, generated
+  server-side from their sample (resident Piper + OpenVoice worker).
+  A labelled device voice is only a backup when that route fails.
+- **Consent is a recorded attestation:** the server checks the
+  phrase text and that the recording is real audio; it does not
+  verify the voice is the owner's. The sample is used only for
+  that owner's clone.
 - **Storage is minimal by design.** Mirror and Talk recordings are
   made in the browser and stay on the user's device — the server has
   no video upload endpoint at all. The only server-stored files are

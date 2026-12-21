@@ -1616,6 +1616,55 @@ function setConsentRecordingUi(recording, label) {
   }
 }
 
+/* RMS mic meter shown BEFORE recording starts (during preview +
+   countdown) and kept live while recording, so a silent/dead mic
+   is visible before a whole take is wasted. */
+let micMeterTimer = null, micMeterPeak = 0;
+function stopMicMeter() {
+  if (micMeterTimer) { clearInterval(micMeterTimer); micMeterTimer = null; }
+  const box = $("mic-meter"); if (box) box.classList.add("hidden");
+}
+function startMicMeter(stream) {
+  stopMicMeter(); micMeterPeak = 0;
+  const box = $("mic-meter"), fill = $("mic-meter-fill"), label = $("mic-meter-label");
+  if (!box || !stream || !stream.getAudioTracks().length) return;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!audioCtx) audioCtx = new AC();
+    if (audioCtx.resume) audioCtx.resume().catch(() => {});
+    const analyser = audioCtx.createAnalyser(); analyser.fftSize = 512;
+    const data = new Uint8Array(analyser.fftSize);
+    audioCtx.createMediaStreamSource(
+      new MediaStream([stream.getAudioTracks()[0]])).connect(analyser);
+    box.classList.remove("hidden");
+    label.textContent = "Say hello — the meter should move";
+    micMeterTimer = setInterval(() => {
+      analyser.getByteTimeDomainData(data);
+      let sum = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const v = (data[i] - 128) / 128; sum += v * v;
+      }
+      const rms = Math.sqrt(sum / (data.length / 4)); // RMS level
+      micMeterPeak = Math.max(micMeterPeak, rms);
+      fill.style.width = Math.min(100, Math.round(rms * 320)) + "%";
+      label.textContent = micMeterPeak > 0.03
+        ? "Mic heard you \u2713" : "Say hello — the meter should move";
+    }, 80);
+  } catch (e) { box.classList.add("hidden"); }
+}
+/* Every creation failure ends with the exact next tap. */
+function createNextAction(message) {
+  const m = String(message || "Something went wrong.");
+  if (/silence|quiet|hear/i.test(m)) return m + " Next: tap Record again, read aloud close to the phone.";
+  if (/empty|too short|not recognisable|not recognizable/i.test(m)) return m + " Next: tap Record again in Safari and finish the guided steps.";
+  if (/too large|storage limit/i.test(m)) return m + " Next: delete an old clone or recording, then tap Create again.";
+  if (/connection|reach|timed out|too long/i.test(m)) return m + " Next: check Wi-Fi, then tap Create again — your recording is still here.";
+  if (/phrase/i.test(m)) return m + " Next: tap Record again and read the phrase on screen.";
+  if (/language/i.test(m)) return m + " Next: pick your language above, then tap Create again.";
+  return m + " Next: tap Create again; if it repeats, tap Record again.";
+}
+
 $("consent-rec-btn").addEventListener("click", async () => {
   $("create-error").textContent = "";
   if (consentCounting) return;
@@ -1637,6 +1686,7 @@ $("consent-rec-btn").addEventListener("click", async () => {
   }
   $("consent-video").srcObject = consentStream;
   $("consent-video").classList.remove("hidden");
+  startMicMeter(consentStream); // RMS meter before recording starts
   /* A gentle countdown, so the first words are never clipped:
      settle into the frame, breathe, then read. */
   /* Quality gate: too dark a room makes a poor clone. Sample the
@@ -1679,6 +1729,7 @@ $("consent-rec-btn").addEventListener("click", async () => {
   }
   if (!stream) {
     $("create-error").textContent = "Recording is off in this browser: it cannot record the marked consent view, and TwinVisit never records without the watermark burned in. Try a current Safari or Chrome.";
+    stopMicMeter();
     consentStream.getTracks().forEach((t) => t.stop()); consentStream = null;
     return;
   }
@@ -1738,6 +1789,7 @@ $("consent-rec-btn").addEventListener("click", async () => {
     $("record-retake").classList.remove("hidden");
     $("sample-status").textContent = guideText().checking;
     checkSampleQuality(state.sampleBlob);
+    stopMicMeter();
     setConsentRecordingUi(false, "Record again");
     if (consentStream) { consentStream.getTracks().forEach((t) => t.stop()); consentStream = null; }
     $("consent-video").classList.add("hidden");
@@ -1997,7 +2049,9 @@ $("create-finish").addEventListener("click", async () => {
     toast(videoOk ? "Your clone is ready. Say hello."
       : "Clone ready — face video didn't finish uploading. Re-record face from More when on Wi-Fi.");
   } catch (e) {
-    $("create-error").textContent = e.message;
+    $("create-error").textContent = createNextAction(e.message);
+    flashEl($("create-error"));
+    reportError("create-finish", e);
   } finally {
     createSubmitting = false;
     btn.textContent = "Create my clone";
@@ -2316,7 +2370,7 @@ function setDiag(msg) {
 }
 let audioUnlocked = false; // element really played inside a tap
 function primeSpeech() {
-  if (!voiceOn) return;
+  if (!voiceOn) return false;
   /* Plain media-element playback is the iOS route: it uses media
      volume and ignores the silent switch. No WebAudio routing —
      WebAudio stream routing reported "playing" while
@@ -2331,9 +2385,9 @@ function primeSpeech() {
       unlockedAudio.preload = "auto";
       unlockedAudio.playsInline = true;
     }
-    if (audioUnlocked) return;
+    if (audioUnlocked) return true;
     if (chatState.cloneAudio === unlockedAudio && !unlockedAudio.paused)
-      return; // voice already playing: never touch it
+      return true; // voice already playing: never touch it
     unlockedAudio.muted = false;
     unlockedAudio.volume = 1;
     unlockedAudio.src = silentClip();
@@ -2341,7 +2395,8 @@ function primeSpeech() {
     if (played && played.then) played.then(
       () => { audioUnlocked = true; setDiag("audio unlock: ok"); },
       (e) => setDiag("audio unlock error: " + (e && e.name || e)));
-  } catch (e) { /* hear button is the fallback */ }
+    return true; // unlock started synchronously inside the tap
+  } catch (e) { return false; /* hear button is the fallback */ }
 }
 /* Coming back to the tab can re-suspend audio on iOS: forget the
    prime so the next tap re-unlocks, and resume what we can now. */
@@ -3007,6 +3062,7 @@ let cloneVideoUrl = null; // blob URL behind the video src, revoked on swap
 let cloneVideoSeq = 0; // newest load wins; a stale fetch never lands
 function clearCloneVideo() {
   cloneVideoSeq++; // any load still in flight is now stale
+  faceBankSeq++; faceBank = null;
   document.body.classList.remove("clone-fullscreen");
   const video = $("chat-clone-video");
   if (video) {
@@ -3087,32 +3143,51 @@ async function loadCloneVideo() {
    blink patch — so the face is always the owner's own, never
    generated. Falls back to the video loop when no bank exists. */
 let faceBank = null; // {cloneId, manifest, images:{name:Image}, visemes:[Image]}
-async function loadFaceBank(clone) {
-  if (!clone || (faceBank && faceBank.cloneId === clone.id)) return;
+let faceBankSeq = 0;
+async function ensureFaceBank(clone) {
+  if (!clone || !clone.has_clone_video) return null;
+  if (faceBank && faceBank.cloneId === clone.id) return faceBank;
+  const seq = ++faceBankSeq;
   faceBank = null;
-  try {
-    const headers = state.token ? { Authorization: "Bearer " + state.token } : {};
-    const res = await fetch("/api/clones/" + clone.id + "/face-bank", { headers });
-    if (!res.ok) return; // preparing or none: video loop carries the call
-    const manifest = await res.json();
-    const loadImg = async (file) => {
-      const r = await fetch("/api/clones/" + clone.id + "/face-bank/" + file, { headers });
-      if (!r.ok) return null;
-      const img = new Image();
-      img.src = URL.createObjectURL(await r.blob());
-      await img.decode().catch(() => {});
-      return img;
-    };
-    const images = {};
-    for (const name of Object.keys(manifest.frames || {}))
-      images[name] = await loadImg(manifest.frames[name].file);
-    const visemes = [];
-    for (const v of manifest.visemes || []) visemes.push(await loadImg(v.file));
-    if (!images.neutral) return;
-    faceBank = { cloneId: clone.id, manifest, images,
-                 visemes: visemes.filter(Boolean) };
-  } catch (e) { faceBank = null; }
+  const headers = state.token ? { Authorization: "Bearer " + state.token } : {};
+  /* Bank builds in a server thread after upload: poll while it is
+     "being prepared" instead of giving up on the first 404, so the
+     still twin appears in this same call once frames are ready. */
+  for (let attempt = 0; attempt < 20; attempt++) {
+    if (seq !== faceBankSeq) return null; // clone switched / left call
+    try {
+      const res = await fetch("/api/clones/" + clone.id + "/face-bank", { headers });
+      if (res.ok) {
+        const manifest = await res.json();
+        const loadImg = async (file) => {
+          const r = await fetch("/api/clones/" + clone.id + "/face-bank/" + file, { headers });
+          if (!r.ok) return null;
+          const img = new Image();
+          img.src = URL.createObjectURL(await r.blob());
+          await img.decode().catch(() => {});
+          return img;
+        };
+        const names = Object.keys(manifest.frames || {});
+        const [loaded, visemes] = await Promise.all([
+          Promise.all(names.map((n) => loadImg(manifest.frames[n].file))),
+          Promise.all((manifest.visemes || []).map((v) => loadImg(v.file))),
+        ]);
+        if (seq !== faceBankSeq) return null;
+        const images = {};
+        names.forEach((n, i) => { images[n] = loaded[i]; });
+        if (!images.neutral) return null;
+        faceBank = { cloneId: clone.id, manifest, images,
+                     visemes: visemes.filter(Boolean) };
+        startPortraitRenderer();
+        return faceBank;
+      }
+      if (res.status !== 404) return null;
+    } catch (e) { /* transient: retry below */ }
+    await chatSleep(3000);
+  }
+  return null;
 }
+const loadFaceBank = ensureFaceBank;
 const BANK_EXPRESSION = {
   idle: "neutral", smile: "smile", listen: "thinking",
   warm: "smile", laugh: "happy", gentle: "sad",
@@ -3205,6 +3280,12 @@ function drawBankFace(ctx, w, h, level) {
   return true;
 }
 
+/* Still twin: neutral real frame only; mouth patch + blink move.
+   No sway, no expression swap, no dancing. */
+function drawStillTwin(ctx, w, h, level) {
+  return drawBankFace(ctx, w, h, level);
+}
+
 /* Expression bank from the enrollment video: the guided
    recording captures idle / smile / listen-nod / warm / laugh /
    gentle in known windows. The call switches segments by state
@@ -3270,6 +3351,23 @@ function startPortraitRenderer() {
   if (!ctx) return;
   const draw = () => {
     portraitRaf = requestAnimationFrame(draw);
+    const stage0 = $("chat-stage");
+    const bw = canvas.clientWidth || (stage0 && stage0.clientWidth) || window.innerWidth;
+    const bh = canvas.clientHeight || (stage0 && stage0.clientHeight) || window.innerHeight;
+    /* Face bank does not need the video element to have frames:
+       draw the still twin even if video decode stalls. */
+    if (faceBank && bw && bh) {
+      if (canvas.width !== bw || canvas.height !== bh) {
+        canvas.width = bw; canvas.height = bh;
+      }
+      const lvl = parseFloat(getComputedStyle(document.documentElement)
+        .getPropertyValue("--mouth-level")) || 0;
+      if (drawStillTwin(ctx, bw, bh, lvl)) {
+        canvas.classList.remove("hidden");
+        video.style.visibility = "hidden";
+        return;
+      }
+    }
     if (video.classList.contains("hidden") || video.readyState < 2) {
       canvas.classList.add("hidden");
       return;
@@ -3292,7 +3390,7 @@ function startPortraitRenderer() {
     const level = parseFloat(
       getComputedStyle(document.documentElement)
         .getPropertyValue("--mouth-level")) || 0;
-    if (faceBank && drawBankFace(ctx, w, h, level)) {
+    if (faceBank && drawStillTwin(ctx, w, h, level)) {
       canvas.classList.remove("hidden");
       video.style.visibility = "hidden";
       return;
@@ -3444,6 +3542,12 @@ function pollClonedVoiceNote(clone, key, token) {
   chatState.voiceNoteTimer = timer;
 }
 
+/* Server cloned voice is primary; speakCloneLine (device) is
+   only the labelled backup when this returns false. */
+async function speakWithClone(sentence, clone, language, token, prefetched) {
+  return speakSentenceCloned(sentence, clone, token, language, prefetched);
+}
+
 async function chatSpeakReply(answer, clone, language, startedAt) {
   lastReply.chat = answer;
   setEmotion("chat", ["sad", "concerned"].includes(userEmotion.chat) ? userEmotion.chat : (emotionFor(answer) !== "neutral" ? emotionFor(answer) : userEmotion.chat));
@@ -3476,7 +3580,7 @@ async function chatSpeakReply(answer, clone, language, startedAt) {
     prefetched = clone.has_voice_sample && i + 1 < sentences.length
       ? fetchClonedSentence(sentences[i + 1], clone, language).catch(() => null)
       : null;
-    if (await speakSentenceCloned(sentence, clone, token, language, current)) {
+    if (await speakWithClone(sentence, clone, language, token, current)) {
       if (token !== chatState.speakToken) return;
       await chatSleep(140);
       continue;
@@ -5854,7 +5958,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 52;
+const SHELL_VERSION = 53;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

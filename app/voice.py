@@ -26,6 +26,7 @@ import logging
 import os
 import subprocess
 import threading
+import time
 import urllib.request
 from pathlib import Path
 
@@ -319,6 +320,33 @@ def _synth_f5(sample_path: str, ref_text: str, text: str, out: Path) -> None:
 
 _WORKER = None
 _WORKER_LOCK = threading.Lock()
+_WORKER_RESTARTS = 0
+_WORKER_LAST_RESTART = 0.0
+_WORKER_LAST_ERROR = ""
+
+
+def worker_status() -> dict:
+    """Liveness without starting anything (health must stay fast)."""
+    proc = _WORKER
+    alive = proc is not None and proc.poll() is None
+    return {"provider": provider(), "worker_alive": alive,
+            "worker_restarts": _WORKER_RESTARTS,
+            "worker_last_error": _WORKER_LAST_ERROR or None}
+
+
+def ensure_worker_async() -> dict:
+    """Restart a dead clone worker in the background, throttled so
+    health checks can never spawn a restart storm."""
+    global _WORKER_LAST_RESTART
+    status = worker_status()
+    if status["provider"] != "clone-fast" or status["worker_alive"]:
+        return status
+    now = time.time()
+    if now - _WORKER_LAST_RESTART < 30:
+        return {**status, "worker": "restart-throttled"}
+    _WORKER_LAST_RESTART = now
+    warm_clone_worker()
+    return {**status, "worker": "restarting"}
 
 
 def _clone_worker():
@@ -341,6 +369,9 @@ def _clone_worker():
     if '"ready"' not in ready:
         proc.kill()
         raise RuntimeError("clone worker failed to start")
+    global _WORKER_RESTARTS
+    if _WORKER is not None:
+        _WORKER_RESTARTS += 1
     _WORKER = proc
     return proc
 
@@ -359,6 +390,10 @@ def _synth_clone_fast(sample_path: str, text: str, lang: str,
         reply = _read_line(proc, 45)
     result = json.loads(reply) if reply else {"ok": False}
     if not result.get("ok"):
+        global _WORKER_LAST_ERROR
+        _WORKER_LAST_ERROR = str(result.get("error", "no reply"))[:120]
+        if proc.poll() is not None:
+            globals()["_WORKER"] = None  # next call restarts it
         raise RuntimeError(
             f"clone worker failed: {result.get('error', 'no reply')}")
 
@@ -488,7 +523,7 @@ def request_voice(clone_id: int, text: str,
     if provider() is None:
         return {"status": "unavailable", "key": key, "provider": None,
                 "detail": "No cloned-voice route is configured yet; "
-                          "replies use the device voice."}
+                          "replies use a labelled backup voice."}
     with _LOCK:
         state = _JOBS.get(key)
         if state != "pending":

@@ -637,7 +637,9 @@ def test_removed_connection_cannot_be_reasked_at_once(client):
 def test_health_reports_database(client):
     res = client.get("/health")
     assert res.status_code == 200
-    assert res.json() == {"ok": True, "app": "TwinVisit", "db": "ok"}
+    body = res.json()
+    assert body["ok"] is True and body["app"] == "TwinVisit" and body["db"] == "ok"
+    assert "worker_alive" in body["voice"]  # clone worker liveness
 
 
 def test_health_reports_database_failure(client, monkeypatch):

@@ -2938,23 +2938,23 @@ async def upload_voice_sample(
         if len(data) > 42 * 1024 * 1024:
             raise HTTPException(status_code=413, detail="Voice sample is too large")
     if len(data) == 0:
-        raise HTTPException(status_code=422, detail="Voice sample is empty")
+        raise HTTPException(status_code=422, detail="Voice sample is empty. Next: tap Record again in Safari and finish the guided steps.")
     if len(data) < MIN_VOICE_SAMPLE_BYTES:
         # A stub — a container signature and little else — is not
         # a recording of anyone saying anything.
-        raise HTTPException(status_code=422, detail="That recording is too short to be a voice sample")
+        raise HTTPException(status_code=422, detail="That recording is too short to be a voice sample. Next: tap Record again and read the full paragraph aloud.")
     sniffed = sniff_audio(bytes(data))
     if sniffed is None:
         # Safari guided recording fallback: client sends the
         # watermarked MP4 when its audio-only recorder is empty.
         extracted = await run_in_threadpool(_extract_voice_from_video, bytes(data))
         if extracted is None:
-            raise HTTPException(status_code=422, detail="That recording is not recognisable audio")
+            raise HTTPException(status_code=422, detail="That recording is not recognisable audio. Next: tap Record again in Safari and finish the guided steps.")
         data = bytearray(extracted)
         sniffed = (".wav", "audio/wav")
     suffix, _media = sniffed
     if len(data) > MAX_VOICE_SAMPLE_BYTES:
-        raise HTTPException(status_code=413, detail="Voice sample is too large (5 MB max)")
+        raise HTTPException(status_code=413, detail="Voice sample is too large (5 MB max). Next: record a shorter take, then tap Create again.")
     voiced = await run_in_threadpool(_sample_voiced_ratio, bytes(data))
     if voiced is not None and voiced < 0.15:
         raise HTTPException(
@@ -2965,7 +2965,7 @@ async def upload_voice_sample(
     if suffix == ".wav":
         duration = _wav_duration_seconds(bytes(data))
         if duration is None or duration < _MIN_WAV_SECONDS:
-            raise HTTPException(status_code=422, detail="That recording is too short to be a voice sample")
+            raise HTTPException(status_code=422, detail="That recording is too short to be a voice sample. Next: tap Record again and read the full paragraph aloud.")
     # The streaming read above is async; the storage half (quota
     # check, file write, database update, all under the quota
     # lock) is blocking work, so it runs in a thread.
@@ -3094,7 +3094,7 @@ async def upload_clone_video(
         if sniffed is None or total < 10000:
             raise HTTPException(
                 status_code=422,
-                detail="That recording is not recognisable video")
+                detail="That recording is not recognisable video. Next: tap Record my face again in Safari on Wi-Fi.")
         suffix, _media = sniffed
         target = folder / f"video{suffix}"
         os.replace(tmp, target)
@@ -3126,9 +3126,7 @@ async def upload_clone_video(
                 windows = parsed
         except ValueError:
             windows = None
-        threading.Thread(
-            target=lambda: facebank.build_bank(target, folder, windows),
-            daemon=True).start()
+        ensure_face_bank(target, folder, windows)
         return _clone_dict(row)
     finally:
         if not renamed:
@@ -3159,11 +3157,7 @@ def get_face_bank(clone_id: int, user: dict = Depends(auth.current_user)):
     manifest = facebank.bank_dir(folder) / "manifest.json"
     if not manifest.exists():
         # Build lazily from an existing recording (older clones).
-        video = clone.get("clone_video_path")
-        if video and Path(video).exists():
-            threading.Thread(
-                target=lambda: facebank.build_bank(Path(video), folder),
-                daemon=True).start()
+        ensure_face_bank(clone.get("clone_video_path"), folder)
         raise HTTPException(status_code=404, detail="Face bank is being prepared")
     return JSONResponse(json.loads(manifest.read_text()),
                         headers={"X-Content-Type-Options": "nosniff"})
@@ -3230,7 +3224,38 @@ def voice_audio(clone_id: int, key: str,
                  "Accept-Ranges": "bytes"})
 
 
-SHELL_VERSION = 52
+_FACEBANK_INFLIGHT: set[str] = set()
+_FACEBANK_LOCK = threading.Lock()
+
+
+def ensure_face_bank(video, folder, windows=None) -> bool:
+    """Build the face bank in one deduped background thread.
+    Returns True if a build is running/started, False if the
+    bank already exists or there is no video to cut from."""
+    if facebank.has_bank(folder):
+        return False
+    if not video or not Path(video).exists():
+        return False
+    key = str(folder)
+    with _FACEBANK_LOCK:
+        if key in _FACEBANK_INFLIGHT:
+            return True
+        _FACEBANK_INFLIGHT.add(key)
+
+    def _build():
+        try:
+            facebank.build_bank(Path(video), folder, windows)
+        except Exception:
+            _log.exception("face bank build failed")
+        finally:
+            with _FACEBANK_LOCK:
+                _FACEBANK_INFLIGHT.discard(key)
+
+    threading.Thread(target=_build, daemon=True).start()
+    return True
+
+
+SHELL_VERSION = 53
 
 
 @app.get("/api/build")
@@ -7333,7 +7358,9 @@ def health():
             status_code=503,
             media_type="application/json",
         )
-    return {"ok": True, "app": "TwinVisit", "db": "ok"}
+    voice_status = voice.ensure_worker_async()
+    return {"ok": True, "app": "TwinVisit", "db": "ok",
+            "voice": voice_status}
 
 
 app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")

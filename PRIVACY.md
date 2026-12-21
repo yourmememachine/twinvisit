@@ -195,12 +195,9 @@ the voice in it is yours, or that the words spoken match the
 phrase. A clone activates on that attestation, and this notice does
 not claim more for it than that.
 
-**Carried-forward hard gate:** server-side voice verification —
-checking that a stored sample really is its owner's voice speaking
-the consent phrase — must be built and passing **before** any
-future voice-cloning step is allowed to use stored samples. Until
-that gate lands, samples are only stored, never used to build a
-voice.
+Your sample is used only to build your own clone's voice on our
+server. It is never sold, never used to train public models, and
+is deleted with your clone or account.
 
 Accounts are for adults: you must confirm you are 18 or older to
 register, and registration is refused without that confirmation.

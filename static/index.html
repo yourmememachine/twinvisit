@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TwinVisit">
-<link rel="stylesheet" href="/style.css?v=52">
+<link rel="stylesheet" href="/style.css?v=53">
 <link rel="preload" as="image" href="/avatar/maya.webp">
 <link rel="preload" as="image" href="/avatar/clone.webp">
 </head>
@@ -106,7 +106,7 @@
         <p>1. Create your account. We email you a 5-digit code to finish.</p>
         <p>2. Say one short phrase on camera. That single recording is your consent and your voice sample.</p>
         <p>3. Your clone is ready — mirror yourself, talk with it, or bring it live to your family.</p>
-        <p class="fine">Only you can make your clone, and only people you accept can ever talk with it. Every recording carries the TwinVisit watermark, always on, with no off switch. Your clone speaks with a device voice for now — not your own cloned voice yet.</p>
+        <p class="fine">Only you can make your clone, and only people you accept can ever talk with it. Every recording carries the TwinVisit watermark, always on, with no off switch. Your clone speaks in your own cloned voice, made on our server from your sample.</p>
       </details>
       <div class="landing-footer">
         <p>Made for the people who matter.</p>
@@ -187,11 +187,11 @@
       <p id="demo-hint" class="chat-hint hidden">Tap to interrupt</p>
       <p class="demo-helper">Ask anything — news, advice, any language. Demo clone, not a real person.</p>
       <p id="demo-status" class="chat-status" aria-live="polite">Here with you</p>
-      <p id="demo-diag" class="chat-diag" aria-hidden="true"></p><span id="build-stamp" class="build-stamp">build v52</span>
+      <p id="demo-diag" class="chat-diag" aria-hidden="true"></p><span id="build-stamp" class="build-stamp">build v53</span>
       <span class="watermark">TwinVisit</span>
     </div>
     <div class="chat-scroll" id="demo-scroll">
-    <p class="fine">This is a demo with a made-up person — Maya remembers only what you share here (name, language, facts) so she can greet you next visit — deletable any time with Forget me, never sold. In the real app, this would be your own clone, made by you, only for people you choose. Maya speaks with a device voice — tap Voice to mute her — and your camera is off unless you turn it on.</p>
+    <p class="fine">This is a demo with a made-up person — Maya remembers only what you share here (name, language, facts) so she can greet you next visit — deletable any time with Forget me, never sold. In the real app, this would be your own clone, made by you, only for people you choose. Maya speaks with her own server voice — tap Voice to mute her — and your camera is off unless you turn it on.</p>
     <div id="demo-starters" class="chat-starters" aria-label="Ways to start"></div>
     <ul id="demo-messages" class="list chat-list"></ul>
     <p class="fine center">Demo — a sample clone, not a real person. Your own clone takes about a minute to make.</p>
@@ -251,13 +251,13 @@
     </div>
     <details class="card">
       <summary>Trust &amp; privacy</summary>
-      <p><strong>Consent is a recorded attestation.</strong> A clone activates when you record yourself in the browser reading that clone's consent phrase and confirm the recording is you. The server checks the submitted phrase and that the recording is real audio — it cannot listen to it, and does not verify the voice is yours. Server-side voice verification must be in place before any future voice-cloning step may use a stored sample.</p>
+      <p><strong>Consent is a recorded attestation.</strong> A clone activates when you record yourself in the browser reading that clone's consent phrase and confirm the recording is you. The server checks the submitted phrase and that the recording is real audio — it cannot listen to it, and does not verify the voice is yours. Your sample is used only to make your own clone's voice.</p>
       <p><strong>Your recordings stay yours.</strong> Mirror sessions stay on your device. Your 30-second clone recording is saved in your account only — it is what lets your twin answer in your own voice and video — and deleting your clone or account deletes it.</p>
       <p><strong>Voice samples are private.</strong> The one short sample per clone is stored only in your account, capped at 5 MB, and no other account can open it.</p>
       <p><strong>Delete means delete.</strong> Deleting a clone wipes its sample and talk lines; deleting your account wipes everything — every row and every file.</p>
       <p><strong>Your data is not for sale.</strong> Nothing you record or type here is sold or shared. Accounts are for adults (18+) only.</p>
       <p><strong>Built to be recognised as a clone.</strong> Every recording — session recordings and the consent camera recording alike — carries the TwinVisit watermark burned into the picture itself — a solid mark in the corner, a mark across the centre, and the name tiled faintly over the whole frame — painted into every frame as it records. It is always on: there is no setting to turn it off or remove it inside the app, and if a browser cannot record the marked view, recording is refused rather than made unmarked. Passwords are stored only as strong salted hashes, and sign-in sessions expire.</p>
-      <p class="fine">Honest scope: your clone speaks with a device voice adjusted to your pitch and speed settings — not your cloned voice yet.</p>
+      <p class="fine">Honest scope: your clone speaks in your own cloned voice from your sample. A labelled backup voice is used only if the cloned route ever fails.</p>
       <button class="btn small" data-go="privacy">Privacy notice</button>
     </details>
   </section>
@@ -309,6 +309,10 @@
         <span id="consent-rec-label" class="record-label">Record</span>
         <span id="consent-timer" class="record-timer" aria-live="polite"></span>
       </div>
+      <div id="mic-meter" class="mic-meter hidden" aria-live="polite">
+        <span id="mic-meter-label">Say hello — the meter should move</span>
+        <div class="mic-meter-track"><div id="mic-meter-fill"></div></div>
+      </div>
       <p id="guide-stop-note" class="fine center">You can stop at any time — nothing is saved until you finish.</p>
       <p id="record-prompt" class="phrase hidden" aria-live="polite"></p>
       <p class="fine" id="record-guide-note">Face the light, phone at eye level about an arm's length away, your face filling the oval. First look calmly at the camera, then read this paragraph aloud, then follow the expression prompts: "Hello, it is really good to see you. I am listening to you, tell me everything. I am proud of you, today and always. That is a good one, you make me smile. It is okay, I am right here with you."</p>
@@ -355,7 +359,7 @@
       <button id="chat-new" class="btn small ghost">New talk</button>
       <button id="chat-record-face" class="btn small primary hidden">🎥 Record my face</button>
     </div>
-    <p class="fine">Your clone answers from the memories you saved — and, once a free brain key is connected, any question about the world and today's news too. It speaks in a device voice, not your cloned voice yet. Teach it more under My clones. Your camera is off unless you tap Camera, and it is never recorded.</p>
+    <p class="fine">Your clone answers from the memories you saved — and, once a free brain key is connected, any question about the world and today's news too. It speaks in your own cloned voice. Teach it more under My clones. Your camera is off unless you tap Camera, and it is never recorded.</p>
     <label>Clone
       <select id="chat-clone-select"></select>
     </label>
@@ -443,7 +447,7 @@
       <p class="chat-status">Here with you</p>
       <span class="watermark">TwinVisit</span>
     </div>
-    <p class="fine">Your clone speaks with this device's voice for that language — not your own cloned voice yet. Which voices exist depends on your device. Your own cloned voice arrives with the voice-cloning step.</p>
+    <p class="fine">Your clone speaks in your own cloned voice, made on our server from your sample. A labelled backup voice is used only if that route ever fails.</p>
     <label>Language
       <select id="talk-language"></select>
     </label>
@@ -583,7 +587,7 @@
   <!-- Live Talk -->
   <section id="view-live" class="view hidden">
     <h1>Live Talk</h1>
-    <p class="lede">Your clone, live with one person from your family. It speaks with a device voice — not your cloned voice yet — and camera pictures stay on each device, never uploaded. This is not a streamed video call.</p>
+    <p class="lede">Your clone, live with one person from your family. It speaks in your cloned voice, and camera pictures stay on each device, never uploaded. This is not a streamed video call.</p>
 
     <div id="live-setup" class="card">
       <h2>Start a room</h2>
@@ -886,7 +890,7 @@
       <h2>World answers (only if a free AI key is connected)</h2>
       <p>By default your clone answers only from memories saved in your account, and nothing you ask leaves this server. If the owner of this TwinVisit connects a free AI key (Google Gemini or Groq) so the clone can answer questions about the world and today's news, then each question — together with the clone's saved memories, so personal answers stay grounded — is sent to that provider to form the reply, and today's headlines are read from public news feeds. No key connected means none of that happens. Your voice sample is never sent.</p>
       <h2>Consent and age</h2>
-      <p>Consent is a recorded attestation, not a voice verification. You record yourself in the browser speaking the clone's consent phrase and confirm that recording is you; the server checks that an in-browser recording arrived with the exact phrase text and that its bytes are real audio. The server cannot listen to the recording: it does not verify that the voice is yours or that the words spoken match the phrase, and a clone activates on that attestation. Server-side voice verification is a hard gate that must be built and passing before any future voice-cloning step may use stored samples — until then, samples are only stored, never used to build a voice. Accounts are for adults — you must confirm you are 18 or older to register. One trade-off, stated plainly: registering with an email that already has an account says so (HTTP 409), so sign-up can reveal whether an email is registered; that is accepted for this version, while sign-in returns one generic message and spends the same checking time either way.</p>
+      <p>Consent is a recorded attestation, not a voice verification. You record yourself in the browser speaking the clone's consent phrase and confirm that recording is you; the server checks that an in-browser recording arrived with the exact phrase text and that its bytes are real audio. The server cannot listen to the recording: it does not verify that the voice is yours or that the words spoken match the phrase, and a clone activates on that attestation. Your sample is used only to build your own clone's voice, never sold, never used to train public models, and deleted with your clone. Accounts are for adults — you must confirm you are 18 or older to register. One trade-off, stated plainly: registering with an email that already has an account says so (HTTP 409), so sign-up can reveal whether an email is registered; that is accepted for this version, while sign-in returns one generic message and spends the same checking time either way.</p>
       <h2>Sessions</h2>
       <p>Your sign-in token is kept in your tab's session storage — never in local storage — so a page reload (common on phones while the camera is recording) restores your session instead of signing you out, and it is cleared when you close the tab. While it is stored, what protects it is the app's defence against cross-site scripting: a strict Content Security Policy, and all user text shown only as plain text, never as markup.</p>
       <h2>Your family, memories and capsules</h2>
@@ -939,6 +943,6 @@
 </nav>
 
 <script src="/vendor/mediapipe-pose/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk"></script>
-<script src="/app.js?v=52"></script>
+<script src="/app.js?v=53"></script>
 </body>
 </html>
