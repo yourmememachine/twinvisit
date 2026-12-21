@@ -144,10 +144,19 @@ function stopStreamTracks(stream) {
   if (!stream) return;
   try { stream.getTracks().forEach((t) => { try { t.stop(); } catch (e) {} }); } catch (e) {}
 }
+function realSafari() {
+  const ua = navigator.userAgent || "";
+  // Genuine Safari carries BOTH Version/ and Safari/ tokens and no
+  // other-browser / in-app tokens. It must never be blocked: the
+  // owner hit the overlay inside real Safari (address bar visible).
+  return /Version\/[\d.]+/.test(ua) && /Safari\//.test(ua) &&
+    !/CriOS|FxiOS|EdgiOS|OPiOS|FBAN|FBAV|Instagram|Line\/|MicroMessenger|Twitter|Snapchat|TikTok|WhatsApp|Telegram/.test(ua);
+}
 function inAppBrowser() {
   const ua = navigator.userAgent || "";
   if (!/iPhone|iPad|iPod/.test(ua)) return false;
   if (navigator.standalone) return false; // installed PWA is fine
+  if (realSafari()) return false; // real Safari: never an in-app browser
   if (/FBAN|FBAV|Instagram|Line\/|MicroMessenger|Twitter|Snapchat|TikTok|WhatsApp|Telegram/.test(ua)) return true;
   // WKWebView inside another app: AppleWebKit but no Safari token.
   return /AppleWebKit/.test(ua) && !/Safari\//.test(ua);
@@ -204,7 +213,10 @@ function showSafariCameraOverlay() {
 function cameraErrorMessage(e, what) {
   const name = (e && e.name) || "";
   const thing = what || "Camera/microphone";
-  if (name === "InvalidStateError") showSafariCameraOverlay();
+  // Overlay ONLY for a true in-app WKWebView. Real Safari hitting
+  // InvalidStateError (busy camera etc.) gets the retry message
+  // below, never the "open in Safari" wall it is already inside.
+  if (name === "InvalidStateError" && inAppBrowser()) showSafariCameraOverlay();
   if (name === "NotAllowedError" || name === "SecurityError")
     return thing + " blocked. Tap Allow when asked — if no popup, iPhone Settings → Safari → Camera → Allow and Microphone → Allow, then tap Record again.";
   if (name === "InvalidStateError" && inAppBrowser())
@@ -222,13 +234,12 @@ async function acquireMedia(opts) {
   (opts.stopFirst || []).forEach(stopStreamTracks);
   if (opts.stopFirst && opts.stopFirst.some(Boolean))
     await new Promise((r) => setTimeout(r, 300)); // let iOS release the camera
-  if (inAppBrowser()) {
-    // Detected in-app browser: camera is blocked there — don't retry
-    // into the same InvalidStateError, show the Safari instruction.
-    showSafariCameraOverlay();
-    const e = new Error("in-app browser camera blocked"); e.name = "InvalidStateError"; throw e;
-  }
+  // Always try getUserMedia first, even when the UA looks in-app:
+  // detection is a hint, not proof (SFSafariViewController and some
+  // WKWebViews can use the camera). The Safari overlay appears only
+  // after a real InvalidStateError failure in a non-Safari browser.
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    if (inAppBrowser()) showSafariCameraOverlay();
     const e = new Error("no mediaDevices"); e.name = "InvalidStateError"; throw e;
   }
   const facing = opts.facing || "user";
@@ -269,6 +280,8 @@ async function acquireMedia(opts) {
     }
   }
   stopStreamTracks(partial);
+  if (lastErr && lastErr.name === "InvalidStateError" && inAppBrowser())
+    showSafariCameraOverlay();
   throw lastErr || new Error("camera unavailable");
 }
 
@@ -404,7 +417,7 @@ function show(view) {
   if (view === "demo" || view === "chat") startCallTimer(view); else stopCallTimer();
   if (view === "chat") { greetAvatar("chat-avatar"); loadClones().then(() => { renderChatStarters(); renderPastTalks(); }); }
   if (view === "demo") greetAvatar("demo-avatar");
-  if (view !== "chat") { greetedCloneId = null; interruptChat(true); stopChatCamera(); document.body.classList.remove("clone-fullscreen"); }
+  if (view !== "chat") { greetedCloneId = null; interruptChat(true); stopChatCamera(); document.body.classList.remove("clone-fullscreen", "chat-typing"); }
   if (view !== "demo") { interruptDemo(); stopDemoCamera(); }
   if (view === "talk") loadClones().then(() => renderTalkHistory());
   if (view === "connections") {
@@ -5691,16 +5704,26 @@ $("chat-end").addEventListener("click", () => {
 function openChatComposer(focus) {
   const row = $("chat-composer");
   row.classList.remove("hidden");
+  document.body.classList.add("chat-typing");
   $("chat-type-toggle").setAttribute("aria-expanded", "true");
   if (focus) $("chat-text").focus();
 }
+function closeChatComposer() {
+  $("chat-composer").classList.add("hidden");
+  document.body.classList.remove("chat-typing");
+  $("chat-type-toggle").setAttribute("aria-expanded", "false");
+  if (document.activeElement === $("chat-text")) $("chat-text").blur();
+}
 $("chat-type-toggle").addEventListener("click", () => {
   primeSpeech();
-  const row = $("chat-composer");
-  const opening = row.classList.contains("hidden");
-  row.classList.toggle("hidden", !opening);
-  $("chat-type-toggle").setAttribute("aria-expanded", opening ? "true" : "false");
-  if (opening) $("chat-text").focus();
+  const opening = $("chat-composer").classList.contains("hidden");
+  if (opening) openChatComposer(true); else closeChatComposer();
+});
+$("chat-composer-close").addEventListener("click", closeChatComposer);
+$("chat-text").addEventListener("focus", () => {
+  document.body.classList.add("chat-typing");
+  /* Keyboard animates in: re-measure --kb as it settles. */
+  [80, 250, 500].forEach((ms) => setTimeout(syncKeyboardInset, ms));
 });
 /* Record-my-face lives in More, not on the call face. */
 (function () {
@@ -5828,7 +5851,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 50;
+const SHELL_VERSION = 51;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */
@@ -5927,17 +5950,19 @@ refreshInstallHint();
 
 /* iPhone keyboard: track the visual viewport so the composer
    rides above the keyboard instead of hiding behind it. */
+function syncKeyboardInset() {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+  document.documentElement.style.setProperty("--kb", kb + "px");
+  document.body.classList.toggle("kb-open", kb > 80);
+}
 (function trackKeyboard() {
   const vv = window.visualViewport;
   if (!vv) return;
-  const apply = () => {
-    const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
-    document.documentElement.style.setProperty("--kb", kb + "px");
-    document.body.classList.toggle("kb-open", kb > 80);
-  };
-  vv.addEventListener("resize", apply);
-  vv.addEventListener("scroll", apply);
-  apply();
+  vv.addEventListener("resize", syncKeyboardInset);
+  vv.addEventListener("scroll", syncKeyboardInset);
+  syncKeyboardInset();
 })();
 
 /* ---------- plans: Free 10 minutes, Plus, Legacy Family ---------- */
