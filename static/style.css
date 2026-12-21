@@ -1126,13 +1126,6 @@ body.demo-fullscreen #demo-more-sheet { position: fixed; left: 12px; right: 12px
 body.demo-fullscreen #view-demo .call-controls { bottom: calc(24px + var(--kb, 0px) + var(--safe-bottom, 0px)); }
 body.demo-fullscreen #view-demo .chat-input-row { bottom: calc(104px + var(--kb, 0px) + var(--safe-bottom, 0px)); }
 body.demo-fullscreen #demo-caption { bottom: calc(252px + var(--safe-bottom, 0px)); }
-.demo-wall { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;
-  background: rgba(10,34,35,.72); backdrop-filter: blur(8px); padding: 20px; }
-.demo-wall.hidden { display: none; }
-.demo-wall-card { background: var(--card); border: 1px solid rgba(217,184,117,.6); border-radius: 26px;
-  padding: 28px 24px; max-width: 380px; text-align: center; box-shadow: var(--shadow-card); }
-.demo-wall-card h2 { margin: 0 0 10px; }
-.demo-wall-card .btn { margin-top: 12px; }
 .demo-topbar { flex-wrap: nowrap; }
 .demo-pill { white-space: nowrap; font-size: 11px; padding: 7px 9px; }
 .demo-topbar select { max-width: 96px; font-size: 13px; padding: 6px 6px; }

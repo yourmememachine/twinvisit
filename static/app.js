@@ -3966,14 +3966,6 @@ async function saveDemoMemory(patch) {
   } catch (e) { /* best-effort */ }
   return demoMemory;
 }
-function renderDemoRemaining(seconds, warning) {
-  const el = $("demo-remaining");
-  if (!el || seconds === null || seconds === undefined) return;
-  const m = Math.floor(seconds / 60), sec = String(seconds % 60).padStart(2, "0");
-  el.textContent = (warning ? "⚠️ " : "") + m + ":" + sec;
-  if (seconds <= 0) showDemoWall();
-}
-function showDemoWall() { $("demo-wall").classList.remove("hidden"); }
 function learnFromDemoText(text, lang) {
   const patch = { language: lang || "en-US",
     summary: ((demoMemory.summary || "") + " Visitor: " + text).slice(-2000) };
@@ -4283,8 +4275,7 @@ function demoSend(textOverride) {
         method: "POST", headers: demoMemoryHeaders(),
         body: JSON.stringify({ question: text }), signal: ctl.signal,
       }).finally(() => clearTimeout(killer));
-      if (res.status === 402) { showDemoWall(); setDemoMode("idle"); return; }
-      if (res.ok) { const out = await res.json(); answer = out.answer; answerLang = out.language || lang; renderDemoRemaining(out.seconds_remaining, out.warning); }
+      if (res.ok) { const out = await res.json(); answer = out.answer; answerLang = out.language || lang; }
     } catch (e) { /* scripted fallback below */ }
     const finalAnswer = answer || demoReply(text, lang);
     $("demo-caption").textContent = finalAnswer; // text first, voice follows
@@ -4373,7 +4364,6 @@ $("welcome-demo").addEventListener("click", async () => {
   show("demo");
   const mem = await loadDemoMemory();
   $("demo-memory-indicator").textContent = "Memory on";
-  if (!state.token) renderDemoRemaining(mem.guest_seconds_remaining, mem.guest_seconds_remaining <= 60);
   if (mem.language && $("demo-language")) $("demo-language").value = mem.language;
   saveDemoMemory({ visit: true, language: mem.language || "en-US" });
   const fact = (mem.facts || []).slice(-1)[0];
@@ -4407,13 +4397,6 @@ $("demo-more").addEventListener("click", () => {
 $("demo-captions").addEventListener("click", toggleCaptions);
 $("chat-captions").addEventListener("click", toggleCaptions);
 applyCaptions();
-$("demo-wall-signin").addEventListener("click", () => {
-  $("demo-wall").classList.add("hidden");
-  show("auth");
-  $("auth-card").classList.remove("hidden");
-  $("auth-welcome").classList.add("hidden");
-});
-$("demo-wall-close").addEventListener("click", () => $("demo-wall").classList.add("hidden"));
 $("demo-forget").addEventListener("click", async () => {
   try {
     await fetch("/api/demo/memory", { method: "DELETE", headers: demoMemoryHeaders() });
@@ -5958,7 +5941,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 53;
+const SHELL_VERSION = 54;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

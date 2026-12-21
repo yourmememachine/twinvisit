@@ -3255,7 +3255,7 @@ def ensure_face_bank(video, folder, windows=None) -> bool:
     return True
 
 
-SHELL_VERSION = 53
+SHELL_VERSION = 54
 
 
 @app.get("/api/build")
@@ -3353,7 +3353,7 @@ def _demo_memory_row(key: str) -> dict:
     if row is None:
         return {"name": "", "language": "en-US", "facts": [],
                 "summary": "", "visits": 0, "returning": False,
-                "talk_seconds": 0, "guest_seconds_remaining": 300}
+                "talk_seconds": 0, "guest_seconds_remaining": None}
     import json as _json
     try:
         facts = _json.loads(row["facts"] or "[]")
@@ -3364,7 +3364,7 @@ def _demo_memory_row(key: str) -> dict:
             "facts": facts, "summary": row["summary"],
             "visits": row["visits"], "returning": row["visits"] > 0,
             "talk_seconds": used,
-            "guest_seconds_remaining": max(0, 300 - used)}
+            "guest_seconds_remaining": None}
 
 
 def _demo_user(request: Request):
@@ -3376,43 +3376,6 @@ def _demo_user(request: Request):
             return None
     return None
 
-
-def _demo_debit(key: str, seconds: int) -> int:
-    conn = db.connect()
-    try:
-        conn.execute(
-            "INSERT INTO demo_memory (owner_key, talk_seconds)"
-            " VALUES (?, ?) ON CONFLICT(owner_key) DO UPDATE SET"
-            " talk_seconds = talk_seconds + excluded.talk_seconds,"
-            " updated_at = datetime('now')", (key, int(seconds)))
-        conn.commit()
-        row = conn.execute(
-            "SELECT talk_seconds FROM demo_memory WHERE owner_key = ?",
-            (key,)).fetchone()
-    finally:
-        conn.close()
-    return int(row[0]) if row else int(seconds)
-
-
-def _demo_allowance(request: Request) -> dict:
-    """Guest: 5 talk minutes per device (+ IP cap). Signed-in:
-    plan minutes, owner exempt."""
-    user = _demo_user(request)
-    if user is not None:
-        plan = billing.plan_view(user)
-        return {"user": user, "remaining": plan["talk_seconds_remaining"],
-                "exempt": plan["exempt"], "guest": False}
-    key = _demo_memory_key(request)
-    used = _demo_memory_row(key)["talk_seconds"]
-    import hashlib as _hl
-    # Per visitor address, per day: without the day the cap is for
-    # life, and one shared proxy address locks out every guest.
-    day = datetime.now(timezone.utc).date().isoformat()
-    ip_key = "ip:" + _hl.sha256((_client_key(request) + day).encode()).hexdigest()
-    ip_used = _demo_memory_row(ip_key)["talk_seconds"]
-    remaining = max(0, min(300 - used, 900 - ip_used))
-    return {"user": None, "remaining": remaining, "exempt": False,
-            "guest": True, "key": key, "ip_key": ip_key}
 
 
 @app.get("/api/demo/memory")
@@ -3524,14 +3487,8 @@ def demo_chat(body: DemoChatBody, request: Request):
     """Maya answers anything: same brain as the clone (any question,
     news grounding, any language), persona Maya demo, memory-aware."""
     _rate("demo_chat_ip", _client_key(request), 240, 3600)
-    allow = _demo_allowance(request)
-    if not allow["exempt"] and allow["remaining"] is not None \
-            and allow["remaining"] <= 0:
-        raise HTTPException(status_code=402, detail={
-            "code": "demo_signin_required",
-            "message": "Your 5 free minutes with Maya are used up. "
-                       "Sign in free to keep talking — she will "
-                       "remember you."})
+    # Maya is unlimited: no guest timer, no sign-in wall,
+    # no plan debit for the demo. Memory still applies.
     mem = _demo_memory_row(_demo_memory_key(request))
     lines = []
     if mem["name"]:
@@ -3604,19 +3561,10 @@ def demo_chat(body: DemoChatBody, request: Request):
         _th.Thread(target=lambda: voice.request_demo_voice(
             first, lang=languages.detect(body.question)),
             daemon=True).start()
-    seconds = billing.estimate_talk_seconds(answer or body.question)
-    remaining = allow["remaining"]
-    if allow["guest"]:
-        used = _demo_debit(allow["key"], seconds)
-        _demo_debit(allow["ip_key"], seconds)
-        remaining = max(0, 300 - used)
-    elif allow["user"] is not None and not allow["exempt"]:
-        billing.debit_talk(allow["user"]["id"], seconds)
-        remaining = billing.plan_view(allow["user"])["talk_seconds_remaining"]
     return {"answer": answer, "language": languages.detect(body.question),
             "source": source, "brain_configured": brain.configured(),
-            "guest": allow["guest"], "seconds_remaining": remaining,
-            "warning": bool(remaining is not None and 0 < remaining <= 60)}
+            "guest": _demo_user(request) is None,
+            "seconds_remaining": None, "warning": False}
 
 
 # ---------- talk lines ----------

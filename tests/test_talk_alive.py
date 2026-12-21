@@ -323,7 +323,7 @@ def test_demo_chat_brain_memory_aware(client, monkeypatch):
     assert any("masala dosa" in m for m in seen["memories"])
 
 
-def test_demo_guest_five_minutes_then_signin_wall(client, monkeypatch):
+def test_demo_guest_unlimited_no_signin_wall(client, monkeypatch):
     from app import brain as brain_mod, db as db_mod
     monkeypatch.setattr(brain_mod, "answer",
                         lambda *a, **k: "A short answer for you today.")
@@ -334,19 +334,27 @@ def test_demo_guest_five_minutes_then_signin_wall(client, monkeypatch):
                     json={"question": "hello Maya"})
     assert r.status_code == 200
     assert r.json()["guest"] is True
-    assert 0 < r.json()["seconds_remaining"] < 300
-    # Exhaust the guest allowance server-side: refresh cannot reset.
+    assert r.json()["seconds_remaining"] is None
+    assert r.json()["warning"] is False
+    # Even a huge historical talk_seconds never walls Maya off.
     conn = db_mod.connect()
     try:
-        conn.execute("UPDATE demo_memory SET talk_seconds = 300"
+        conn.execute("UPDATE demo_memory SET talk_seconds = 999999"
                      " WHERE owner_key LIKE 'guest:%'")
         conn.commit()
     finally:
         conn.close()
     r = client.post("/api/demo/chat", headers=h,
                     json={"question": "hello again"})
-    assert r.status_code == 402
-    assert r.json()["detail"]["code"] == "demo_signin_required"
+    assert r.status_code == 200
+    assert r.json()["seconds_remaining"] is None
+    # Memory still works and reports unlimited.
+    mem = client.get("/api/demo/memory", headers=h).json()
+    assert mem["guest_seconds_remaining"] is None
+    # No timer pill / wall in the shipped shell.
+    html = client.get("/").text
+    assert "demo-remaining" not in html and "demo-wall" not in html
+    assert "5:00" not in html and "Memory on" in html
 
 
 def test_bitcoin_single_word_live_price(client, monkeypatch):
