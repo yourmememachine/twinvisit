@@ -3230,7 +3230,7 @@ def voice_audio(clone_id: int, key: str,
                  "Accept-Ranges": "bytes"})
 
 
-SHELL_VERSION = 49
+SHELL_VERSION = 50
 
 
 @app.get("/api/build")
@@ -3238,6 +3238,23 @@ def build_stamp():
     """Visible build stamp check: page purges caches + reloads
     once (loop-guarded per build) when this differs."""
     return {"build": SHELL_VERSION, "shell": SHELL_VERSION}
+
+
+class ClientErrorBody(BaseModel):
+    feature: str = Field(default="", max_length=40)
+    message: str = Field(default="", max_length=200)
+
+
+@app.post("/api/client-error")
+def client_error(body: ClientErrorBody, request: Request):
+    """Non-PII client diagnostics (feature + error name only) so
+    iPhone-only failures are visible in server logs. Rate-limited,
+    sanitized, never stored with user data."""
+    _rate("client_error_ip", _client_key(request), 30, 3600)
+    feature = re.sub(r"[^a-zA-Z0-9_-]", "", body.feature)[:40] or "unknown"
+    message = re.sub(r"[\r\n\t]", " ", body.message)[:200]
+    _log.warning("client-error feature=%s message=%s", feature, message)
+    return {"ok": True}
 
 
 @app.get("/api/version")

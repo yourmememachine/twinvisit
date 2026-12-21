@@ -28,6 +28,22 @@ const state = {
   poseLandmarks: null,
 };
 
+/* Non-PII diagnostics: feature + error name/message only, capped.
+   Never user text, email, token, or recording data. */
+let _errReports = 0;
+function reportError(feature, err) {
+  if (_errReports >= 5) return;
+  _errReports++;
+  try {
+    const msg = String((err && (err.name + ": " + err.message)) || err || "unknown").slice(0, 200);
+    fetch("/api/client-error", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ feature: String(feature).slice(0, 40), message: msg }),
+      keepalive: true }).catch(() => {});
+  } catch (e) { /* diagnostics never break the app */ }
+}
+window.addEventListener("error", (e) => reportError("window", e.error || e.message));
+window.addEventListener("unhandledrejection", (e) => reportError("promise", e.reason));
+
 /* ---------- session token storage ---------- */
 /* The token's one storage key. sessionStorage only — it survives a
    reload of this tab and dies with the tab. The token is never in
@@ -485,6 +501,17 @@ function makeRecorder(stream, kind) {
   const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
   return { rec, mime: rec.mimeType || mime };
 }
+/* Safari/iOS MediaRecorder can yield empty/invalid MP4 chunks with a
+   timeslice; start without one there (whole blob arrives on stop,
+   guided take is short). Other browsers keep 1s chunks so a crash
+   mid-take still leaves usable audio. */
+function startRecorder(rec) {
+  const ua = navigator.userAgent || "";
+  const safariLike = /iP(hone|ad|od)/.test(ua) ||
+    (/Safari/.test(ua) && !/Chrome|Chromium|CriOS|Edg/.test(ua));
+  if (safariLike) rec.start(); else rec.start(1000);
+}
+const MIN_RECORDING_BYTES = 8000;
 
 /* ---------- auth ---------- */
 function showAuthPanel(panel) {
@@ -1652,7 +1679,7 @@ $("consent-rec-btn").addEventListener("click", async () => {
     const ext = extForMime(mime, "webm");
     state.cloneVideoBlob = new Blob(chunks, { type: mime || "video/webm" });
     state.cloneVideoMime = mime;
-    if ((!state.sampleBlob || state.sampleBlob.size < 512) && state.cloneVideoBlob.size >= 512) {
+    if ((!state.sampleBlob || state.sampleBlob.size < MIN_RECORDING_BYTES) && state.cloneVideoBlob.size >= MIN_RECORDING_BYTES) {
       state.sampleBlob = state.cloneVideoBlob;
       state.sampleMime = mime || "video/mp4";
       updateCreateFinish();
@@ -1681,10 +1708,12 @@ $("consent-rec-btn").addEventListener("click", async () => {
     /* Safari empty-audio guard: second recorder can yield 0 bytes
        while guided MP4 has AAC voice. Use video blob; server
        extracts audio. If both empty, auto-retake below. */
-    if (state.sampleBlob.size < 512 && state.cloneVideoBlob && state.cloneVideoBlob.size >= 512) {
+    if (state.sampleBlob.size < MIN_RECORDING_BYTES && state.cloneVideoBlob && state.cloneVideoBlob.size >= MIN_RECORDING_BYTES) {
       state.sampleBlob = state.cloneVideoBlob;
       state.sampleMime = state.cloneVideoMime || "video/mp4";
     }
+    if (state.sampleBlob.size < MIN_RECORDING_BYTES)
+      reportError("voice-sample-empty", new Error("bytes=" + state.sampleBlob.size));
     const preview = $("sample-preview");
     const oldPreviewUrl = preview.dataset.blobUrl;
     preview.src = URL.createObjectURL(state.sampleBlob);
@@ -1703,8 +1732,8 @@ $("consent-rec-btn").addEventListener("click", async () => {
   };
   consentDrawing = true;
   drawConsentFrame();
-  rec.start(1000);
-  sampleRecorder.start(1000);
+  startRecorder(rec);
+  startRecorder(sampleRecorder);
   setConsentRecordingUi(true, "Stop");
   /* Guided enrollment: big preview, ONE instruction at a time.
      Neutral -> read aloud (script on screen) -> expressions in
@@ -1888,8 +1917,8 @@ $("record-retake").addEventListener("click", () => {
 $("create-finish").addEventListener("click", async () => {
   $("create-error").textContent = "";
   const m = createMissing();
-  if (!state.sampleBlob || state.sampleBlob.size < 512) {
-    if (state.cloneVideoBlob && state.cloneVideoBlob.size >= 512) { state.sampleBlob = state.cloneVideoBlob; state.sampleMime = state.cloneVideoMime || "video/mp4"; }
+  if (!state.sampleBlob || state.sampleBlob.size < MIN_RECORDING_BYTES) {
+    if (state.cloneVideoBlob && state.cloneVideoBlob.size >= MIN_RECORDING_BYTES) { state.sampleBlob = state.cloneVideoBlob; state.sampleMime = state.cloneVideoMime || "video/mp4"; }
     else {
     $("create-error").textContent = "First record: tap the red Record button — camera will ask Allow.";
     flashEl($("consent-rec-btn"));
@@ -1968,7 +1997,7 @@ $("create-finish").addEventListener("click", async () => {
    and ask for a re-record with a clear reason instead of
    building a weak clone. */
 async function checkSampleQuality(blob) {
-  if (!blob || blob.size < 512) {
+  if (!blob || blob.size < MIN_RECORDING_BYTES) {
     state.sampleBlob = null;
     $("sample-status").textContent = guideText().silence;
     updateCreateFinish();
@@ -2194,7 +2223,14 @@ $("mirror-record").addEventListener("click", () => {
   state.recorder.onstop = () => {
     recordDrawing = false;
     const ext = extForMime(mime, "webm");
-    const blob = new Blob(state.recordedChunks, { type: mime || "video/webm" });
+    const blob = new Blob(state.recordedChunks.filter((c) => c && c.size), { type: mime || "video/webm" });
+    if (blob.size < MIN_RECORDING_BYTES) {
+      reportError("mirror-empty", new Error("bytes=" + blob.size));
+      $("mirror-record").classList.remove("recording");
+      $("mirror-record-label").textContent = "Record";
+      $("mirror-status").textContent = "That recording came out empty — please tap Record and try again.";
+      return;
+    }
     const url = URL.createObjectURL(blob);
     const oldMirrorUrl = $("mirror-recording").dataset.blobUrl;
     $("mirror-recording").src = url;
@@ -3288,7 +3324,7 @@ async function fetchVoiceAudio(cloneId, key) {
    is only a labelled backup if the clone route fails. */
 async function fetchClonedSentence(sentence, clone, language) {
   const job = await api("/api/clones/" + clone.id + "/voice-reply",
-    { method: "POST", body: { text: sentence, language: language || "en-US" } });
+    { method: "POST", body: { text: sentence, language: language || clone.language || "en-US" } });
   if (job.status === "ready" || job.status === "pending") {
     const deadline = Date.now() + 30000;
     while (Date.now() < deadline) {
@@ -3988,7 +4024,7 @@ async function fetchDemoSentence(sentence, lang) {
   try {
     const res = await fetchWithTimeout("/api/demo/voice", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: sentence, language: lang || "en-US", emotion: emotionFor(sentence) }),
+      body: JSON.stringify({ text: sentence, language: lang || demoMemory.language || "en-US", emotion: emotionFor(sentence) }),
     }, 8000);
     if (!res.ok) return null;
     const job = await res.json();
@@ -4007,7 +4043,7 @@ async function fetchDemoSentence(sentence, lang) {
 let demoFillerBytes = null;
 function prefetchDemoFiller(lang) {
   if (demoFillerBytes) return;
-  fetchDemoSentence("Hmm.", lang || "en-US")
+  fetchDemoSentence("Hmm.", lang || demoMemory.language || "en-US")
     .then((b) => { if (b) demoFillerBytes = b; }).catch(() => {});
 }
 async function demoSpeakReply(answer, startedAt, lang) {
@@ -5792,7 +5828,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 49;
+const SHELL_VERSION = 50;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */
