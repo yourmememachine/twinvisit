@@ -2395,9 +2395,9 @@ function primeSpeech() {
       unlockedAudio.preload = "auto";
       unlockedAudio.playsInline = true;
     }
-    if (audioUnlocked || audioUnlocking) return true;
     if (chatState.cloneAudio === unlockedAudio && !unlockedAudio.paused)
       return true; // voice already playing: never touch it
+    if (audioUnlocked || audioUnlocking) return true;
     unlockedAudio.muted = false;
     unlockedAudio.volume = 1;
     unlockedAudio.src = silentClip();
@@ -2826,6 +2826,26 @@ function stopCloneAudio() {
   if (resolve) resolve();
 }
 
+/* First voice outcomes per session are reported (no user text):
+   session type, unlock state, clock, duration. Next "not
+   talking" report then carries evidence, not guesses. */
+let _voiceDiagReports = 0;
+function reportVoiceDiag(which, audio) {
+  if (_voiceDiagReports >= 3) return;
+  _voiceDiagReports++;
+  let sess = "?";
+  try { sess = navigator.audioSession ? navigator.audioSession.type : "none"; } catch (e) {}
+  try {
+    fetch("/api/client-error", { method: "POST",
+      headers: { "Content-Type": "application/json" }, keepalive: true,
+      body: JSON.stringify({ feature: ("voice-diag-" + which).slice(0, 40),
+        message: ("playing sess=" + sess + " unlocked=" + audioUnlocked +
+          " muted=" + audio.muted + " vol=" + audio.volume +
+          " dur=" + (isFinite(audio.duration) ? audio.duration.toFixed(1) : "?") +
+          " inapp=" + (typeof inAppBrowser === "function" ? inAppBrowser() : "?")).slice(0, 200) }),
+    }).catch(() => {});
+  } catch (e) {}
+}
 /* Play one voice reply (Maya demo or clone) as plain AAC on the
    tap-unlocked <audio> element. Deliberately NOT async before
    play(): when called from the hear-button tap, src is set and
@@ -2867,7 +2887,22 @@ function playCloneAudio(bytes, which, opts) {
       URL.revokeObjectURL(url);
       if (ok) {
         audioUnlocked = true;
-        setDiag("voice ready ✓ provider: " + (lastVoiceProvider || "clone-fast") + " · audio finished");
+        setDiag("voice ready \u2713 provider: " + (lastVoiceProvider || "clone-fast") + " \u00b7 audio finished");
+        if (!opts.optional) {
+          // Async play can fire "playing" yet be inaudible on
+          // iPhone (earpiece route / silent switch / in-app
+          // browser). Always leave the exact bytes on a big
+          // one-tap Hear button: a tap-anchored replay is the
+          // one route iOS never silences.
+          hearBytes[which] = bytes;
+          const btn = $(which + "-hear");
+          if (btn) {
+            btn.textContent = which === "demo"
+              ? "\u{1F50A} Hear Maya again"
+              : "\u{1F50A} Hear your clone again";
+            btn.classList.remove("hidden");
+          }
+        }
       } else if (!opts.optional && why !== "interrupted") {
         hearBytes[which] = bytes;
         const btn = $(which + "-hear");
@@ -2887,6 +2922,15 @@ function playCloneAudio(bytes, which, opts) {
     audio.onplaying = () => {
       playing = true;
       audioUnlocked = true;
+      // Audibility watchdog: "playing" with a frozen clock is
+      // silent failure on iPhone, not success.
+      timers.push(setTimeout(() => {
+        if (!settled && audio.currentTime < 0.15 && !audio.ended) {
+          try { audio.pause(); } catch (e) {}
+          done(false, "playing-but-stuck ct=" + audio.currentTime.toFixed(2));
+        }
+      }, 1500));
+      reportVoiceDiag(which, audio);
       setDiag("voice ready ✓ provider: " + (lastVoiceProvider || "clone-fast") + " · playing");
       if (!opts.optional) startElementMouth(bytes, audio);
       const dur = isFinite(audio.duration) && audio.duration > 0
@@ -4049,9 +4093,11 @@ function listenOnce(opts) {
   rec.onend = finish;
   opts.button.textContent = "●";
   opts.onStart();
-  // A loaded <audio> element can leave iOS recognition silent
-  // (WebKit bug 321436): release it first.
-  if (unlockedAudio) { unlockedAudio.pause(); unlockedAudio.removeAttribute("src"); }
+  // Pause any voice before listening, but NEVER strip src from
+  // the tap-unlocked element: resetting src re-locks iOS playback,
+  // so Maya's async reply play() then fires "playing" silently or
+  // is refused (owner: "not talking", v64). Pause alone is safe.
+  if (unlockedAudio && !unlockedAudio.paused) unlockedAudio.pause();
   setAudioSession("play-and-record");
   try { rec.start(); } catch (e) { failure = "hung"; finish(); return; }
   startTimer = setTimeout(() => giveUp("hung"), 5000);
@@ -4426,7 +4472,7 @@ async function fetchDemoSentence(sentence, lang) {
     const job = await res.json();
     noteVoiceProvider(job.provider);
     if (job.status === "unavailable" || job.status === "failed") return null;
-    const deadline = Date.now() + 12000;
+    const deadline = Date.now() + 30000; // cold voice worker >12s: never give up early
     while (Date.now() < deadline) {
       const audio = await fetchWithTimeout("/api/demo/voice-audio/" + job.key, {}, 5000);
       if (audio.ok) return await audio.arrayBuffer();
@@ -6122,6 +6168,25 @@ $("demo-hear").addEventListener("click", async () => {
   primeSpeech();
   if (lastReply.demo) demoSpeakReply(lastReply.demo, Date.now());
 });
+/* Maya test sound inside the tap: tone through the same element.
+   Splits phone speaker/silent-switch from Maya voice in one tap. */
+$("demo-test-sound").addEventListener("click", async () => {
+  primeSpeech();
+  setDiag("test: playing tone\u2026");
+  try {
+    const audio = unlockedAudio || new Audio();
+    unlockedAudio = audio;
+    audio.muted = false; audio.volume = 1; audio.playsInline = true;
+    try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}
+    audio.src = "/test-tone.m4a";
+    await audio.play();
+    setDiag("test tone: playing \u2014 hear it? check silent switch/volume");
+    reportVoiceDiag("demo-test", audio);
+  } catch (e) {
+    setDiag("test tone error: " + (e && e.name || e));
+    reportError("voice-test-demo", e);
+  }
+});
 $("chat-hear").addEventListener("click", async () => {
   hideHearButton("chat");
   const hearBtn = $("chat-hear");
@@ -6215,7 +6280,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 64;
+const SHELL_VERSION = 65;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

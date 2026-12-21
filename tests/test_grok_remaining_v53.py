@@ -58,5 +58,5 @@ def test_load_smoke_script():
     assert "ThreadPoolExecutor" in script and "p95" in script
 
 def test_shell_v60():
-    assert "SHELL_VERSION = 64" in MAIN and "SHELL_VERSION = 64" in JS
-    assert "twinvisit-shell-v64" in (ROOT / "static" / "sw.js").read_text()
+    assert "SHELL_VERSION = 65" in MAIN and "SHELL_VERSION = 65" in JS
+    assert "twinvisit-shell-v65" in (ROOT / "static" / "sw.js").read_text()
