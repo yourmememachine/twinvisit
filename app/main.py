@@ -3255,7 +3255,7 @@ def ensure_face_bank(video, folder, windows=None) -> bool:
     return True
 
 
-SHELL_VERSION = 56
+SHELL_VERSION = 57
 
 
 @app.get("/api/build")
@@ -3497,36 +3497,74 @@ def demo_chat(body: DemoChatBody, request: Request):
         lines.append(f"The visitor's name is {mem['name']}.")
     lines.extend(mem["facts"])
     q = body.question.strip().lower().strip("!.?")
+    # Reply language FIRST: instant answers must be in the asked /
+    # picked / spoken language, never English text with a Telugu
+    # voice (owner bug: welcome in Telugu, then English).
+    reply_language = languages.resolve(
+        body.question, spoken_language=body.spoken_language,
+        clone_language=mem.get("language"))
+    base = reply_language.split("-")[0]
+    _INSTANT = {
+        "te": {"greet": "నమస్కారం! మిమ్మల్ని చూడటం సంతోషంగా ఉంది. నన్ను ఏదైనా అడగండి — ఏ భాషలోనైనా.",
+               "joke": "ఫోన్ డాక్టర్ దగ్గరకు ఎందుకు వెళ్ళింది? దానికి చాలా బగ్స్ ఉన్నాయి! ఇప్పుడు మీ వంతు.",
+               "thanks": "ఎప్పుడైనా! మీతో మాట్లాడటానికి నేను ఇక్కడే ఉంటాను.",
+               "how": "నేను బాగున్నాను, ధన్యవాదాలు! మీరు ఎలా ఉన్నారు? నన్ను ఏదైనా అడగండి."},
+        "hi": {"greet": "नमस्ते! आपसे मिलकर अच्छा लगा। मुझसे कुछ भी पूछिए — किसी भी भाषा में।",
+               "joke": "फ़ोन डॉक्टर के पास क्यों गया? उसमें बहुत बग थे! अब आपकी बारी।",
+               "thanks": "कभी भी! मैं यहाँ हूँ जब भी आप बात करना चाहें।",
+               "how": "मैं ठीक हूँ, धन्यवाद! आप कैसे हैं? मुझसे कुछ भी पूछिए।"},
+        "es": {"greet": "¡Hola! Encantada de verte. Pregúntame lo que quieras, en cualquier idioma.",
+               "joke": "¿Por qué fue el teléfono al médico? ¡Tenía demasiados errores! Tu turno.",
+               "thanks": "¡Cuando quieras! Estoy aquí para hablar.",
+               "how": "Estoy bien, ¡gracias! ¿Cómo estás tú? Pregúntame lo que quieras."},
+        "fr": {"greet": "Bonjour ! Ravie de te voir. Demande-moi ce que tu veux, dans n'importe quelle langue.",
+               "joke": "Pourquoi le téléphone est-il allé chez le médecin ? Il avait trop de bugs ! À toi.",
+               "thanks": "Quand tu veux ! Je suis là pour parler.",
+               "how": "Je vais bien, merci ! Et toi ? Demande-moi ce que tu veux."},
+        "zh": {"greet": "你好！很高兴见到你。问我任何问题都可以，任何语言都行。",
+               "joke": "手机为什么去看医生？因为它有很多 bug！轮到你了。",
+               "thanks": "随时都可以！我在这里陪你聊天。",
+               "how": "我很好，谢谢！你怎么样？问我任何问题吧。"},
+    }
+    inst = _INSTANT.get(base, {})
     answer = None
-    if q in ("hello", "hi", "hey", "namaste", "hello maya", "hi maya"):
+    if q in ("hello", "hi", "hey", "namaste", "hello maya", "hi maya",
+             "namaskaram", "hola", "bonjour") or "నమస్కారం" in q or "नमस्ते" in q:
         name = mem["name"]
-        answer = (f"Hello{', ' + name if name else ''}! Lovely to "
-                  "see you. Ask me anything — news, prices, advice, "
-                  "in any language.")
+        answer = inst.get("greet") or (
+            f"Hello{', ' + name if name else ''}! Lovely to "
+            "see you. Ask me anything — news, prices, advice, "
+            "in any language.")
     elif q in ("tell me a joke", "joke", "make me laugh"):
-        answer = ("Why did the phone go to the doctor? It had too "
-                  "many bugs! Your turn — ask me anything.")
+        answer = inst.get("joke") or (
+            "Why did the phone go to the doctor? It had too "
+            "many bugs! Your turn — ask me anything.")
     elif q in ("who are you", "what are you", "your name"):
-        answer = ("I'm Maya, the TwinVisit demo sample clone — a "
-                  "made-up person so you can try talking to a twin "
-                  "before creating your own.")
-    elif q in ("thanks", "thank you", "bye", "goodbye"):
-        answer = "Any time! I am here whenever you want to talk."
+        answer = _DEMO_WHO.get(base) or (
+            "I'm Maya, the TwinVisit demo sample clone — a "
+            "made-up person so you can try talking to a twin "
+            "before creating your own.")
+    elif q in ("thanks", "thank you", "bye", "goodbye",
+               "dhanyavaadalu", "shukriya", "gracias", "merci"):
+        answer = inst.get("thanks") or "Any time! I am here whenever you want to talk."
+    elif q in ("how are you", "how are you today", "ela unnaru",
+               "ela unnavu", "kaise ho", "kaise hain", "como estas",
+               "comment allez vous") or "ఎలా ఉన్నారు" in q or "कैसे हैं" in q:
+        answer = inst.get("how") or (
+            "I'm well, thank you! How are you? Ask me anything.")
+    elif languages.requested_language(body.question):
+        # 'speak in Telugu' -> confirm IN that language, instantly.
+        answer = _DEMO_WHO.get(base) or inst.get("greet")
     if not answer:
-        # Instant localized identity/greeting: small local model
-        # garbles these in some languages; correct + fast here.
-        lang0 = languages.detect(body.question).split("-")[0]
+        lang0 = base
         who = any(w in body.question.lower() for w in (
             "कौन", "quién", "quien", "ఎవరు", "qui es", "qui êtes",
-            "是谁", "who are you", "your name"))
+            "是谁", "who are you", "your name", "nee peru", "tum kaun"))
         greet = any(w in body.question.lower() for w in (
             "नमस्ते", "hola", "నమస్కారం", "bonjour", "你好"))
         if lang0 in _DEMO_WHO and (who or greet):
             answer = _DEMO_WHO[lang0]
-            source = "instant"
-    reply_language = languages.resolve(
-        body.question, spoken_language=body.spoken_language,
-        clone_language=mem.get("language"))
+    source = "instant" if answer else "fallback"
     history = []
     for turn in (body.history or [])[-12:]:
         if isinstance(turn, dict) and turn.get("text"):
@@ -3534,7 +3572,8 @@ def demo_chat(body: DemoChatBody, request: Request):
                             str(turn["text"])[:500]))
     if not answer:
         answer = brain.topic_answer(body.question, reply_language)
-    source = "instant" if answer else "fallback"
+        if answer:
+            source = "instant"
     # Brain FIRST (any question, with conversation context).
     # Headlines are only a fallback for an EXPLICIT news ask when
     # the brain cannot answer — never a hijack of ordinary talk

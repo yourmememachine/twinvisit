@@ -95,6 +95,28 @@ def detect(text):
     return best if best_n >= 1 else DEFAULT_LANGUAGE
 
 
+_LANG_REQUEST = {
+    "te-IN": ("telugu", "తెలుగు"), "hi-IN": ("hindi", "हिंदी", "हिन्दी"),
+    "es-ES": ("spanish", "español", "espanol"), "fr-FR": ("french", "français", "francais"),
+    "zh-CN": ("chinese", "mandarin", "中文"), "ta-IN": ("tamil", "தமிழ்"),
+    "bn-IN": ("bengali", "বাংলা"), "ar-SA": ("arabic", "العربية"),
+    "de-DE": ("german", "deutsch"), "pt-PT": ("portuguese", "português"),
+    "en-US": ("english",),
+}
+_REQUEST_VERBS = ("speak", "talk", "answer", "reply", "chat", "matladu",
+                  "matladandi", "baat karo", "bolo", "habla", "parle")
+
+def requested_language(text):
+    """Explicit 'speak in Telugu' / 'telugu lo matladu' wins over
+    the English words the request itself is written in."""
+    q = (text or "").lower()
+    if not any(v in q for v in _REQUEST_VERBS):
+        return None
+    for code, names in _LANG_REQUEST.items():
+        if any(n in q for n in names):
+            return code
+    return None
+
 def resolve(text, spoken_language=None, clone_language=None):
     """Reply language for one talk turn.
 
@@ -106,6 +128,9 @@ def resolve(text, spoken_language=None, clone_language=None):
     English is exactly the bug this prevents. Typed English to
     a non-English clone (no spoken language) stays English.
     """
+    asked = requested_language(text)
+    if asked:
+        return asked
     detected = detect(text)
     if detected != DEFAULT_LANGUAGE:
         return detected

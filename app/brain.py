@@ -504,6 +504,26 @@ def _ask_local(system: str, question: str, timeout_cap: float = 0,
     return text or None
 
 
+_COMMON = {
+    "te": "నేను మీరు నువ్వు అది ఇది కాదు అవును ఎలా ఏమి చాలా బాగుంది సంతోషం ధన్యవాదాలు నమస్కారం మీకు నాకు ఉంటుంది ఉంది లేదు చేయండి అడగండి చెప్పండి".split(),
+    "hi": "मैं आप तुम यह वह नहीं हाँ कैसे क्या बहुत अच्छा धन्यवाद नमस्ते आपको मुझे है हैं करो पूछिए बताइए".split(),
+    "es": "yo tú usted es está no sí cómo qué muy bien gracias hola pregunta".split(),
+    "fr": "je tu vous est pas oui comment quoi très bien merci bonjour question".split(),
+    "zh": "我 你 您 是 不 好 谢谢 你好 问题 可以".split(),
+}
+
+def _usable_reply(out: str, reply_language: str) -> bool:
+    """Reject local-model garble: repetition loops and script text
+    with no common word of the language (owner saw nonsense)."""
+    words = out.split()
+    if len(words) >= 3 and len(set(w.strip("!.,") for w in words)) == 1:
+        return False
+    base = (reply_language or "").split("-")[0]
+    common = _COMMON.get(base)
+    if common and not any(c in out for c in common):
+        return False
+    return True
+
 def answer(clone_name: str, memories: list[str], question: str,
            history=None, summary: str = "", demo: bool = False,
            local_timeout: float = 0, reply_language: str = "") -> str | None:
@@ -580,6 +600,11 @@ def answer(clone_name: str, memories: list[str], question: str,
                         # in the right language instead.
                         logger.warning(
                             "brain %s answered English for %s; rejected",
+                            name, reply_language)
+                        continue
+                    if not _usable_reply(out, reply_language):
+                        logger.warning(
+                            "brain %s garbled %s reply; rejected",
                             name, reply_language)
                         continue
                 return out

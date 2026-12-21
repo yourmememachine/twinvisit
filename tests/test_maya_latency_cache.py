@@ -15,11 +15,11 @@ VOICE = (ROOT / "app" / "voice.py").read_text()
 WORKER = (ROOT / "app" / "clone_worker.py").read_text()
 
 
-def test_shell_v56_everywhere():
-    assert "twinvisit-shell-v56" in SW
-    assert "/app.js?v=56" in SW and "/style.css?v=56" in SW
-    assert "SHELL_VERSION = 56" in JS
-    assert "SHELL_VERSION = 56" in MAIN
+def test_shell_v57_everywhere():
+    assert "twinvisit-shell-v57" in SW
+    assert "/app.js?v=57" in SW and "/style.css?v=57" in SW
+    assert "SHELL_VERSION = 57" in JS
+    assert "SHELL_VERSION = 57" in MAIN
 
 
 def test_no_stale_shell_trap():

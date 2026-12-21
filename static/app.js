@@ -4250,7 +4250,10 @@ function demoSend(textOverride) {
   setEmotion("demo", userEmotion.demo);
   demoBubble(text, true);
   const picked = $("demo-language") ? $("demo-language").value : "en-US";
-  const lang = /[\u0900-\uFFFF]/.test(text) ? detectLanguage(text) : picked;
+  // Romanized Telugu/Hindi typed with picker on English must still
+  // answer in that language: detection wins, picker is fallback.
+  const detected = detectLanguage(text);
+  const lang = detected !== "en-US" ? detected : picked;
   learnFromDemoText(text, lang);
   setDemoMode("thinking");
   (async () => {
@@ -4361,10 +4364,17 @@ $("welcome-demo").addEventListener("click", async () => {
   if (mem.language && $("demo-language")) $("demo-language").value = mem.language;
   saveDemoMemory({ visit: true, language: mem.language || "en-US" });
   const fact = (mem.facts || []).slice(-1)[0];
-  const greet = mem.returning || mem.name
+  const greetByLang = {
+    "te-IN": "నమస్కారం! నేను మాయా, డెమో క్లోన్‌ని. నన్ను ఏదైనా అడగండి.",
+    "hi-IN": "नमस्ते! मैं माया हूँ, डेमो क्लोन। मुझसे कुछ भी पूछिए।",
+    "es-ES": "¡Hola! Soy Maya, la clon de demostración. Pregúntame lo que quieras.",
+    "fr-FR": "Bonjour ! Je suis Maya, la clone de démonstration. Demande-moi ce que tu veux.",
+    "zh-CN": "你好！我是 Maya，演示克隆。问我任何问题吧。",
+  };
+  const greet = greetByLang[mem.language] || (mem.returning || mem.name
     ? "Welcome back" + (mem.name ? ", " + mem.name : "") + "! It's Maya." +
       (fact ? " Last time you told me: " + fact + "." : "") + " Ask me something."
-    : "Hello! I'm Maya, a sample clone. Ask me something.";
+    : "Hello! I'm Maya, a sample clone. Ask me something.");
   demoSpeakReply(greet, Date.now(), mem.language || "en-US");
 });
 $("demo-type").addEventListener("click", () => {
@@ -5936,7 +5946,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 56;
+const SHELL_VERSION = 57;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

@@ -84,7 +84,7 @@ def test_ten_questions_distinct_no_headlines(client, monkeypatch):
         r = client.post("/api/demo/chat", headers=h, json={
             "question": q, "history": history})
         assert r.status_code == 200, r.text
-        assert r.json()["source"] == "brain"
+        assert r.json()["source"] in ("brain", "instant")  # how-are-you is instant v57
         answers.append(r.json()["answer"])
         history += [{"role": "you", "text": q},
                     {"role": "maya", "text": r.json()["answer"]}]
@@ -143,8 +143,8 @@ def test_mic_language_follows_reply_in_shell():
     assert "spoken_language: lang" in js
     assert "demoMemory.language = answerLang" in js
     assert "history: demoHistory.slice(-12)" in js
-    assert "SHELL_VERSION = 56" in js
-    assert "twinvisit-shell-v56" in (ROOT / "static/sw.js").read_text()
+    assert "SHELL_VERSION = 57" in js
+    assert "twinvisit-shell-v57" in (ROOT / "static/sw.js").read_text()
 
 
 def test_composer_clears_after_send_all_layouts():
