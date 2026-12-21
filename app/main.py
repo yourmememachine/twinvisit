@@ -3230,7 +3230,7 @@ def voice_audio(clone_id: int, key: str,
                  "Accept-Ranges": "bytes"})
 
 
-SHELL_VERSION = 46
+SHELL_VERSION = 47
 
 
 @app.get("/api/build")
@@ -4370,13 +4370,13 @@ _CHAT_THANKS = frozenset({"thank you", "thanks", "thankyou"})
 _CHAT_BYES = frozenset({"bye", "goodbye", "good bye", "see you", "see you later"})
 
 
-def _chat_smalltalk(question: str, clone_name: str) -> str | None:
+def _chat_smalltalk(question: str, clone_name: str, language: str = "") -> str | None:
     """Warm replies for greetings/thanks/goodbyes. These claim no
     memory — they only acknowledge the person talking."""
     cleaned = re.sub(r"[^a-z ]+", "", question.lower()).strip()
     cleaned = re.sub(r"\s+", " ", cleaned)
     name = clone_name.strip() or "your clone"
-    lang = languages.detect(question)
+    lang = language or languages.detect(question)
     i18n = {
         "hi-IN": ("नमस्ते, मैं {name} हूँ। आपसे बात करके अच्छा लगा। मुझसे कुछ भी पूछिए।",
                   "आपका बहुत धन्यवाद। फिर कभी भी मुझसे बात कीजिए।",
@@ -4394,9 +4394,9 @@ def _chat_smalltalk(question: str, clone_name: str) -> str | None:
                   "非常感谢。随时和我说话。",
                   "暂时再见。你想说话时我都在这里。"),
     }
-    greet_words = ("नमस्ते", "नमस्कार", "నమస్కారం", "హలో", "hola", "bonjour", "你好", "namaste", "namaskaram", "ela unnaru", "kaise ho")
-    thanks_words = ("धन्यवाद", "ధన్యవాదాలు", "gracias", "merci", "谢谢", "dhanyavaad")
-    bye_words = ("अलविदा", "వీడ్కోలు", "adiós", "adios", "au revoir", "再见")
+    greet_words = ("नमस्ते", "नमस्कार", "నమస్కారం", "హలో", "hola", "bonjour", "你好", "namaste", "namaskaram", "ela unnaru", "ela unnavu", "kaise ho", "kaise hain")
+    thanks_words = ("धन्यवाद", "ధన్యవాదాలు", "gracias", "merci", "谢谢", "dhanyavaad", "dhanyavaadaalu", "shukriya")
+    bye_words = ("अलविदा", "వీడ్కోలు", "adiós", "adios", "au revoir", "再见", "veedkolu", "alvida")
     q = question.lower()
     if lang in i18n:
         if any(w in q for w in greet_words):
@@ -4405,6 +4405,9 @@ def _chat_smalltalk(question: str, clone_name: str) -> str | None:
             return i18n[lang][1]
         if any(w in q for w in bye_words):
             return i18n[lang][2]
+    if lang in i18n and (cleaned in _CHAT_GREETINGS or
+                         cleaned.startswith(("hello", "hi ", "hey"))):
+        return i18n[lang][0].format(name=name)
     if cleaned in _CHAT_GREETINGS or cleaned.startswith(("hello ", "hi ", "hey ")):
         return (
             f"Hello, it's {name}. It's good to hear from you. "
@@ -4425,11 +4428,11 @@ _FALLBACK_I18N = {
     "fr-FR": "C'est une bonne question. Je n'ai pas encore enregistré de réponse à cela, alors je ne vais pas l'inventer. Ajoutez-la à mes souvenirs et je m'en souviendrai.",
 }
 
-def _chat_warm_fallback(question: str, clone_name: str) -> str:
+def _chat_warm_fallback(question: str, clone_name: str, language: str = "") -> str:
     """Honest miss, said warmly: acknowledge the question, admit
     nothing is saved, never invent an answer."""
     name = clone_name.strip() or "your clone"
-    local = _FALLBACK_I18N.get(languages.detect(question))
+    local = _FALLBACK_I18N.get(language or languages.detect(question))
     if local:
         return local
     variants = (
@@ -4447,6 +4450,10 @@ def _chat_warm_fallback(question: str, clone_name: str) -> str:
 class ChatBody(BaseModel):
     question: str = Field(min_length=1, max_length=500)
     session_id: int | None = None
+    # Language the mic was listening in (clone home language).
+    # Lets the server answer in the spoken language even when
+    # the transcript is romanized or imperfect.
+    spoken_language: str | None = Field(default=None, max_length=20)
 
     @field_validator("question")
     @classmethod
@@ -4516,6 +4523,9 @@ def chat_with_clone(
         ).fetchall()
     finally:
         conn.close()
+    reply_language = languages.resolve(
+        body.question, spoken_language=body.spoken_language,
+        clone_language=clone.get("language"))
     qa_entries = [e for e in all_entries if e["kind"] == "qa"]
     match = _match_qa(qa_entries, body.question)
     source = "memory"
@@ -4524,7 +4534,7 @@ def chat_with_clone(
         language = match["language"] or languages.DEFAULT_LANGUAGE
         matched, memory_id = True, match["id"]
     else:
-        smalltalk = _chat_smalltalk(body.question, clone["name"])
+        smalltalk = _chat_smalltalk(body.question, clone["name"], reply_language)
         brain_answer = None
         if smalltalk is None and brain.configured():
             memory_lines = []
@@ -4554,13 +4564,14 @@ def chat_with_clone(
                     hconn.close()
             brain_answer = brain.answer(
                 clone["name"], memory_lines, body.question,
-                history=history, summary=summary)
+                history=history, summary=summary,
+                reply_language=reply_language)
         if brain_answer:
             answer, source = brain_answer, "brain"
         else:
-            answer = smalltalk or _chat_warm_fallback(body.question, clone["name"])
+            answer = smalltalk or _chat_warm_fallback(body.question, clone["name"], reply_language)
             source = "fallback"
-        language = languages.detect(body.question)
+        language = reply_language
         matched, memory_id = False, None
     conn = db.connect()
     try:

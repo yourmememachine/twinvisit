@@ -123,7 +123,16 @@ def _live_cache() -> dict:
     return {}
 
 
-def topic_answer(question: str) -> str | None:
+_TOPIC_I18N = {
+    "te-IN": "{name} ఇప్పుడు సుమారు ${price:,.0f} అమెరికన్ డాలర్లకు ట్రేడ్ అవుతోంది. ఇది నేను ఇప్పుడే చూసిన లైవ్ ధర.",
+    "hi-IN": "{name} अभी लगभग ${price:,.0f} अमेरिकी डॉलर पर ट्रेड हो रहा है। यह वही लाइव कीमत है जो मैंने अभी देखी।",
+    "es-ES": "{name} cotiza ahora a unos ${price:,.0f} dólares. Es el precio en vivo que acabo de consultar.",
+    "fr-FR": "{name} se négocie actuellement à environ ${price:,.0f} dollars. C'est le prix en direct que je viens de vérifier.",
+    "zh-CN": "{name} 现在大约以 ${price:,.0f} 美元交易。这是我刚查到的实时价格。",
+}
+
+
+def topic_answer(question: str, language: str = "en-US") -> str | None:
     """Live factual answer for single-word/topic queries (crypto
     price) from a free public spot-price feed. None if not a
     recognised topic or the feed is down — never invent a price."""
@@ -134,6 +143,9 @@ def topic_answer(question: str) -> str | None:
     symbol, name = hit
     cached_file = _live_cache().get("prices", {}).get(symbol)
     if cached_file:
+        tmpl = _TOPIC_I18N.get(language)
+        if tmpl:
+            return tmpl.format(name=name, price=float(cached_file))
         return (f"{name} is trading at about ${float(cached_file):,.0f} "
                 "US dollars right now. That is the live spot price I "
                 "just checked. Want the latest crypto news too?")
@@ -152,6 +164,9 @@ def topic_answer(question: str) -> str | None:
             return (f"I could not check the live {name} price just "
                     "now — the price feed did not answer. Ask me "
                     "again in a minute and I will retry.")
+    tmpl = _TOPIC_I18N.get(language)
+    if tmpl:
+        return tmpl.format(name=name, price=price)
     return (f"{name} is trading at about ${price:,.0f} US dollars "
             "right now. That is the live spot price I just checked. "
             "Want the latest crypto news too?")
@@ -249,9 +264,19 @@ def _post_json(url: str, payload: dict, headers: dict) -> dict:
         return json.loads(raw.decode("utf-8", "replace"))
 
 
+_LANG_NAMES = {
+    "te-IN": "Telugu, written in Telugu script (తెలుగు)",
+    "hi-IN": "Hindi, written in Devanagari script (हिन्दी)",
+    "es-ES": "Spanish", "fr-FR": "French", "zh-CN": "Mandarin Chinese",
+    "zh-TW": "Traditional Chinese", "ta-IN": "Tamil", "bn-IN": "Bengali",
+    "ar-SA": "Arabic", "de-DE": "German", "pt-PT": "Portuguese",
+}
+
+
 def _persona_prompt(clone_name: str, memories: list[str],
                     headlines: list[str], history=None,
-                    summary: str = "", demo: bool = False) -> str:
+                    summary: str = "", demo: bool = False,
+                    reply_language: str = "") -> str:
     today = datetime.now(timezone.utc).strftime("%A %d %B %Y")
     # The name sits in the instruction text itself, so it gets the
     # strictest treatment: one line, short, delimiters neutralised.
@@ -264,6 +289,11 @@ def _persona_prompt(clone_name: str, memories: list[str],
         "a video call. Keep answers short enough to say out loud: two "
         "to four sentences unless asked for more. Answer in the "
         "language the question was asked in — always, whatever that language is, even if memories are saved in another language.",
+        (f"Reply ONLY in {_LANG_NAMES.get(reply_language, reply_language)} "
+         f"({reply_language}). The question may be romanized or "
+         "transcribed imperfectly; still answer fully in that "
+         "language, never in English."
+         if reply_language and reply_language != "en-US" else ""),
         f"Today is {today}.",
         ("You are Maya, the TwinVisit demo sample clone — a made-up "
          "person for demonstration, not a real person. Answer any "
@@ -441,7 +471,7 @@ def _ask_local(system: str, question: str, timeout_cap: float = 0,
 
 def answer(clone_name: str, memories: list[str], question: str,
            history=None, summary: str = "", demo: bool = False,
-           local_timeout: float = 0) -> str | None:
+           local_timeout: float = 0, reply_language: str = "") -> str | None:
     """A world-knowledge answer in persona, or None when no key is
     configured or every provider fails (caller falls back
     honestly). Free providers rotate: if the first is capped or
@@ -453,7 +483,7 @@ def answer(clone_name: str, memories: list[str], question: str,
     # The question reaches providers as the user turn; strip
     # control chars and cap length like every other field.
     question = _sanitize_field(question, 2000)
-    topic = topic_answer(question)
+    topic = topic_answer(question, reply_language or "en-US")
     if topic:
         return topic
     headlines = fetch_headlines() if is_news_question(question) else []
@@ -467,14 +497,18 @@ def answer(clone_name: str, memories: list[str], question: str,
         system = (
             "You are Maya, the TwinVisit demo sample clone, not a "
             "real person. Answer warmly in 2-3 short sentences, in "
-            "the language of the question. Personal facts only from: "
+            "the language of the question"
+            + (f" — reply ONLY in {_LANG_NAMES.get(reply_language, reply_language)}, never English"
+               if reply_language and reply_language != "en-US" else "")
+            + ". Personal facts only from: "
             + (mem or "nothing saved yet")
             + ". Never invent personal facts. "
             + (("Today's headlines: " + heads) if heads else
                "For today's events say you could not check."))
     else:
         system = _persona_prompt(clone_name, memories[:40], headlines,
-                                 history, summary, demo=demo)
+                                 history, summary, demo=demo,
+                                 reply_language=reply_language)
     order = [which] + [p for p in ("gemini", "groq") if p != which]
     if os.environ.get("TWINVISIT_LOCAL_BRAIN") == "1" and "local" not in order:
         order.append("local")
@@ -491,6 +525,16 @@ def answer(clone_name: str, memories: list[str], question: str,
             else:
                 out = _ask_groq(system, question)
             if out:
+                if reply_language and reply_language != "en-US":
+                    from . import languages as _langs
+                    if _langs.detect(out) == "en-US":
+                        # Brain answered English to a non-English
+                        # turn: never ship that; caller falls back
+                        # in the right language instead.
+                        logger.warning(
+                            "brain %s answered English for %s; rejected",
+                            name, reply_language)
+                        continue
                 return out
         except Exception as exc:
             # Provider name + exception type only: never keys,

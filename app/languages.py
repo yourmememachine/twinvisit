@@ -70,8 +70,8 @@ _LATIN_HINTS = {
     "nl-NL": "hallo dank je hoe gaat het ik waar wanneer alsjeblieft".split(),
     "tr-TR": "merhaba teşekkür nasılsın ben nerede ne zaman lütfen".split(),
     "id-ID": "halo terima kasih apa kabar saya di mana kapan tolong".split(),
-    "hi-IN": "namaste kaise ho aap mera mujhe kya hai dhanyavaad".split(),
-    "te-IN": "namaskaram ela unnaru meeru naaku enti dhanyavaadaalu".split(),
+    "hi-IN": "namaste namaskar kaise kaisa kaisi ho hai hain aap tum mera meri mujhe kya kahan kab kyun kaun dhanyavaad shukriya hindi mein baat karo aaj kal abhi nahi haan accha theek batao bolo suno naam ghar khana paani dost bhai behen maa papa".split(),
+    "te-IN": "namaskaram namaste ela unnaru unnavu unnava meeru nuvvu nenu naaku naa nee enti evaru ekkada eppudu enduku dhanyavaadaalu dhanyavaadalu telugu matladu matladandi cheppu cheppandi bagunnanu bagunnava bagunnara ivvala repu ippudu kaadu avunu peru illu intiki amma nanna akka chelli tammudu snehitudu annam neellu".split(),
 }
 
 def detect(text):
@@ -93,3 +93,23 @@ def detect(text):
         if n > best_n:
             best, best_n = code, n
     return best if best_n >= 1 else DEFAULT_LANGUAGE
+
+
+def resolve(text, spoken_language=None, clone_language=None):
+    """Reply language for one talk turn.
+
+    Script/romanized detection wins when it finds a language.
+    When the transcript looks English but the mic was listening
+    in a non-English language (the clone's home language), the
+    spoken language wins — an English recognizer hearing Telugu
+    produces English-looking gibberish, and answering that in
+    English is exactly the bug this prevents. Typed English to
+    a non-English clone (no spoken language) stays English.
+    """
+    detected = detect(text)
+    if detected != DEFAULT_LANGUAGE:
+        return detected
+    for cand in (spoken_language,):
+        if is_allowed(cand) and cand != DEFAULT_LANGUAGE:
+            return cand
+    return detected

@@ -2650,6 +2650,7 @@ $("talk-export").addEventListener("click", async () => {
    Show my clone, and that preview is never recorded or sent. */
 const chatState = {
   sessionId: null,
+  lang: null, // reply/recognition language; clone home language wins
   mode: "idle", // idle | listening | thinking | speaking
   speakToken: 0, // bumped to interrupt a reply mid-sentence
   cameraStream: null,
@@ -3285,6 +3286,7 @@ async function greetCloneVoice() {
   const clone = cloneById($("chat-clone-select").value);
   if (!clone || !clone.has_voice_sample || greetedCloneId === clone.id) return;
   greetedCloneId = clone.id;
+  chatState.lang = clone.language || chatState.lang;
   const greetings = {"hi-IN":"नमस्ते, आपको देखकर बहुत अच्छा लगा।","te-IN":"నమస్కారం, మిమ్మల్ని చూడటం చాలా సంతోషంగా ఉంది.","es-ES":"Hola, es muy bueno verte.","fr-FR":"Bonjour, c'est très bon de te voir.","zh-CN":"你好，见到你真好。","zh-TW":"你好，見到你真好。"};
   const line = greetings[clone.language] || "Hello, it is really good to see you.";
   lastReply.chat = line;
@@ -3471,7 +3473,7 @@ async function resumeTalk() {
 }
 window.addEventListener("online", () => toast("Back online — your talk is right where you left it."));
 
-async function chatSend(textOverride) {
+async function chatSend(textOverride, spokenLanguage) {
   primeSpeech(); // inside the tap: unlocks voice on iPhone Safari
   $("chat-error").textContent = "";
   const clone = cloneById($("chat-clone-select").value);
@@ -3488,7 +3490,8 @@ async function chatSend(textOverride) {
   try {
     const res = await api("/api/clones/" + clone.id + "/chat", {
       method: "POST",
-      body: { question: text, session_id: chatState.sessionId },
+      body: { question: text, session_id: chatState.sessionId,
+              spoken_language: spokenLanguage || null },
     });
     chatState.sessionId = res.session_id;
     try { localStorage.setItem("twinvisit-talk-" + clone.id, String(res.session_id)); } catch (e) {}
@@ -3604,6 +3607,8 @@ function startNewTalk() {
 }
 $("chat-new").addEventListener("click", startNewTalk);
 $("chat-clone-select").addEventListener("change", () => {
+  const picked = cloneById($("chat-clone-select").value);
+  chatState.lang = (picked && picked.language) || null;
   loadCloneVideo();
   updateStageNames();
   startNewTalk();
@@ -3655,7 +3660,10 @@ if (SpeechRec) {
     if (chatState.recognition) { chatState.recognition.stop(); return; }
     const rec = new SpeechRec();
     chatState.recognition = rec;
-    rec.lang = chatState.lang || navigator.language || "en-US";
+    const talkClone = cloneById($("chat-clone-select").value);
+    rec.lang = (talkClone && talkClone.language) || chatState.lang ||
+      navigator.language || "en-US";
+    chatState.lang = rec.lang;
     rec.interimResults = true;
     $("chat-mic").textContent = "●";
     setChatMode("listening");
@@ -3666,7 +3674,7 @@ if (SpeechRec) {
         else interim += result[0].transcript;
       }
       $("chat-text").value = finalText || interim;
-      if (finalText.trim()) chatSend(finalText);
+      if (finalText.trim()) chatSend(finalText, rec.lang);
     };
     const done = () => {
       if (chatState.recognition !== rec) return; // a newer session owns the mic
@@ -4111,7 +4119,8 @@ if (SpeechRec) {
     if (demoState.recognition) { demoState.recognition.stop(); return; }
     const rec = new SpeechRec();
     demoState.recognition = rec;
-    rec.lang = chatState.lang || navigator.language || "en-US";
+    rec.lang = ($("demo-language") && $("demo-language").value) ||
+      demoMemory.language || navigator.language || "en-US";
     rec.interimResults = true;
     $("demo-mic").textContent = "●";
     setDemoMode("listening");
@@ -5713,7 +5722,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 46;
+const SHELL_VERSION = 47;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 if ("serviceWorker" in navigator) {
