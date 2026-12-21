@@ -3478,20 +3478,11 @@ async function speakSentenceCloned(sentence, clone, token, language, prefetched)
   setChatMode("speaking");
   visemeText = sentence; visemeStartedAt = performance.now();
   let bytes = null;
-  /* Filler in his own voice if generation takes over 1.3s, so
-     the call never sits in dead silence (cached server-side). */
-  const fillerTimer = setTimeout(async () => {
-    if (stale()) return;
-    try {
-      const filler = await fetchClonedSentence("Hmm.", clone, language);
-      if (filler && !stale() && !bytes) await playCloneAudio(filler, "chat", { optional: true });
-    } catch (e) { /* filler is optional */ }
-  }, 1300);
+  // No filler audio (owner order): silence until the real answer.
   try {
     bytes = prefetched ? await prefetched
       : await fetchClonedSentence(sentence, clone, language);
   } catch (e) { bytes = null; }
-  clearTimeout(fillerTimer);
   if (stale()) return true;
   if (!bytes) return false; // caller falls back, clearly labelled
   const video = $("chat-clone-video");
@@ -3658,7 +3649,7 @@ async function chatSend(textOverride, spokenLanguage) {
   const text = (textOverride !== undefined ? textOverride : $("chat-text").value).trim();
   if (!text) return;
   clearChatTyping();
-  if (textOverride === undefined) $("chat-text").value = "";
+  $("chat-text").value = ""; // clear box after send, all layouts
   userEmotion.chat = emotionFor(text);
   setEmotion("chat", userEmotion.chat);
   chatBubble(text, true);
@@ -3906,8 +3897,11 @@ if (SpeechRec) {
     listenOnce({
       state: chatState, button: $("chat-mic"),
       // v46/47: listen in the clone's language and keep it for the reply
-      lang: (chatState.lang = (cloneById($("chat-clone-select").value) || {}).language ||
-        chatState.lang || navigator.language || "en-US"),
+      // Mic follows the last reply language; clone home language
+      // is only the starting point (set when entering the call).
+      lang: (chatState.lang = chatState.lang ||
+        (cloneById($("chat-clone-select").value) || {}).language ||
+        navigator.language || "en-US"),
       onStart: () => setChatMode("listening"),
       onText: (t) => { $("chat-text").value = t; },
       onSend: (t) => chatSend(t, chatState.lang),
@@ -4016,7 +4010,7 @@ const DEMO_MEMORIES = [
 const DEMO_FALLBACKS = [
   "That's a lovely question. As a demo, I only know a few sample memories — try asking about my childhood, my family, or my favourite food. Your real clone would answer from memories you saved.",
   "I wish I knew that one! I'm just a sample clone with a handful of made-up memories. Ask me how consent works here, or what advice I'd give you.",
-  "Hmm, that one is beyond my demo memories, and I'd rather say so than make something up. Try one of the starters above — or create your own clone and teach it your answers.",
+  "That one is beyond my demo memories, and I'd rather say so than make something up. Try one of the starters above — or create your own clone and teach it your answers.",
 ];
 
 const DEMO_I18N = {
@@ -4057,6 +4051,7 @@ function demoReply(question, lang) {
 }
 
 const demoState = { mode: "idle", speakToken: 0, cameraStream: null, recognition: null };
+const demoHistory = []; // recent turns, sent for conversation context
 let demoTypingTimer = null; // single-instance; cleared on send/end/leave
 function clearDemoTyping() {
   if (demoTypingTimer) { clearTimeout(demoTypingTimer); demoTypingTimer = null; }
@@ -4152,12 +4147,6 @@ async function fetchDemoSentence(sentence, lang) {
   return null;
 }
 
-let demoFillerBytes = null;
-function prefetchDemoFiller(lang) {
-  if (demoFillerBytes) return;
-  fetchDemoSentence("Hmm.", lang || demoMemory.language || "en-US")
-    .then((b) => { if (b) demoFillerBytes = b; }).catch(() => {});
-}
 async function demoSpeakReply(answer, startedAt, lang) {
   lastReply.demo = answer;
   setEmotion("demo", ["sad", "concerned"].includes(userEmotion.demo) ? userEmotion.demo : (emotionFor(answer) !== "neutral" ? emotionFor(answer) : userEmotion.demo));
@@ -4180,17 +4169,8 @@ async function demoSpeakReply(answer, startedAt, lang) {
     prefetched = voiceOn && i + 1 < sentences.length
       ? fetchDemoSentence(sentences[i + 1], lang).catch(() => null) : null;
     let bytes = null;
-    const fillerTimer = setTimeout(async () => {
-      if (token !== demoState.speakToken || bytes) return;
-      const filler = demoFillerBytes ||
-        await fetchDemoSentence("Hmm.", lang);
-      if (filler && token === demoState.speakToken && !bytes) {
-        setDemoMode("speaking");
-        await playCloneAudio(filler, "demo", { optional: true });
-      }
-    }, 600);
+    // No filler audio (owner order).
     try { bytes = current ? await current : null; } catch (e) { bytes = null; }
-    clearTimeout(fillerTimer);
     if (token !== demoState.speakToken) return;
     if (bytes && voiceOn) {
       hideHearButton("demo");
@@ -4241,7 +4221,7 @@ function demoSend(textOverride) {
   const text = (textOverride !== undefined ? textOverride : $("demo-text").value).trim();
   if (!text) return;
   clearDemoTyping();
-  if (textOverride === undefined) $("demo-text").value = "";
+  $("demo-text").value = ""; // clear box after send, all layouts
   userEmotion.demo = emotionFor(text);
   setEmotion("demo", userEmotion.demo);
   demoBubble(text, true);
@@ -4249,23 +4229,6 @@ function demoSend(textOverride) {
   const lang = /[\u0900-\uFFFF]/.test(text) ? detectLanguage(text) : picked;
   learnFromDemoText(text, lang);
   setDemoMode("thinking");
-  // Instant acknowledgement in Maya's own voice (<300ms: the
-  // clip is prefetched and cached) while the brain answers —
-  // silence after send is what made her feel slow.
-  if (voiceOn && demoFillerBytes) {
-    const fillerToken = demoState.speakToken;
-    setTimeout(() => {
-      if (demoState.mode === "thinking" &&
-          demoState.speakToken === fillerToken) {
-        setDemoMode("speaking");
-        playCloneAudio(demoFillerBytes, "demo", { optional: true }).then(() => {
-          if (demoState.mode === "speaking" &&
-              demoState.speakToken === fillerToken)
-            setDemoMode("thinking");
-        });
-      }
-    }, 250);
-  }
   (async () => {
     let answer = null, answerLang = lang;
     try {
@@ -4273,11 +4236,19 @@ function demoSend(textOverride) {
       const killer = setTimeout(() => ctl.abort(), 12000);
       const res = await fetch("/api/demo/chat", {
         method: "POST", headers: demoMemoryHeaders(),
-        body: JSON.stringify({ question: text }), signal: ctl.signal,
+        body: JSON.stringify({ question: text, spoken_language: lang,
+                               history: demoHistory.slice(-12) }),
+        signal: ctl.signal,
       }).finally(() => clearTimeout(killer));
       if (res.ok) { const out = await res.json(); answer = out.answer; answerLang = out.language || lang; }
     } catch (e) { /* scripted fallback below */ }
     const finalAnswer = answer || demoReply(text, lang);
+    demoHistory.push({ role: "you", text });
+    demoHistory.push({ role: "maya", text: finalAnswer });
+    if (demoHistory.length > 24) demoHistory.splice(0, demoHistory.length - 24);
+    // Answer + voice + next mic turn all follow the asked language.
+    demoMemory.language = answerLang;
+    if ($("demo-language")) $("demo-language").value = answerLang;
     $("demo-caption").textContent = finalAnswer; // text first, voice follows
     demoSpeakReply(finalAnswer, Date.now(), answerLang);
   })();
@@ -4360,7 +4331,6 @@ if (SpeechRec) {
 
 $("welcome-demo").addEventListener("click", async () => {
   primeSpeech(); // inside the tap: unlocks audio on iPhone Safari
-  prefetchDemoFiller("en-US");
   show("demo");
   const mem = await loadDemoMemory();
   $("demo-memory-indicator").textContent = "Memory on";
@@ -4823,6 +4793,7 @@ $("ask-btn").addEventListener("click", async () => {
   if (!clone) { $("ask-error").textContent = "Create and activate a clone first."; return; }
   const question = $("ask-text").value.trim();
   if (!question) { $("ask-error").textContent = "Type a question first."; return; }
+  $("ask-text").value = ""; // clear box after send
   try {
     const res = await api("/api/clones/" + clone.id + "/ask", { method: "POST", body: { question } });
     $("ask-answer").textContent = res.answer;
@@ -5941,7 +5912,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 54;
+const SHELL_VERSION = 55;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

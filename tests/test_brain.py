@@ -155,6 +155,7 @@ def test_news_detection_and_rss_parse(monkeypatch):
       <item><title>Big story</title><description>Details here</description></item>
       <item><title>Second story</title><description></description></item>
     </channel></rss>"""
+    monkeypatch.setattr(brain, "_live_cache", lambda: {})
     monkeypatch.setattr(brain, "_fetch_url", lambda url, timeout=8: rss)
     brain._NEWS_CACHE.update(at=0.0, headlines=[])
     headlines = brain.fetch_headlines()

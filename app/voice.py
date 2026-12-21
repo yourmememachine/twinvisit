@@ -594,12 +594,12 @@ def request_demo_voice(text: str, lang: str = "en-US", emotion: str = "") -> dic
 
 
 def warm_demo_voice() -> None:
-    """Pre-generate Maya's filler + greeting at boot so the first
+    """Pre-generate Maya's greeting at boot so the first
     tap answers instantly from cache (female amy voice)."""
     if provider() != "clone-fast":
         return
     def _warm():
-        for text in ("Hmm.", "Hello! I'm Maya, a sample clone. "
+        for text in ("Hello! I'm Maya, a sample clone. "
                      "Ask me something."):
             try:
                 request_demo_voice(text, lang="en-US")

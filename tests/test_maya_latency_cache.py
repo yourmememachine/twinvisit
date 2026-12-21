@@ -15,11 +15,11 @@ VOICE = (ROOT / "app" / "voice.py").read_text()
 WORKER = (ROOT / "app" / "clone_worker.py").read_text()
 
 
-def test_shell_v54_everywhere():
-    assert "twinvisit-shell-v54" in SW
+def test_shell_v55_everywhere():
+    assert "twinvisit-shell-v55" in SW
     assert "/app.js?v=53" in SW and "/style.css?v=53" in SW
-    assert "SHELL_VERSION = 54" in JS
-    assert "SHELL_VERSION = 54" in MAIN
+    assert "SHELL_VERSION = 55" in JS
+    assert "SHELL_VERSION = 55" in MAIN
 
 
 def test_no_stale_shell_trap():
@@ -34,9 +34,12 @@ def test_no_stale_shell_trap():
     assert '"/sw.js", "/", "/index.html", "/app.js", "/style.css", "/reset.html"' in MAIN
 
 
-def test_instant_filler_prefetched_and_played_on_send():
-    assert "prefetchDemoFiller" in JS
-    assert "demoFillerBytes" in JS
+def test_no_filler_audio_anywhere():
+    # Owner order: no "Hmm" filler voice on any path.
+    assert "prefetchDemoFiller" not in JS
+    assert "demoFillerBytes" not in JS
+    assert '"Hmm."' not in JS
+    assert '"Hmm."' not in VOICE
     # No artificial thinking pause before speaking an answer that
     # already waited on the brain.
     demo = JS[JS.index("async function demoSpeakReply"):JS.index("function interruptDemo")]

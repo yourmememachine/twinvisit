@@ -3255,7 +3255,7 @@ def ensure_face_bank(video, folder, windows=None) -> bool:
     return True
 
 
-SHELL_VERSION = 54
+SHELL_VERSION = 55
 
 
 @app.get("/api/build")
@@ -3441,6 +3441,8 @@ def demo_memory_clear(request: Request):
 
 class DemoChatBody(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
+    spoken_language: str | None = Field(default=None, max_length=20)
+    history: list[dict] = Field(default_factory=list, max_length=24)
 
 
 _DEMO_WHO = {
@@ -3522,12 +3524,27 @@ def demo_chat(body: DemoChatBody, request: Request):
         if lang0 in _DEMO_WHO and (who or greet):
             answer = _DEMO_WHO[lang0]
             source = "instant"
+    reply_language = languages.resolve(
+        body.question, spoken_language=body.spoken_language,
+        clone_language=mem.get("language"))
+    history = []
+    for turn in (body.history or [])[-12:]:
+        if isinstance(turn, dict) and turn.get("text"):
+            history.append((str(turn.get("role") or "you")[:12],
+                            str(turn["text"])[:500]))
     if not answer:
-        answer = brain.topic_answer(body.question)
+        answer = brain.topic_answer(body.question, reply_language)
     source = "instant" if answer else "fallback"
-    if not answer and brain.provider() is not None:
+    # Brain FIRST (any question, with conversation context).
+    # Headlines are only a fallback for an EXPLICIT news ask when
+    # the brain cannot answer — never a hijack of ordinary talk
+    # (owner bug: same news answer to every question).
+    if not answer and brain.configured():
         answer = brain.answer("Maya", lines, body.question,
-                              summary=mem["summary"], demo=True)
+                              history=history,
+                              summary=mem["summary"], demo=True,
+                              local_timeout=10,
+                              reply_language=reply_language)
         source = "brain" if answer else source
     if not answer and brain.is_news_question(body.question):
         heads = brain.fetch_headlines(limit=5)
@@ -3535,15 +3552,10 @@ def demo_chat(body: DemoChatBody, request: Request):
             answer = ("Here is what is happening today: " +
                       " ".join(h.rstrip(".") + "." for h in heads[:3]))
             source = "headlines"
-    if not answer and brain.configured():
-        answer = brain.answer("Maya", lines, body.question,
-                              summary=mem["summary"], demo=True,
-                              local_timeout=8)
-        source = "brain" if answer else source
     if not answer:
         # Never null, never silent: honest localized fallback in
         # the asked language when brain/local timed out.
-        lang = languages.detect(body.question)
+        lang = reply_language
         answer = _DEMO_FALLBACK.get(lang.split("-")[0],
                                      _DEMO_FALLBACK["en"])
         source = "fallback"
@@ -3559,9 +3571,9 @@ def demo_chat(body: DemoChatBody, request: Request):
             if m:
                 first = m.group(1)
         _th.Thread(target=lambda: voice.request_demo_voice(
-            first, lang=languages.detect(body.question)),
+            first, lang=reply_language),
             daemon=True).start()
-    return {"answer": answer, "language": languages.detect(body.question),
+    return {"answer": answer, "language": reply_language,
             "source": source, "brain_configured": brain.configured(),
             "guest": _demo_user(request) is None,
             "seconds_remaining": None, "warning": False}

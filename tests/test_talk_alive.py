@@ -305,7 +305,7 @@ def test_demo_memory_guest_roundtrip_and_clear(client):
 def test_demo_chat_brain_memory_aware(client, monkeypatch):
     from app import brain as brain_mod
     seen = {}
-    def fake(name, memories, question, history=None, summary="", demo=False):
+    def fake(name, memories, question, history=None, summary="", demo=False, **kw):
         seen.update(name=name, memories=memories, q=question, demo=demo)
         return "I remember, and here is today's answer."
     monkeypatch.setattr(brain_mod, "answer", fake)
@@ -369,7 +369,7 @@ def test_bitcoin_single_word_live_price(client, monkeypatch):
         assert r.status_code == 200, r.text
         assert "46,905" in r.json()["answer"]
         assert r.json()["source"] == "instant"
-    assert brain_mod.is_news_question("bitcoin")
+    assert not brain_mod.is_news_question("bitcoin")  # price, not news
 
 
 def test_captions_off_while_speaking_default(client):
