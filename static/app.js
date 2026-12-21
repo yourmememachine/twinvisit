@@ -3707,13 +3707,12 @@ function demoBubble(text, mine) {
    route as the clone voice: iPhone Safari drops device speech,
    so speechSynthesis is only a labelled backup here. */
 function visemeFor(ch, next) {
+  // Fewer shapes, held >=90ms by the 90ms mouth timer: hard
+  // swaps only, no flicker between near-identical visemes.
   if ("pbm".includes(ch)) return "mbp";
-  if ("fv".includes(ch)) return "fv";
-  if ("owu".includes(ch) || (ch === "o" && next === "o")) return "oo";
-  if (ch === "o") return "oh";
+  if ("owu".includes(ch) || ch === "o") return "oo";
   if ("ei".includes(ch)) return "ee";
   if (ch === "a") return "ah";
-  if ("szcj".includes(ch)) return "wide";
   if (" ".includes(ch)) return "rest";
   return "mid";
 }
@@ -5547,7 +5546,9 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 37;
+const SHELL_VERSION = 38;
+{ const bs = document.getElementById("build-stamp");
+  if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", async () => {
     try {
@@ -5575,7 +5576,7 @@ if ("serviceWorker" in navigator) {
    the owner's iPhone. */
 (async () => {
   try {
-    const res = await fetch("/api/version", { cache: "no-store" });
+    const res = await fetch("/api/build", { cache: "no-store" });
     if (!res.ok) return;
     const out = await res.json();
     if (out.shell && out.shell !== SHELL_VERSION &&

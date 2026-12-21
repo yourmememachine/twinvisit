@@ -482,7 +482,7 @@ def _security_headers_for(path: str) -> tuple:
     shell reaches installed apps promptly."""
     if path.startswith("/api/"):
         return (("Cache-Control", "no-store"),) + _SECURITY_HEADERS
-    if path in ("/sw.js", "/", "/index.html", "/app.js", "/style.css"):
+    if path in ("/sw.js", "/", "/index.html", "/app.js", "/style.css", "/reset.html"):
         # Never stored: a stale cached shell once kept an old
         # voice/UI on the owner's iPhone for hours after the fix
         # shipped. Versioned assets below revalidate.
@@ -3199,7 +3199,14 @@ def voice_audio(clone_id: int, key: str,
                  "Accept-Ranges": "bytes"})
 
 
-SHELL_VERSION = 37
+SHELL_VERSION = 38
+
+
+@app.get("/api/build")
+def build_stamp():
+    """Visible build stamp check: page purges caches + reloads
+    once (loop-guarded per build) when this differs."""
+    return {"build": SHELL_VERSION, "shell": SHELL_VERSION}
 
 
 @app.get("/api/version")
@@ -3398,6 +3405,36 @@ class DemoChatBody(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
 
 
+_DEMO_FALLBACK = {
+    "en": "I'm Maya, the TwinVisit demo sample clone. I could not "
+          "finish that answer just now — ask me again, or ask me "
+          "about news, prices, or anything else.",
+    "hi": "मैं माया हूँ, TwinVisit की डेमो क्लोन। वह जवाब अभी पूरा "
+          "नहीं हो पाया — फिर से पूछिए, या समाचार, कीमत या कुछ और पूछिए।",
+    "es": "Soy Maya, la clon de demostración de TwinVisit. No pude "
+          "terminar esa respuesta ahora — pregúntame otra vez, o "
+          "pregúntame por noticias, precios o lo que quieras.",
+    "te": "నేను మాయా, TwinVisit డెమో క్లోన్‌ని. ఆ సమాధానం ఇప్పుడు "
+          "పూర్తి కాలేదు — మళ్ళీ అడగండి, లేదా వార్తలు, ధరలు లేదా "
+          "మరేదైనా అడగండి.",
+    "fr": "Je suis Maya, la clone de démonstration TwinVisit. Je "
+          "n'ai pas pu terminer cette réponse — repose-moi la "
+          "question, ou demande-moi les nouvelles ou les prix.",
+    "zh": "我是 Maya，TwinVisit 的演示克隆。刚才那个回答没能完成——"
+          "请再问一次，或者问我新闻、价格等任何问题。",
+    "ta": "நான் மாயா, TwinVisit டெமோ குளோன். அந்த பதில் இப்போது "
+          "முடியவில்லை — மீண்டும் கேளுங்கள்.",
+    "bn": "আমি মায়া, TwinVisit ডেমো ক্লোন। ওই উত্তরটি এখন শেষ হয়নি "
+          "— আবার জিজ্ঞাসা করুন।",
+    "ar": "أنا مايا، نسخة TwinVisit التجريبية. لم أستطع إكمال تلك "
+          "الإجابة الآن — اسألني مرة أخرى.",
+    "de": "Ich bin Maya, der TwinVisit-Demo-Klon. Diese Antwort "
+          "wurde gerade nicht fertig — frag mich noch einmal.",
+    "pt": "Sou a Maya, a clone de demonstração da TwinVisit. Não "
+          "consegui terminar essa resposta — pergunta outra vez.",
+}
+
+
 @app.post("/api/demo/chat")
 def demo_chat(body: DemoChatBody, request: Request):
     """Maya answers anything: same brain as the clone (any question,
@@ -3451,6 +3488,13 @@ def demo_chat(body: DemoChatBody, request: Request):
                               summary=mem["summary"], demo=True,
                               local_timeout=8)
         source = "brain" if answer else source
+    if not answer:
+        # Never null, never silent: honest localized fallback in
+        # the asked language when brain/local timed out.
+        lang = languages.detect(body.question)
+        answer = _DEMO_FALLBACK.get(lang.split("-")[0],
+                                     _DEMO_FALLBACK["en"])
+        source = "fallback"
     if answer:
         # Start Maya's first sentence now, in the background: by
         # the time the page asks for voice it is ready or nearly,

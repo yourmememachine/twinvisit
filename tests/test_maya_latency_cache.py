@@ -15,23 +15,23 @@ VOICE = (ROOT / "app" / "voice.py").read_text()
 WORKER = (ROOT / "app" / "clone_worker.py").read_text()
 
 
-def test_shell_v37_everywhere():
-    assert "twinvisit-shell-v37" in SW
-    assert "/app.js?v=37" in SW and "/style.css?v=37" in SW
-    assert "SHELL_VERSION = 37" in JS
-    assert "SHELL_VERSION = 37" in MAIN
+def test_shell_v38_everywhere():
+    assert "twinvisit-shell-v38" in SW
+    assert "/app.js?v=38" in SW and "/style.css?v=38" in SW
+    assert "SHELL_VERSION = 38" in JS
+    assert "SHELL_VERSION = 38" in MAIN
 
 
 def test_no_stale_shell_trap():
     # SW updates bypass HTTP cache, take control, page reloads once.
     assert 'updateViaCache: "none"' in JS
     assert "controllerchange" in JS
-    assert "/api/version" in JS and "/api/version" in MAIN
+    assert "/api/build" in JS and "/api/build" in MAIN
     assert "skipWaiting" in SW and "clients.claim" in SW
     # Shell code is network-first in the SW, never cache-first.
     assert "isShellCode" in SW
     # Origin tells caches to revalidate shell entry points.
-    assert '"/sw.js", "/", "/index.html", "/app.js", "/style.css"' in MAIN
+    assert '"/sw.js", "/", "/index.html", "/app.js", "/style.css", "/reset.html"' in MAIN
 
 
 def test_instant_filler_prefetched_and_played_on_send():
@@ -61,3 +61,12 @@ def test_motion_still_not_dancing():
     assert "animation: none !important" in tail
     assert "transform: none !important" in tail
     assert "--gaze-x" not in JS and "ctx.translate(sway" not in JS
+
+
+def test_build_stamp_and_reset_and_localized_fallback():
+    assert "/api/build" in MAIN and "/api/build" in JS
+    assert "build-stamp" in JS
+    assert "_DEMO_FALLBACK" in MAIN
+    for lang in ('"hi":', '"es":', '"te":', '"fr":', '"zh":'):
+        assert lang in MAIN
+    assert "overscroll-behavior: none" in CSS

@@ -1240,3 +1240,20 @@ body.demo-fullscreen #demo-stage.thinking #demo-avatar,
   transform: none !important;
 }
 .talk-avatar .face-base { opacity: 1 !important; }
+
+/* Anti-dancing layout (checked): fixed stage (no flex recenter),
+   caption fixed height (text change never shifts face), no
+   overscroll bounce, hard swaps no crossfade. Watermark and
+   consent layers untouched. */
+html, body { overscroll-behavior: none; }
+body.demo-fullscreen #demo-stage, body.chat-fullscreen #chat-stage {
+  position: fixed; inset: 0; margin: 0; }
+body.demo-fullscreen #demo-caption, .talk-caption {
+  height: 72px; min-height: 72px; max-height: 72px;
+  overflow: hidden; }
+.talk-avatar .face, .talk-avatar .face-talk, .talk-avatar .face-blink {
+  transition: none !important; }
+.build-stamp { position: fixed; left: 16px; z-index: 11;
+  bottom: calc(196px + var(--safe-bottom, 0px));
+  font-size: 11px; opacity: .75; color: var(--ivory, #F4EFE5);
+  background: rgba(16,47,48,.55); border-radius: 8px; padding: 2px 8px; }
