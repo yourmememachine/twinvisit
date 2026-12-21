@@ -45,5 +45,5 @@ def test_guided_paragraph_and_quality_gate():
 
 def test_clone_strength_tuned():
     worker = (ROOT / "app/clone_worker.py").read_text()
-    assert 'TWINVISIT_CLONE_TAU", "0.4"' in worker
-    assert "aac-44k-v3-loudnorm" in (ROOT / "app/voice.py").read_text()
+    assert 'TWINVISIT_CLONE_TAU", "0.3"' in worker
+    assert "aac-44k-v5-loud14" in (ROOT / "app/voice.py").read_text()

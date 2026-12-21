@@ -553,6 +553,12 @@ body.chat-view.kb-open main { padding-bottom: calc(8px + var(--safe-bottom)); }
 .call-btn.muted, .call-btn.off { background: rgba(209, 139, 114, .18); color: var(--terracotta); border-color: rgba(209, 139, 114, .5); }
 .call-btn.end { background: var(--terracotta); border-color: var(--terracotta); color: #2A140D; }
 #demo-hear, #chat-hear { flex: none; margin-top: 10px; }
+/* Hear button must NEVER be buried (boxed no-face layout put it
+   in flow below the stage, under banner/keyboard): fixed above
+   controls in every chat layout. */
+#view-chat #chat-hear { position: fixed; left: 16px; right: 16px; z-index: 31;
+  width: auto; margin-top: 0;
+  bottom: calc(172px + var(--kb, 0px) + var(--safe-bottom, 0px)); }
 
 /* Performed expressions: the clone's face answers the feeling of
    the moment. Smile/laugh/concern frames crossfade; thoughtful

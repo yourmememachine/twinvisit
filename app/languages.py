@@ -71,7 +71,7 @@ _LATIN_HINTS = {
     "tr-TR": "merhaba teşekkür nasılsın ben nerede ne zaman lütfen".split(),
     "id-ID": "halo terima kasih apa kabar saya di mana kapan tolong".split(),
     "hi-IN": "namaste namaskar kaise kaisa kaisi ho hai hain aap tum mera meri mujhe kya kahan kab kyun kaun dhanyavaad shukriya hindi mein baat karo aaj kal abhi nahi haan accha theek batao bolo suno naam ghar khana paani dost bhai behen maa papa".split(),
-    "te-IN": "namaskaram namaste ela unnaru unnavu unnava meeru nuvvu nenu naaku naa nee enti evaru ekkada eppudu enduku dhanyavaadaalu dhanyavaadalu telugu matladu matladandi cheppu cheppandi bagunnanu bagunnava bagunnara ivvala repu ippudu kaadu avunu peru illu intiki amma nanna akka chelli tammudu snehitudu annam neellu".split(),
+    "te-IN": "namaskaram namaste ela elaga etla unnaru unnavu unnava vunnav vunnava vunnaru meeru nuvvu nenu naaku naa nee enti evaru ekkada eppudu enduku dhanyavaadaalu dhanyavaadalu telugu matladu matladandi cheppu cheppandi bagunnanu bagunnava bagunnara ivvala repu ippudu kaadu avunu peru illu intiki amma nanna akka chelli tammudu snehitudu annam neellu".split(),
 }
 
 def detect(text):

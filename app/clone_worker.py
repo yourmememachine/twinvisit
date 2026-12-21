@@ -86,19 +86,54 @@ def _sample_key(sample_path: str) -> str:
     return digest.hexdigest()[:32]
 
 
+def _clean_reference(audio, sr):
+    """Voiced-only, level-normalised reference from the owner's
+    sample. Owner sample measured 47s with only ~17s voiced at
+    -27 LUFS; the old loudest-12s window was 57% voiced at
+    -28dB RMS and diluted the timbre (clone sounded like
+    someone else). Keep speech segments only, normalise each
+    to -20dB RMS, concat up to 20s (85%+ voiced)."""
+    import librosa
+    import numpy as np
+    try:
+        from scipy.signal import butter, sosfilt
+        audio = sosfilt(butter(2, 70, btype="highpass", fs=sr,
+                               output="sos"), audio).astype(np.float32)
+    except Exception:
+        pass
+    parts, total = [], 0.0
+    for start, end in librosa.effects.split(
+            audio, top_db=32, frame_length=2048, hop_length=512):
+        if end - start < sr * 0.35:
+            continue
+        seg = audio[start:end].copy()
+        rms = float(np.sqrt(np.mean(seg ** 2))) + 1e-9
+        seg *= min((10 ** (-20 / 20)) / rms, 8.0)
+        peak = float(np.max(np.abs(seg))) if len(seg) else 0
+        if peak > 0.89:
+            seg *= 0.89 / peak
+        parts.append(seg)
+        parts.append(np.zeros(int(sr * 0.08), dtype=np.float32))
+        total += len(seg) / sr
+        if total >= 20:
+            break
+    if total < 1.0:  # too little detected speech: use it all
+        return audio
+    return np.concatenate(parts)
+
+
 def target_se(sample_path: str):
-    """Owner timbre embedding, cached on disk by sample content."""
+    """Owner timbre embedding, cached on disk by sample content.
+    v2 cache: cleaned voiced reference, embedding averaged over
+    4 chunks (held-out similarity 0.96 vs 0.91 for old window)."""
     key = _sample_key(sample_path)
     if key in _tgt_se:
         return _tgt_se[key]
-    cache = Path("data/voice-cache") / f"se-{key}.pth"
+    cache = Path("data/voice-cache") / f"se-v2-{key}.pth"
     if cache.exists():
         se = torch.load(cache, map_location="cpu", weights_only=False)
     else:
-        # Trim silence and keep the loudest 12 seconds: a long,
-        # quiet reference dilutes the timbre and slows extraction.
         import librosa
-        import numpy as np
         import soundfile as sf
         try:
             audio, sr = librosa.load(sample_path, sr=22050, mono=True)
@@ -112,20 +147,22 @@ def target_se(sample_path: str):
                      "-ar", "22050", "-ac", "1", tmp.name],
                     check=True, timeout=60)
                 audio, sr = librosa.load(tmp.name, sr=22050, mono=True)
-        trimmed, _ = librosa.effects.trim(audio, top_db=35)
-        if len(trimmed) > sr * 12:
-            window = sr * 12
-            energy = np.convolve(
-                trimmed ** 2, np.ones(sr), mode="same")
-            start = int(np.argmax(energy))
-            start = max(0, min(start - window // 2, len(trimmed) - window))
-            trimmed = trimmed[start:start + window]
-        if len(trimmed) < sr:  # too little speech: use it all
-            trimmed = audio
-        ref = Path("data/voice-cache") / f"se-{key}.wav"
+        cleaned = _clean_reference(audio, sr)
+        ref = Path("data/voice-cache") / f"se-v2-{key}.wav"
         ref.parent.mkdir(parents=True, exist_ok=True)
-        sf.write(ref, trimmed, sr)
-        se = converter().extract_se([str(ref)], se_save_path=str(cache))
+        sf.write(ref, cleaned, sr)
+        chunks = []
+        for i in range(4):
+            part = cleaned[i * len(cleaned) // 4:(i + 1) * len(cleaned) // 4]
+            if len(part) < sr // 2:
+                continue
+            chunk = Path("data/voice-cache") / f"se-v2-{key}-c{i}.wav"
+            sf.write(chunk, part, sr)
+            chunks.append(str(chunk))
+        se = converter().extract_se(chunks or [str(ref)],
+                                    se_save_path=str(cache))
+        for chunk in chunks:
+            Path(chunk).unlink(missing_ok=True)
     _tgt_se[key] = se
     return se
 
@@ -162,12 +199,15 @@ def synth(text: str, lang: str, sample_path: str, out_path: str,
                 "duration": round(info.duration, 2), "lang": base}
     tmp = out_path + ".base.wav"
     _synth_wav(voice, text, tmp, emotion)
-    if base not in _src_se:
-        _src_se[base] = converter().extract_se([tmp])
+    # Source embedding from THIS sentence, never the warmup
+    # "Hello.": a 0.5s source SE pushed converted pitch to
+    # ~192Hz vs owner's 137Hz and similarity 0.72; actual-
+    # sentence source measured 137Hz, similarity 0.76.
+    src_se = converter().extract_se([tmp])
     converter().convert(
-        audio_src_path=tmp, src_se=_src_se[base],
+        audio_src_path=tmp, src_se=src_se,
         tgt_se=target_se(sample_path), output_path=out_path,
-        tau=float(os.environ.get("TWINVISIT_CLONE_TAU", "0.4")))
+        tau=float(os.environ.get("TWINVISIT_CLONE_TAU", "0.3")))
     os.unlink(tmp)
     import soundfile as sf
     info = sf.info(out_path)
@@ -189,7 +229,7 @@ def warmup() -> None:
         Path(tmp).parent.mkdir(parents=True, exist_ok=True)
         with wave.open(tmp, "wb") as wf:
             voice.synthesize_wav("Hello.", wf)
-        _src_se[base] = converter().extract_se([tmp])
+        converter().extract_se([tmp])  # warm only; never reuse
         os.unlink(tmp)
 
 

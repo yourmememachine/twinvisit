@@ -2732,7 +2732,9 @@ function stopCloneAudio() {
     audio.onended = null;
     audio.onerror = null;
     try { audio.pause(); } catch (e) { /* already stopped */ }
-    audio.removeAttribute("src"); // no load(): it can re-lock on iOS
+    // Never removeAttribute("src") on the tap-unlocked element:
+    // resetting it can re-lock playback on iOS, so the next
+    // (async, non-gesture) play() is refused and clone is silent.
   }
   if (url) URL.revokeObjectURL(url);
   stopAmplitudeMouth();
@@ -2792,6 +2794,7 @@ function playCloneAudio(bytes, which, opts) {
         }
         setDiag("voice blocked (" + why + ") — tap hear; " +
           "check volume/silent switch");
+        reportError("voice-play-" + which, why);
       }
       resolve(ok);
     };
@@ -3326,7 +3329,7 @@ async function fetchVoiceAudio(cloneId, key) {
       { headers: state.token ? { Authorization: "Bearer " + state.token } : {} });
     if (!res.ok) return null;
     return await res.arrayBuffer();
-  } catch (e) { return null; }
+  } catch (e) { reportError("voice-audio-fetch", e); return null; }
 }
 
 /* The twin speaks in the owner's cloned voice — that is the
@@ -5851,7 +5854,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 51;
+const SHELL_VERSION = 52;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

@@ -102,7 +102,7 @@ def _provider_fingerprint(sample_path: str | None = None,
                  os.environ.get("TWINVISIT_GROQ_TTS_MODEL",
                                 "canopylabs/orpheus-v1-english")]
     elif which == "clone-fast":
-        parts = [which, "piper+tonecolor-v2",
+        parts = [which, "piper+tonecolor-v3-clean-actualsrc-tau03",
                  _sample_identity(sample_path)]
     elif which == "f5-local":
         parts = [which, "F5TTS_v1_Base",
