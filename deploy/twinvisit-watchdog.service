@@ -1,0 +1,6 @@
+# /etc/systemd/system/twinvisit-watchdog.service
+[Unit]
+Description=TwinVisit health check
+[Service]
+Type=oneshot
+ExecStart=/opt/twinvisit/deploy/watchdog.sh

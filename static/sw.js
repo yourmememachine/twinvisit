@@ -3,12 +3,12 @@
    the installed app opens instantly and offline-of-network still
    shows its face. It never caches /api/ or any account data —
    those requests always go to the network, untouched. */
-const SHELL_CACHE = "twinvisit-shell-v47";
+const SHELL_CACHE = "twinvisit-shell-v48";
 const SHELL_FILES = [
   "/",
   "/index.html",
-  "/style.css?v=47",
-  "/app.js?v=47",
+  "/style.css?v=48",
+  "/app.js?v=48",
   "/test-tone.m4a",
   "/logo.webp",
   "/avatar/maya.webp",
@@ -38,7 +38,8 @@ const SHELL_FILES = [
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(SHELL_CACHE)
-      .then((cache) => cache.addAll(SHELL_FILES))
+      // Bypass the HTTP cache, or a "new" shell can precache old files.
+      .then((cache) => cache.addAll(SHELL_FILES.map((u) => new Request(u, { cache: "reload" }))))
       .then(() => self.skipWaiting())
   );
 });
@@ -66,7 +67,12 @@ self.addEventListener("fetch", (event) => {
     // Fresh page when the network answers; the cached shell when
     // it does not, so the installed app still opens offline.
     event.respondWith(
-      fetch(event.request, { cache: "no-store" }).catch(() => caches.match("/index.html"))
+      fetch(event.request, { cache: "no-store" }).then((res) => {
+        // A dead tunnel or restarting server answers 5xx, not a
+        // network error: show the app shell instead of that page.
+        if (res.status < 500) return res;
+        return caches.match("/index.html").then((c) => c || res);
+      }).catch(() => caches.match("/index.html"))
     );
     return;
   }

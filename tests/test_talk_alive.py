@@ -233,9 +233,9 @@ def test_demo_is_labelled_no_signup_and_reaches_no_account_data():
     demo_js = JS[JS.index("DEMO_CLONE"):JS.index(
         "/* ---------- connections, memory, capsules, vault ---------- */")]
     assert "api(" not in demo_js
-    assert demo_js.count("fetch(") == 4
-    assert 'fetch("/api/demo/voice"' in demo_js
-    assert 'fetch("/api/demo/voice-audio/"' in demo_js
+    assert demo_js.count("fetch(") == 3  # two voice calls use fetchWithTimeout
+    assert 'fetchWithTimeout("/api/demo/voice"' in demo_js
+    assert 'fetchWithTimeout("/api/demo/voice-audio/"' in demo_js
     assert 'playCloneAudio(bytes, "demo")' in demo_js
     assert "twinvisit-demo-token" in JS
     assert 'fetch("/api/demo/memory"' in demo_js

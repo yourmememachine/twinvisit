@@ -3230,7 +3230,7 @@ def voice_audio(clone_id: int, key: str,
                  "Accept-Ranges": "bytes"})
 
 
-SHELL_VERSION = 47
+SHELL_VERSION = 48
 
 
 @app.get("/api/build")
@@ -3253,8 +3253,7 @@ def demo_voice(body: VoiceReplyBody, request: Request):
     """Maya demo speaks with a server-generated base voice (no
     clone, no account): iPhone Safari drops device speech, so the
     demo uses the same audio-file route as the clone call."""
-    _rate("demo_voice_ip", request.client.host if request.client else "?",
-          240, 3600)
+    _rate("demo_voice_ip", _client_key(request), 240, 3600)
     lang = body.language if languages.is_allowed(body.language) else "en-US"
     return voice.request_demo_voice(body.text[:500], lang=lang,
                                    emotion=body.emotion)
@@ -3263,6 +3262,8 @@ def demo_voice(body: VoiceReplyBody, request: Request):
 @app.get("/api/demo/voice-audio/{key}")
 def demo_voice_audio(key: str):
     path = voice.voice_file(0, key)
+    if path is None and voice.job_failed(key):
+        raise HTTPException(status_code=410, detail="Voice generation failed")
     if path is None:
         raise HTTPException(status_code=404, detail="Voice audio not ready")
     return FileResponse(
@@ -3362,8 +3363,10 @@ def _demo_allowance(request: Request) -> dict:
     key = _demo_memory_key(request)
     used = _demo_memory_row(key)["talk_seconds"]
     import hashlib as _hl
-    ip = request.client.host if request.client else "?"
-    ip_key = "ip:" + _hl.sha256(ip.encode()).hexdigest()
+    # Per visitor address, per day: without the day the cap is for
+    # life, and one shared proxy address locks out every guest.
+    day = datetime.now(timezone.utc).date().isoformat()
+    ip_key = "ip:" + _hl.sha256((_client_key(request) + day).encode()).hexdigest()
     ip_used = _demo_memory_row(ip_key)["talk_seconds"]
     remaining = max(0, min(300 - used, 900 - ip_used))
     return {"user": None, "remaining": remaining, "exempt": False,
@@ -3377,8 +3380,7 @@ def demo_memory_get(request: Request):
 
 @app.post("/api/demo/memory")
 def demo_memory_save(body: DemoMemoryBody, request: Request):
-    _rate("demo_memory_ip",
-          request.client.host if request.client else "?", 600, 3600)
+    _rate("demo_memory_ip", _client_key(request), 600, 3600)
     key = _demo_memory_key(request)
     import json as _json
     cur = _demo_memory_row(key)
@@ -3479,8 +3481,7 @@ _DEMO_FALLBACK = {
 def demo_chat(body: DemoChatBody, request: Request):
     """Maya answers anything: same brain as the clone (any question,
     news grounding, any language), persona Maya demo, memory-aware."""
-    _rate("demo_chat_ip",
-          request.client.host if request.client else "?", 240, 3600)
+    _rate("demo_chat_ip", _client_key(request), 240, 3600)
     allow = _demo_allowance(request)
     if not allow["exempt"] and allow["remaining"] is not None \
             and allow["remaining"] <= 0:

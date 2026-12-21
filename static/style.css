@@ -1280,3 +1280,34 @@ body.demo-fullscreen #demo-caption, .talk-caption {
 .chat-no-face{position:absolute;left:12px;right:12px;bottom:40px;z-index:6;background:rgba(16,47,48,.92);border:1px solid rgba(217,184,117,.65);border-radius:16px;padding:8px 10px;text-align:center}
 .chat-no-face p{margin:0 0 6px;color:#f4efe5;font-size:13px;line-height:1.35}
 .chat-no-face .btn{min-height:44px;width:100%}
+
+/* ===== v42: keep the face layers registered ===== */
+/* Frames are 720x900. In full screen the avatar box is not 4:5, so
+   percentage clips missed the mouth/eyes. Give every layer the same
+   4:5 "cover" box; clip percentages then mean image coordinates. */
+body.demo-fullscreen #demo-avatar { container-type: size; }
+body.demo-fullscreen #demo-avatar .face {
+  inset: auto;
+  width: max(100cqw, 80cqh); height: max(125cqw, 100cqh);
+  left: calc((100cqw - max(100cqw, 80cqh)) * .5);
+  top: calc((100cqh - max(125cqw, 100cqh)) * .38);
+  max-width: none;
+}
+/* Measured from the frame differences of each character. */
+.talk-avatar[data-character="maya"] .face-talk  { clip-path: inset(44% 31% 38% 32% round 30%); }
+.talk-avatar[data-character="clone"] .face-talk { clip-path: inset(46% 30% 35% 29% round 30%); }
+.talk-avatar[data-character="maya"] .face-blink  { clip-path: inset(31% 32% 59% 32% round 30%); }
+.talk-avatar[data-character="clone"] .face-blink { clip-path: inset(32% 32% 58% 27% round 30%); }
+/* One blink driver (JS) and a binary mouth: no ghosting. */
+#demo-avatar .face-blink, #chat-avatar .face-blink { animation: none !important; }
+#demo-avatar:not(.mouth-pulse) .face-talk { opacity: 0 !important; animation: none !important; }
+
+/* v47 full-stage illustrated Twin uses the same cover geometry. */
+#chat-stage.no-face-video #chat-avatar { container-type: size; }
+#chat-stage.no-face-video #chat-avatar .face {
+  inset: auto;
+  width: max(100cqw, 80cqh); height: max(125cqw, 100cqh);
+  left: calc((100cqw - max(100cqw, 80cqh)) * .5);
+  top: calc((100cqh - max(125cqw, 100cqh)) * .18);
+  max-width: none;
+}

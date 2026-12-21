@@ -334,7 +334,7 @@ def _clone_worker():
         [python, str(Path(__file__).with_name("clone_worker.py"))],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL, text=True, env=env)
-    ready = proc.stdout.readline()
+    ready = _read_line(proc, 120)
     if '"ready"' not in ready:
         proc.kill()
         raise RuntimeError("clone worker failed to start")
@@ -353,7 +353,7 @@ def _synth_clone_fast(sample_path: str, text: str, lang: str,
             "text": text, "lang": lang, "sample_path": sample_path,
             "out_path": str(out), "emotion": emotion}) + "\n")
         proc.stdin.flush()
-        reply = proc.stdout.readline()
+        reply = _read_line(proc, 45)
     result = json.loads(reply) if reply else {"ok": False}
     if not result.get("ok"):
         raise RuntimeError(
@@ -510,6 +510,23 @@ def request_voice(clone_id: int, text: str,
     return {"status": state, "key": key, "provider": provider()}
 
 
+def job_failed(key: str) -> bool:
+    with _LOCK:
+        return _JOBS.get(key) == "failed"
+
+
+def _read_line(proc, seconds: float) -> str:
+    """readline() with a deadline. A hung worker is killed (readline
+    then returns "") instead of holding _WORKER_LOCK forever."""
+    timer = threading.Timer(seconds, lambda: getattr(proc, "kill", lambda: None)())
+    timer.daemon = True
+    timer.start()
+    try:
+        return proc.stdout.readline()
+    finally:
+        timer.cancel()
+
+
 def voice_file(clone_id: int, key: str) -> Path | None:
     if not all(c in "0123456789abcdef" for c in key) or len(key) != 32:
         return None
@@ -535,7 +552,7 @@ def request_demo_voice(text: str, lang: str = "en-US", emotion: str = "") -> dic
     """Maya demo voice: Piper base only (clone_id 0), no sample,
     no conversion. Cached like clone audio; public demo lines."""
     return request_voice(0, text, None, "demo-female-amy-v2", lang=lang, emotion=emotion,
-                         wait_seconds=25 if provider() == "clone-fast" else 0)
+                         wait_seconds=0)  # the page polls
 
 
 def warm_demo_voice() -> None:

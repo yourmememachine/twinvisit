@@ -42,8 +42,8 @@ def test_smalltalk_and_fallback_forced_language():
 
 def test_mic_recognition_uses_clone_language():
     js = open("static/app.js").read()
-    assert 'rec.lang = (talkClone && talkClone.language)' in js
-    assert "chatSend(finalText, rec.lang)" in js
+    assert 'lang: (chatState.lang = (cloneById($("chat-clone-select").value) || {}).language' in js
+    assert "onSend: (t) => chatSend(t, chatState.lang)" in js
     assert "spoken_language: spokenLanguage || null" in js
     # demo mic no longer borrows chat language
     assert 'rec.lang = chatState.lang' not in js
