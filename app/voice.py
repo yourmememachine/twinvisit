@@ -111,7 +111,7 @@ def _provider_fingerprint(sample_path: str | None = None,
                  hashlib.sha256((ref_text or "").encode()).hexdigest()]
     else:
         parts = [which]
-    parts.append("aac-44k-v4-fastloud")  # iPhone-safe delivery format
+    parts.append("aac-44k-v5-loud14")  # iPhone-safe delivery format
     return "\n".join(parts)
 
 
@@ -146,7 +146,10 @@ def provider() -> str | None:
     if os.environ.get("CARTESIA_API_KEY") and os.environ.get(
             "TWINVISIT_CARTESIA_VOICE_ID"):
         return "cartesia"
-    if os.environ.get("TWINVISIT_CLONE_FAST") == "1":
+    # Default ON: a server started without the env flag (test
+    # launch, VM replacement) must not go silent — that left Maya
+    # inaudible on the owner's iPhone at v48. Opt out with =0.
+    if os.environ.get("TWINVISIT_CLONE_FAST") != "0":
         return "clone-fast"
     if os.environ.get("TWINVISIT_F5_TTS") == "1":
         return "f5-local"
@@ -398,7 +401,7 @@ def _transcode_aac(wav_path: Path) -> Path:
     try:
         proc = subprocess.run(
             ["ffmpeg", "-y", "-v", "error", "-i", str(wav_path),
-             "-af", "volume=1.6,alimiter=limit=0.89",  # fast loudness; loudnorm cost ~1s/sentence
+             "-af", "loudnorm=I=-14:TP=-2.0:LRA=11,alimiter=limit=0.89",  # -14 LUFS: audible on phone speaker
              "-ar", "44100", "-ac", "1", "-c:a", "aac",
              "-b:a", "64k", "-movflags", "+faststart", str(tmp)],
             timeout=60, stdout=subprocess.DEVNULL,

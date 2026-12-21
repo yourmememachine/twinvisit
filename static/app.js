@@ -1765,7 +1765,7 @@ $("consent-rec-btn").addEventListener("click", async () => {
      mouth band change = expression moved; eye band dip = blink;
      overall brightness = light hint; centre-vs-edge = distance. */
   const probe = document.createElement("canvas");
-  probe.width = 48; probe.height = 36;
+  probe.width = 49; probe.height = 36;
   const sampleFace = () => {
     try {
       const v = $("consent-video");
@@ -5792,7 +5792,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 48;
+const SHELL_VERSION = 49;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */
