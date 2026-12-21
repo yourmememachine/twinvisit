@@ -3,12 +3,12 @@
    the installed app opens instantly and offline-of-network still
    shows its face. It never caches /api/ or any account data —
    those requests always go to the network, untouched. */
-const SHELL_CACHE = "twinvisit-shell-v36";
+const SHELL_CACHE = "twinvisit-shell-v37";
 const SHELL_FILES = [
   "/",
   "/index.html",
-  "/style.css?v=36",
-  "/app.js?v=36",
+  "/style.css?v=37",
+  "/app.js?v=37",
   "/test-tone.m4a",
   "/logo.webp",
   "/avatar/maya.webp",
@@ -66,7 +66,7 @@ self.addEventListener("fetch", (event) => {
     // Fresh page when the network answers; the cached shell when
     // it does not, so the installed app still opens offline.
     event.respondWith(
-      fetch(event.request).catch(() => caches.match("/index.html"))
+      fetch(event.request, { cache: "no-store" }).catch(() => caches.match("/index.html"))
     );
     return;
   }
@@ -77,7 +77,7 @@ self.addEventListener("fetch", (event) => {
   const isShellCode = /\/(app\.js|style\.css|index\.html)$/.test(url.pathname);
   if (isShellCode) {
     event.respondWith(
-      fetch(event.request).then((res) => {
+      fetch(event.request, { cache: "no-store" }).then((res) => {
         if (res && res.ok) {
           const copy = res.clone();
           caches.open(SHELL_CACHE).then((cache) => cache.put(event.request, copy));

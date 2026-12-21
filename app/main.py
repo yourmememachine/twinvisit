@@ -482,12 +482,12 @@ def _security_headers_for(path: str) -> tuple:
     shell reaches installed apps promptly."""
     if path.startswith("/api/"):
         return (("Cache-Control", "no-store"),) + _SECURITY_HEADERS
-    if path in ("/sw.js", "/", "/index.html"):
+    if path in ("/sw.js", "/", "/index.html", "/app.js", "/style.css"):
         # Never stored: a stale cached shell once kept an old
         # voice/UI on the owner's iPhone for hours after the fix
         # shipped. Versioned assets below revalidate.
         return (("Cache-Control", "no-store"),) + _SECURITY_HEADERS
-    if path in ("/manifest.webmanifest", "/app.js", "/style.css"):
+    if path in ("/manifest.webmanifest",):
         return (("Cache-Control", "no-cache"),) + _SECURITY_HEADERS
     return _SECURITY_HEADERS
 
@@ -3199,7 +3199,7 @@ def voice_audio(clone_id: int, key: str,
                  "Accept-Ranges": "bytes"})
 
 
-SHELL_VERSION = 36
+SHELL_VERSION = 37
 
 
 @app.get("/api/version")

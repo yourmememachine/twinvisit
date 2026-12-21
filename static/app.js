@@ -5547,7 +5547,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 36;
+const SHELL_VERSION = 37;
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", async () => {
     try {
@@ -5561,10 +5561,10 @@ if ("serviceWorker" in navigator) {
       // a stale cached UI/voice after an update ships.
       let reloaded = false;
       navigator.serviceWorker.addEventListener("controllerchange", () => {
-        if (reloaded || sessionStorage.getItem("tv-shell-reloaded"))
+        if (reloaded || sessionStorage.getItem("tv-shell-reloaded-" + SHELL_VERSION))
           return;
         reloaded = true;
-        sessionStorage.setItem("tv-shell-reloaded", "1");
+        sessionStorage.setItem("tv-shell-reloaded-" + SHELL_VERSION, "1");
         location.reload();
       });
     } catch (e) { /* shell still works online */ }
@@ -5579,8 +5579,8 @@ if ("serviceWorker" in navigator) {
     if (!res.ok) return;
     const out = await res.json();
     if (out.shell && out.shell !== SHELL_VERSION &&
-        !sessionStorage.getItem("tv-version-reloaded")) {
-      sessionStorage.setItem("tv-version-reloaded", "1");
+        !sessionStorage.getItem("tv-version-reloaded-" + out.shell)) {
+      sessionStorage.setItem("tv-version-reloaded-" + out.shell, "1");
       if ("caches" in window) {
         const keys = await caches.keys();
         await Promise.all(keys.map((k) => caches.delete(k)));

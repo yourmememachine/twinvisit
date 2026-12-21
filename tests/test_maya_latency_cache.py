@@ -15,11 +15,11 @@ VOICE = (ROOT / "app" / "voice.py").read_text()
 WORKER = (ROOT / "app" / "clone_worker.py").read_text()
 
 
-def test_shell_v36_everywhere():
-    assert "twinvisit-shell-v36" in SW
-    assert "/app.js?v=36" in SW and "/style.css?v=36" in SW
-    assert "SHELL_VERSION = 36" in JS
-    assert "SHELL_VERSION = 36" in MAIN
+def test_shell_v37_everywhere():
+    assert "twinvisit-shell-v37" in SW
+    assert "/app.js?v=37" in SW and "/style.css?v=37" in SW
+    assert "SHELL_VERSION = 37" in JS
+    assert "SHELL_VERSION = 37" in MAIN
 
 
 def test_no_stale_shell_trap():
@@ -31,7 +31,7 @@ def test_no_stale_shell_trap():
     # Shell code is network-first in the SW, never cache-first.
     assert "isShellCode" in SW
     # Origin tells caches to revalidate shell entry points.
-    assert '"/sw.js", "/manifest.webmanifest", "/", "/index.html"' in MAIN
+    assert '"/sw.js", "/", "/index.html", "/app.js", "/style.css"' in MAIN
 
 
 def test_instant_filler_prefetched_and_played_on_send():
