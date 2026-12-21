@@ -3405,6 +3405,15 @@ class DemoChatBody(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
 
 
+_DEMO_WHO = {
+    "hi": "नमस्ते! मैं माया हूँ, TwinVisit की डेमो क्लोन। मुझसे कुछ भी पूछिए — समाचार, कीमत, या कोई भी सवाल, किसी भी भाषा में।",
+    "es": "¡Hola! Soy Maya, la clon de demostración de TwinVisit. Pregúntame lo que quieras — noticias, precios o cualquier pregunta, en cualquier idioma.",
+    "te": "నమస్కారం! నేను మాయా, TwinVisit డెమో క్లోన్‌ని. నన్ను ఏదైనా అడగండి — వార్తలు, ధరలు, ఏ భాషలోనైనా.",
+    "fr": "Bonjour ! Je suis Maya, la clone de démonstration TwinVisit. Demande-moi ce que tu veux — nouvelles, prix, dans n'importe quelle langue.",
+    "zh": "你好！我是 Maya，TwinVisit 的演示克隆。问我任何问题都可以——新闻、价格，任何语言都行。",
+}
+
+
 _DEMO_FALLBACK = {
     "en": "I'm Maya, the TwinVisit demo sample clone. I could not "
           "finish that answer just now — ask me again, or ask me "
@@ -3470,6 +3479,18 @@ def demo_chat(body: DemoChatBody, request: Request):
                   "before creating your own.")
     elif q in ("thanks", "thank you", "bye", "goodbye"):
         answer = "Any time! I am here whenever you want to talk."
+    if not answer:
+        # Instant localized identity/greeting: small local model
+        # garbles these in some languages; correct + fast here.
+        lang0 = languages.detect(body.question).split("-")[0]
+        who = any(w in body.question.lower() for w in (
+            "कौन", "quién", "quien", "ఎవరు", "qui es", "qui êtes",
+            "是谁", "who are you", "your name"))
+        greet = any(w in body.question.lower() for w in (
+            "नमस्ते", "hola", "నమస్కారం", "bonjour", "你好"))
+        if lang0 in _DEMO_WHO and (who or greet):
+            answer = _DEMO_WHO[lang0]
+            source = "instant"
     if not answer:
         answer = brain.topic_answer(body.question)
     source = "instant" if answer else "fallback"
