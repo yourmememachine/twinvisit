@@ -25,7 +25,7 @@ def test_home_state_based_primary_and_three_secondary():
 def test_call_screen_decluttered_watermark_kept():
     chat = HTML[HTML.index('id="view-chat"'):HTML.index('id="view-mirror"')]
     assert 'id="chat-talk"' in chat and "Talk" in chat
-    assert 'id="chat-type-toggle"' in chat and "Type instead" in chat
+    assert 'id="chat-type-toggle"' in chat and ">Type</button>" in chat
     assert 'id="chat-more"' in chat and 'id="chat-more-sheet"' in chat
     sheet = chat[chat.index('id="chat-more-sheet"'):]
     for cid in ("chat-mute", "chat-voice", "chat-camera-toggle",
@@ -40,8 +40,8 @@ def test_call_screen_decluttered_watermark_kept():
 def test_landing_one_cta_trust_and_language():
     land = HTML[HTML.index('id="auth-welcome"'):HTML.index('id="auth-card"')]
     assert "Create my Twin" in land and "See how it works" in land
-    for t in ("Private by default", "You control family access",
-              "14 languages"):
+    for t in ("🔒 Private", "👨‍👩‍👧 Family", "🌍 Any language",
+              "Talk to your twin.", "Your face. Your voice. Private."):
         assert t in land
     assert 'id="landing-language"' in land
     assert "initLandingLanguage" in JS

@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>TwinVisit — Your clone, like a mirror</title>
-<meta name="description" content="Make your own clone in one minute. It mirrors you live and talks with the people you choose.">
-<meta name="theme-color" content="#102F30">
+<meta name="description" content="Talk to your twin. Your face. Your voice. Private.">
+<meta name="theme-color" content="#0D2526">
 <link rel="icon" type="image/webp" href="/logo.webp">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TwinVisit">
-<link rel="stylesheet" href="/style.css?v=60">
+<link rel="stylesheet" href="/style.css?v=61">
 <link rel="preload" as="image" href="/avatar/maya.webp">
 <link rel="preload" as="image" href="/avatar/clone.webp">
 </head>
@@ -30,20 +30,20 @@
   <!-- Landing + auth -->
   <section id="view-auth" class="view">
     <div id="auth-welcome" class="landing">
-      <h1 class="hero">Your clone,<br>like a mirror.</h1>
-      <p class="lede">A familiar face. A familiar voice. A private space to connect with the people you love.</p>
+      <h1 class="hero">Talk to your twin.</h1>
+      <p class="lede">Your face. Your voice. Private.</p>
       <div class="hero-visual" aria-hidden="true">
         <div class="hero-halo"></div>
         <div class="talk-avatar" data-character="maya" aria-hidden="true"><img class="face face-base" src="/avatar/maya.webp" alt="" draggable="false"><img class="face face-smile" src="/avatar/maya-smile.webp" alt="" draggable="false"><img class="face face-talk" src="/avatar/maya-talk.webp" alt="" draggable="false"><img class="face face-blink" src="/avatar/maya-blink.webp" alt="" draggable="false"></div>
       </div>
       <div class="landing-actions">
         <button id="welcome-create" class="btn primary big">Create my Twin</button>
-        <button id="welcome-demo" class="btn demo big">See how it works</button>
+        <button id="welcome-demo" class="btn demo-quiet">See how it works</button>
         <p class="center">Already have an account? <button id="welcome-signin" class="linklike">Sign in</button></p>
-        <ul class="trust-row" aria-label="Why TwinVisit is private">
-          <li>🔒 Private by default</li>
-          <li>👨‍👩‍👧 You control family access</li>
-          <li>🌍 14 languages</li>
+        <ul class="trust-row" aria-label="Private by default, you control family access, any language">
+          <li>🔒 Private</li>
+          <li>👨‍👩‍👧 Family</li>
+          <li>🌍 Any language</li>
         </ul>
         <label class="landing-language">Your language
           <select id="landing-language" aria-label="Your language"></select>
@@ -186,7 +186,7 @@
       <p id="demo-hint" class="chat-hint hidden">Tap to interrupt</p>
       <p class="demo-helper">Ask anything — news, advice, any language. Demo clone, not a real person.</p>
       <p id="demo-status" class="chat-status" aria-live="polite">Here with you</p>
-      <p id="demo-diag" class="chat-diag" aria-hidden="true"></p><span id="build-stamp" class="build-stamp">build v60</span>
+      <p id="demo-diag" class="chat-diag" aria-hidden="true"></p><span id="build-stamp" class="build-stamp">build v61</span>
       <span class="watermark">TwinVisit</span>
     </div>
     <div class="chat-scroll" id="demo-scroll">
@@ -224,7 +224,7 @@
     <p id="home-sub" class="home-sub">Your mirror is here.</p>
     <div id="home-clone-card"></div>
     <button id="home-primary" class="btn primary action wide-action home-primary">Create my Twin<span>One guided recording — about a minute</span></button>
-    <button id="home-record-face" class="btn action wide-action hidden">Improve my Twin<span>Re-record your face and voice — clearer every time</span></button>
+    <button id="home-record-face" class="btn ghost wide-action hidden home-record-link">Improve my Twin<span>Re-record your face and voice — clearer every time</span></button>
     <div class="home-secondary-grid" aria-label="More">
       <button class="btn action" data-go="connections">Family<span>People you chose</span></button>
       <button class="btn action" data-go="clones">Memories<span>Stories your Twin knows</span></button>
@@ -331,7 +331,7 @@
   <section id="view-chat" class="view hidden">
     <h1>Talk to my clone</h1>
     <div class="talk-stage" id="chat-stage" role="button" aria-label="Your clone. Tap to interrupt while it is speaking.">
-      <span class="stage-name" id="chat-stage-name">Your clone</span><span class="call-timer hidden" id="chat-timer" aria-hidden="true">00:00</span><span class="emo-label hidden" id="chat-emo"></span>
+      <span class="stage-name" id="chat-stage-name">Your clone</span><button id="chat-more" class="chat-more-pill" aria-expanded="false" aria-label="More options">More</button><span class="call-timer hidden" id="chat-timer" aria-hidden="true">00:00</span><span class="emo-label hidden" id="chat-emo"></span>
       <video id="chat-camera" class="chat-camera hidden" autoplay playsinline muted></video>
       <video id="chat-clone-video" class="chat-clone-video hidden" autoplay loop muted playsinline></video>
       <canvas id="chat-clone-canvas" class="chat-clone-canvas hidden" aria-hidden="true"></canvas>
@@ -364,8 +364,7 @@
     </div>
     <div class="call-controls simple" role="group" aria-label="Call controls">
       <button id="chat-talk" class="btn primary talk-big">🎤 Talk</button>
-      <button id="chat-type-toggle" class="btn" aria-expanded="false">Type instead</button>
-      <button id="chat-more" class="btn" aria-expanded="false" aria-label="More options">•••</button>
+      <button id="chat-type-toggle" class="btn" aria-expanded="false">Type</button>
       <button id="chat-end" class="btn end-btn">End</button>
     </div>
     <div id="chat-more-sheet" class="more-sheet hidden" role="group" aria-label="More call options">
@@ -933,6 +932,6 @@
 </nav>
 
 <script src="/vendor/mediapipe-pose/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk"></script>
-<script src="/app.js?v=60"></script>
+<script src="/app.js?v=61"></script>
 </body>
 </html>
