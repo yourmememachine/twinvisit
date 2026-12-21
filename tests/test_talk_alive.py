@@ -240,10 +240,12 @@ def test_demo_is_labelled_no_signup_and_reaches_no_account_data():
     assert "twinvisit-demo-token" in JS
     assert 'fetch("/api/demo/memory"' in demo_js
     assert "sessionStorage" not in demo_js
-    for present in ("DEMO_MEMORIES", "DEMO_STARTERS", "interruptDemo",
-                    "demoReply", "not a real person",
-                    "your own clone, made by you"):
+    for present in ("DEMO_STARTERS", "interruptDemo", "demoReply"):
         assert present in demo_js, present
+    # Honest demo labelling lives in the page copy (v58 removed the
+    # scripted sample-memory answers that used to carry it in JS).
+    for present in ("not a real person", "your own clone, made by you"):
+        assert present in HTML, present
     # Demo needs no auth: it is reachable from the landing view
     # list, before any sign-in.
     assert '"demo"' in JS[JS.index("function show(view)"):JS.index("function show(view)") + 400]

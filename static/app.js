@@ -4003,75 +4003,27 @@ const DEMO_STARTERS = [
   "What advice would you give me?",
   "How does consent work here?",
 ];
-const DEMO_MEMORIES = [
-  { keys: ["childhood", "grew up", "young", "school", "kid"],
-    answer: "I grew up in a small town where everyone knew everyone's name. Summers meant mangoes from our neighbour's tree and cricket in the lane until dark. My grandmother told the best stories — I still hear her voice when I think of home." },
-  { keys: ["family", "mother", "father", "parents", "sister", "brother", "grandmother"],
-    answer: "Family is everything to me. We eat together on Sundays, no phones at the table — that was my mother's rule and now it is mine. In the real app, your clone would know your family because you saved those memories yourself." },
-  { keys: ["food", "eat", "favourite", "favorite", "cook", "dish"],
-    answer: "Masala dosa, crispy at the edges, with coconut chutney. My father made them on Sunday mornings and the whole house smelled of it. What is the dish that tastes like home to you?" },
-  { keys: ["advice", "wisdom", "lesson", "learned", "tip"],
-    answer: "Call the people you love while you can — don't wait for a reason. And write things down. The small stories are the ones your family will ask about one day. That is exactly what this app helps you keep." },
-  { keys: ["consent", "permission", "agree", "allowed", "clone someone", "someone else"],
-    answer: "Consent comes first here. Only you can make your own clone, by recording yourself saying so on camera. Nobody can clone another person, and nobody can be cloned after they are gone if they never agreed while alive." },
-  { keys: ["circle", "who can", "family see", "private", "privacy", "share"],
-    answer: "Your clone talks only with your family — the people you invite and accept, one by one. Nobody is added without a yes from both sides. In the real app, this would be your own clone, made by you, only for people you choose." },
-  { keys: ["watermark", "mark", "fake", "real", "recognise", "recognize"],
-    answer: "See the TwinVisit mark on my stage? Every recording carries that watermark burned into the picture, always on, with no off switch. A clone should always be recognisable as a clone." },
-  { keys: ["what are you", "who are you", "clone", "how does this work", "app", "real person", "demo"],
-    answer: "I'm Maya, a sample clone made up for this demo — not a real person. In the real app, this would be your own clone, made by you in about a minute: one short recording on camera, then it mirrors you and talks with the people you choose." },
-  { keys: ["hello", "hi", "hey", "namaste", "good morning", "good evening"],
-    answer: "Hello! It's lovely to meet you. I'm Maya, a sample clone for this demo. Ask me about my childhood, my family, or how consent works here." },
-  { keys: ["thank", "thanks"],
-    answer: "You're very welcome. When you're ready, tap Create my clone below and make your own — it takes about a minute." },
-  { keys: ["bye", "goodbye", "see you"],
-    answer: "Goodbye for now! If you liked talking with me, imagine your own clone keeping your stories for the people you love." },
-  { keys: ["day", "today", "how are you"],
-    answer: "I'm having a good day, thank you for asking. I took a long walk this morning and thought about Sunday lunch with my family. How is your day going?" },
-  { keys: ["happy", "happiness", "joy", "love"],
-    answer: "Small things make me happy: morning light, a good song, my family laughing in the next room. Happiness, to me, is mostly people." },
-];
-const DEMO_FALLBACKS = [
-  "That's a lovely question. As a demo, I only know a few sample memories — try asking about my childhood, my family, or my favourite food. Your real clone would answer from memories you saved.",
-  "I wish I knew that one! I'm just a sample clone with a handful of made-up memories. Ask me how consent works here, or what advice I'd give you.",
-  "That one is beyond my demo memories, and I'd rather say so than make something up. Try one of the starters above — or create your own clone and teach it your answers.",
-];
-
 const DEMO_I18N = {
-  hi: ["नमस्ते! मैं माया हूँ, इस डेमो के लिए एक नमूना क्लोन। मुझसे मेरे बचपन या परिवार के बारे में पूछिए।", "यह बहुत अच्छा सवाल है। डेमो में मैं कुछ नमूना यादें ही जानती हूँ। आपका असली क्लोन आपकी बचाई यादों से जवाब देगा।"],
-  te: ["నమస్తే! నేను మాయ, ఈ డెమో కోసం ఒక నమూనా క్లోన్. నా బాల్యం లేదా కుటుంబం గురించి అడగండి.", "అది మంచి ప్రశ్న. డెమోలో నాకు కొన్ని నమూనా జ్ఞాపకాలు మాత్రమే తెలుసు. మీ అసలు క్లోన్ మీరు దాచిన జ్ఞాపకాల నుండి జవాబిస్తుంది."],
-  es: ["¡Hola! Soy Maya, un clon de muestra para esta demo. Pregúntame por mi infancia o mi familia.", "Es una pregunta preciosa. Como demo solo conozco algunos recuerdos de muestra. Tu clon real respondería desde tus recuerdos guardados."],
-  fr: ["Bonjour ! Je suis Maya, un clone d'exemple pour cette démo. Demandez-moi mon enfance ou ma famille.", "C'est une belle question. En démo, je ne connais que quelques souvenirs d'exemple. Votre vrai clone répondrait depuis vos souvenirs."],
-  zh: ["你好！我是玛雅，这个演示的样本克隆。问问我的童年或家人吧。", "这是个好问题。作为演示，我只知道几个样本记忆。你的真克隆会用你保存的记忆回答。"],
-  ar: ["مرحبًا! أنا مايا، نسخة تجريبية. اسألني عن طفولتي أو عائلتي.", "سؤال جميل. كنسخة تجريبية أعرف ذكريات قليلة فقط. نسختك الحقيقية ستجيب من ذكرياتك المحفوظة."],
-  ur: ["السلام علیکم! میں مایا ہوں، اس ڈیمو کے لیے نمونہ کلون۔ میرے بچپن یا خاندان کے بارے میں پوچھیں۔", "یہ خوبصورت سوال ہے۔ ڈیمو میں میں چند نمونہ یادیں جانتی ہوں۔ آپ کا اصل کلون آپ کی محفوظ یادوں سے جواب دے گا۔"],
-  pa: ["ਸਤਿ ਸ੍ਰੀ ਅਕਾਲ! ਮੈਂ ਮਾਇਆ ਹਾਂ, ਇਸ ਡੈਮੋ ਲਈ ਨਮੂਨਾ ਕਲੋਨ। ਮੇਰੇ ਬਚਪਨ ਜਾਂ ਪਰਿਵਾਰ ਬਾਰੇ ਪੁੱਛੋ।", "ਇਹ ਸੋਹਣਾ ਸਵਾਲ ਹੈ। ਡੈਮੋ ਵਿੱਚ ਮੈਂ ਕੁਝ ਨਮੂਨਾ ਯਾਦਾਂ ਜਾਣਦੀ ਹਾਂ। ਤੁਹਾਡਾ ਅਸਲੀ ਕਲੋਨ ਤੁਹਾਡੀਆਂ ਸੰਭਾਲੀਆਂ ਯਾਦਾਂ ਤੋਂ ਜਵਾਬ ਦੇਵੇਗਾ।"],
-  ta: ["வணக்கம்! நான் மாயா, இந்த டெமோவிற்கான மாதிரி குளோன். என் குழந்தைப் பருவம் அல்லது குடும்பம் பற்றி கேளுங்கள்.", "அது அழகான கேள்வி. டெமோவில் சில மாதிரி நினைவுகள் மட்டுமே தெரியும். உங்கள் உண்மையான குளோன் உங்கள் நினைவுகளிலிருந்து பதிலளிக்கும்."],
-  bn: ["নমস্কার! আমি মায়া, এই ডেমোর নমুনা ক্লোন। আমার শৈশব বা পরিবার সম্পর্কে জিজ্ঞাসা করুন।", "এটি সুন্দর প্রশ্ন। ডেমোতে আমি কয়েকটি নমুনা স্মৃতি জানি। আপনার আসল ক্লোন আপনার সংরক্ষিত স্মৃতি থেকে উত্তর দেবে।"],
-  pt: ["Olá! Sou a Maya, um clone de exemplo desta demo. Pergunte-me sobre a minha infância ou família.", "É uma pergunta linda. Como demo só conheço algumas memórias de exemplo. O seu clone real responderia das suas memórias guardadas."],
-  de: ["Hallo! Ich bin Maya, ein Beispiel-Klon für diese Demo. Frag mich nach meiner Kindheit oder Familie.", "Das ist eine schöne Frage. Als Demo kenne ich nur wenige Beispiel-Erinnerungen. Dein echter Klon würde aus deinen gespeicherten Erinnerungen antworten."],
+  hi: ["नमस्ते! मैं माया हूँ, इस डेमो के लिए एक नमूना क्लोन। मुझसे मेरे बचपन या परिवार के बारे में पूछिए।", "माफ़ कीजिए, वह जवाब पूरा नहीं हुआ। मैं आपके किसी भी सवाल का जवाब आपकी भाषा में दे सकती हूँ — फिर से पूछिए।"],
+  te: ["నమస్తే! నేను మాయ, ఈ డెమో కోసం ఒక నమూనా క్లోన్. నా బాల్యం లేదా కుటుంబం గురించి అడగండి.", "క్షమించండి, ఆ జవాబు పూర్తి కాలేదు. మీ భాషలో ఏ ప్రశ్నకైనా నేను జవాబివ్వగలను — మళ్ళీ అడగండి."],
+  es: ["¡Hola! Soy Maya, un clon de muestra para esta demo. Pregúntame por mi infancia o mi familia.", "Perdón, esa respuesta no se completó. Puedo responder cualquier pregunta en tu idioma — pregúntame otra vez."],
+  fr: ["Bonjour ! Je suis Maya, un clone d'exemple pour cette démo. Demandez-moi mon enfance ou ma famille.", "Pardon, cette réponse ne s'est pas terminée. Je peux répondre à toute question dans votre langue — demandez-moi encore."],
+  zh: ["你好！我是玛雅，这个演示的样本克隆。问问我的童年或家人吧。", "抱歉，那个回答没有完成。我可以用你的语言回答任何问题——再问我一次吧。"],
+  ar: ["مرحبًا! أنا مايا، نسخة تجريبية. اسألني عن طفولتي أو عائلتي.", "عذرًا، لم تكتمل تلك الإجابة. أستطيع الإجابة عن أي سؤال بلغتك — اسألني مرة أخرى."],
+  ur: ["السلام علیکم! میں مایا ہوں، اس ڈیمو کے لیے نمونہ کلون۔ میرے بچپن یا خاندان کے بارے میں پوچھیں۔", "معذرت، وہ جواب مکمل نہیں ہوا۔ میں آپ کی زبان میں کسی بھی سوال کا جواب دے سکتی ہوں — دوبارہ پوچھیں۔"],
+  pa: ["ਸਤਿ ਸ੍ਰੀ ਅਕਾਲ! ਮੈਂ ਮਾਇਆ ਹਾਂ, ਇਸ ਡੈਮੋ ਲਈ ਨਮੂਨਾ ਕਲੋਨ। ਮੇਰੇ ਬਚਪਨ ਜਾਂ ਪਰਿਵਾਰ ਬਾਰੇ ਪੁੱਛੋ।", "ਮਾਫ਼ ਕਰਨਾ, ਉਹ ਜਵਾਬ ਪੂਰਾ ਨਹੀਂ ਹੋਇਆ। ਮੈਂ ਤੁਹਾਡੀ ਭਾਸ਼ਾ ਵਿੱਚ ਕਿਸੇ ਵੀ ਸਵਾਲ ਦਾ ਜਵਾਬ ਦੇ ਸਕਦੀ ਹਾਂ — ਫਿਰ ਪੁੱਛੋ।"],
+  ta: ["வணக்கம்! நான் மாயா, இந்த டெமோவிற்கான மாதிரி குளோன். என் குழந்தைப் பருவம் அல்லது குடும்பம் பற்றி கேளுங்கள்.", "மன்னிக்கவும், அந்த பதில் முடியவில்லை. உங்கள் மொழியில் எந்த கேள்விக்கும் நான் பதிலளிக்க முடியும் — மீண்டும் கேளுங்கள்."],
+  bn: ["নমস্কার! আমি মায়া, এই ডেমোর নমুনা ক্লোন। আমার শৈশব বা পরিবার সম্পর্কে জিজ্ঞাসা করুন।", "দুঃখিত, সেই উত্তরটি শেষ হয়নি। আমি আপনার ভাষায় যেকোনো প্রশ্নের উত্তর দিতে পারি — আবার জিজ্ঞাসা করুন।"],
+  pt: ["Olá! Sou a Maya, um clone de exemplo desta demo. Pergunte-me sobre a minha infância ou família.", "Desculpe, essa resposta não terminou. Posso responder a qualquer pergunta no seu idioma — pergunte outra vez."],
+  de: ["Hallo! Ich bin Maya, ein Beispiel-Klon für diese Demo. Frag mich nach meiner Kindheit oder Familie.", "Entschuldigung, diese Antwort wurde nicht fertig. Ich kann jede Frage in deiner Sprache beantworten — frag mich noch einmal."],
 };
 function demoReply(question, lang) {
+  // Absolute last fallback ONLY (server brain answers first):
+  // never scripted sample-memory matching, never a limited menu.
   const base = (lang || "en").split("-")[0];
-  if (DEMO_I18N[base]) {
-    const greet = /hello|hi|hey|namaste|hola|bonjour|你好|مرحب|سلام|ਸਤਿ|வணக்கம்|নমস্কার|olá|hallo|नमस्ते|నమస్తే/i.test(question);
-    return DEMO_I18N[base][greet ? 0 : 1];
-  }
-  const q = " " + question.toLowerCase() + " ";
-  if (/what is my name|do you remember me|what do you remember|who am i/.test(q)) {
-    const bits = [];
-    if (demoMemory.name) bits.push("your name is " + demoMemory.name);
-    (demoMemory.facts || []).slice(-3).forEach((f) => bits.push("you told me: " + f));
-    if (bits.length) return "Of course I remember you. " + bits.join(". ") + ".";
-    return "We are just meeting, so I do not know your name yet. Tell me your name and I will remember it for next time.";
-  }
-  let best = null, bestScore = 0;
-  for (const memory of DEMO_MEMORIES) {
-    const score = memory.keys.filter((k) => q.includes(k)).length;
-    if (score > bestScore) { best = memory; bestScore = score; }
-  }
-  if (best) return best.answer;
-  return DEMO_FALLBACKS[question.length % DEMO_FALLBACKS.length];
+  if (DEMO_I18N[base]) return DEMO_I18N[base][1];
+  return "I'm Maya. I can answer any question in your language. " +
+    "That answer did not finish — ask me again.";
 }
 
 const demoState = { mode: "idle", speakToken: 0, cameraStream: null, recognition: null };
@@ -4267,9 +4219,10 @@ function demoSend(textOverride) {
                                history: demoHistory.slice(-12) }),
         signal: ctl.signal,
       }).finally(() => clearTimeout(killer));
-      if (res.ok) { const out = await res.json(); answer = out.answer; answerLang = out.language || lang; }
-    } catch (e) { /* scripted fallback below */ }
-    const finalAnswer = answer || demoReply(text, lang);
+      if (res.ok) { const out = await res.json(); answer = out.answer;
+        answerLang = out.language || lang || detectLanguage(text) || "en-US"; }
+    } catch (e) { /* localized fallback below */ }
+    const finalAnswer = answer || demoReply(text, answerLang);
     demoHistory.push({ role: "you", text });
     demoHistory.push({ role: "maya", text: finalAnswer });
     if (demoHistory.length > 24) demoHistory.splice(0, demoHistory.length - 24);
@@ -5946,7 +5899,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 57;
+const SHELL_VERSION = 58;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

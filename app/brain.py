@@ -327,11 +327,19 @@ def _persona_prompt(clone_name: str, memories: list[str],
          "imperfectly; still answer fully in that language."
          if reply_language and reply_language != "en-US" else ""),
         f"Today is {today}.",
-        ("You are Maya, the TwinVisit demo sample clone — a made-up "
-         "person for demonstration, not a real person. Answer any "
-         "question helpfully; only refuse what safety or law requires. "
-         "The visitor's saved demo memory below is what you know about "
-         "them; use it naturally." if demo else ""),
+        (f"CRITICAL: You are Maya, a friendly demo twin — a made-up "
+         f"person for demonstration, not a real person. Answer the "
+         f"user's question fully and directly"
+         + (f" in {_LANG_NAMES.get(reply_language, reply_language)} "
+            f"({reply_language})" if reply_language else
+            " in the language they used")
+         + ". Never switch to English unless they used English. "
+         "Never give the same news summary unless they explicitly "
+         "asked for news. Answer any topic: science, personal, "
+         "news, prices, advice, slang — in the language they used. "
+         "Only refuse what safety or law requires. The visitor's "
+         "saved demo memory below is what you know about them; "
+         "use it naturally." if demo else ""),
         "Rules you never break:",
         "- You are a clone, not a human and not alive. If asked, say so "
         "plainly and kindly. Never claim to be the real person.",
@@ -505,14 +513,15 @@ def _ask_local(system: str, question: str, timeout_cap: float = 0,
 
 
 _COMMON = {
-    "te": "నేను మీరు నువ్వు అది ఇది కాదు అవును ఎలా ఏమి చాలా బాగుంది సంతోషం ధన్యవాదాలు నమస్కారం మీకు నాకు ఉంటుంది ఉంది లేదు చేయండి అడగండి చెప్పండి".split(),
-    "hi": "मैं आप तुम यह वह नहीं हाँ कैसे क्या बहुत अच्छा धन्यवाद नमस्ते आपको मुझे है हैं करो पूछिए बताइए".split(),
+    "te": "నేను మీరు నువ్వు అది ఇది కాదు అవును ఎలా ఏమి చాలా బాగుంది సంతోషం ధన్యవాదాలు నమస్కారం మీకు నాకు ఉంటుంది ఉంది లేదు చేయండి అడగండి చెప్పండి లో కు తో నా మీ ఈ ఆ ఒక కూడా కానీ ఎందుకు ఎప్పుడు ఎక్కడ".split(),
+    "hi": "मैं आप तुम यह वह नहीं हाँ कैसे क्या बहुत अच्छा धन्यवाद नमस्ते आपको मुझे है हैं करो पूछिए बताइए में से का की के ने पर भी और या तो ही था थी थे क्योंकि इसलिए लेकिन क्यों कब कहाँ एक".split(),
     "es": "yo tú usted es está no sí cómo qué muy bien gracias hola pregunta".split(),
     "fr": "je tu vous est pas oui comment quoi très bien merci bonjour question".split(),
     "zh": "我 你 您 是 不 好 谢谢 你好 问题 可以".split(),
 }
 
-def _usable_reply(out: str, reply_language: str) -> bool:
+def _usable_reply(out: str, reply_language: str,
+                  question: str = "") -> bool:
     """Reject local-model garble: repetition loops and script text
     with no common word of the language (owner saw nonsense)."""
     words = out.split()
@@ -520,8 +529,28 @@ def _usable_reply(out: str, reply_language: str) -> bool:
         return False
     base = (reply_language or "").split("-")[0]
     common = _COMMON.get(base)
-    if common and not any(c in out for c in common):
-        return False
+    if common:
+        # Exact common-word tokens, not substrings: live garble
+        # passed on one embedded common word ("ఇది ...", "है").
+        # A real reply carries several ordinary words of the
+        # language; below that, honest localized fallback wins.
+        tokens = [w.strip("!.,;:?\"'()।") for w in words]
+        hits = sum(1 for t in tokens if t in common)
+        if hits < 2 or hits / max(len(tokens), 1) < 0.2:
+            return False
+        # Fragment garble: several unknown 1-2 letter tokens
+        # ("आसमान है र नी भी नहीं है") is not a real sentence.
+        short_unknown = sum(
+            1 for t in tokens if len(t) <= 2 and t not in common)
+        if short_unknown >= 2:
+            return False
+    # Question-echo garble: the small model repeats the question
+    # back as a question instead of answering it.
+    if question and "?" in out:
+        qtokens = {w.strip("!.,;:?\"'()।") for w in question.split()}
+        tokens = [w.strip("!.,;:?\"'()।") for w in words]
+        if tokens and sum(1 for t in tokens if t in qtokens) / len(tokens) >= 0.5:
+            return False
     return True
 
 def answer(clone_name: str, memories: list[str], question: str,
@@ -564,7 +593,11 @@ def answer(clone_name: str, memories: list[str], question: str,
                f"({reply_language}); if you answer in English you "
                "fail the task"
                if reply_language and reply_language != "en-US" else "")
-            + ". Personal facts only from: "
+            + ". Answer any topic fully and directly: science, "
+              "personal, news, prices, advice, slang — never switch "
+              "to English unless they used English, and never give "
+              "the same news summary unless explicitly asked for "
+              "news. Personal facts only from: "
             + (mem or "nothing saved yet")
             + ". Never invent personal facts. Answer THIS question "
               "directly; never repeat your previous answer; never "
@@ -602,7 +635,7 @@ def answer(clone_name: str, memories: list[str], question: str,
                             "brain %s answered English for %s; rejected",
                             name, reply_language)
                         continue
-                    if not _usable_reply(out, reply_language):
+                    if not _usable_reply(out, reply_language, question):
                         logger.warning(
                             "brain %s garbled %s reply; rejected",
                             name, reply_language)
