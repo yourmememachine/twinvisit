@@ -63,3 +63,12 @@ def test_honest_ui_copy():
     assert HTML.count("Voice is your timbre") >= 3
     assert "emotion and accent come from the base voice" in HTML
     assert "real still frame with a moving mouth" in HTML
+
+
+def test_emotion_changes_voice_cache_key(monkeypatch):
+    monkeypatch.setenv("TWINVISIT_CLONE_FAST", "1")
+    from app import voice
+    happy = voice.cache_key(0, "Hello", None, "demo", "en-US", "happy")
+    sad = voice.cache_key(0, "Hello", None, "demo", "en-US", "sad")
+    assert happy != sad
+    assert "prosody-rms" in (ROOT / "app/voice.py").read_text()

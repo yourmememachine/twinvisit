@@ -103,7 +103,7 @@ def _provider_fingerprint(sample_path: str | None = None,
                  os.environ.get("TWINVISIT_GROQ_TTS_MODEL",
                                 "canopylabs/orpheus-v1-english")]
     elif which == "clone-fast":
-        parts = [which, "piper+tonecolor-v3-clean-actualsrc-tau03",
+        parts = [which, "piper+tonecolor-v4-prosody-rms-actualsrc-tau03",
                  _sample_identity(sample_path)]
     elif which == "f5-local":
         parts = [which, "F5TTS_v1_Base",
@@ -118,7 +118,8 @@ def _provider_fingerprint(sample_path: str | None = None,
 
 def cache_key(clone_id: int, text: str,
               sample_path: str | None = None,
-              ref_text: str = "", lang: str = "en-US") -> str:
+              ref_text: str = "", lang: str = "en-US",
+              emotion: str = "") -> str:
     # sample_path/ref_text only matter for f5-local (see
     # _provider_fingerprint); request_voice passes both, so an F5
     # sample change cannot serve stale audio. 32 hex chars, as
@@ -126,7 +127,7 @@ def cache_key(clone_id: int, text: str,
     # words in Hindi and English are different audio.
     fingerprint = _provider_fingerprint(sample_path, ref_text)
     return hashlib.sha256(
-        f"{clone_id}\n{fingerprint}\n{lang}\n{text.strip()}".encode()
+        f"{clone_id}\n{fingerprint}\n{lang}\n{emotion}\n{text.strip()}".encode()
     ).hexdigest()[:32]
 
 
@@ -517,7 +518,7 @@ def request_voice(clone_id: int, text: str,
     With wait_seconds, block until the audio is ready (the fast
     clone lands in ~3-4s) so the call screen can play it at once
     instead of polling."""
-    key = cache_key(clone_id, text, sample_path, ref_text + ":" + emotion, lang)
+    key = cache_key(clone_id, text, sample_path, ref_text, lang, emotion)
     if _cached_file(clone_id, key, ready_only=True):
         return {"status": "ready", "key": key, "provider": provider()}
     if provider() is None:
