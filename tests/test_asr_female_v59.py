@@ -18,10 +18,10 @@ WORKER = (ROOT / "app/clone_worker.py").read_text()
 VOICE = (ROOT / "app/voice.py").read_text()
 
 
-def test_shell_v59_everywhere():
-    assert "SHELL_VERSION = 59" in MAIN and "SHELL_VERSION = 59" in JS
-    assert "twinvisit-shell-v59" in SW
-    assert "/app.js?v=59" in SW and "/app.js?v=59" in HTML
+def test_shell_v60_everywhere():
+    assert "SHELL_VERSION = 60" in MAIN and "SHELL_VERSION = 60" in JS
+    assert "twinvisit-shell-v60" in SW
+    assert "/app.js?v=60" in SW and "/app.js?v=60" in HTML
 
 
 def test_no_dictation_dead_end():
@@ -87,6 +87,6 @@ def test_hands_free_loop_barge_end_no_echo():
 
 def test_instant_reply_no_pause_text_first():
     assert "400 + Math.random" not in JS  # artificial pause gone
-    assert '$("demo-caption").textContent = answer;' in JS
+    assert "demo-caption" not in JS  # Maya captions removed (v60)
     assert '$("chat-caption").textContent = answer;' in JS
     assert "_TRANSCRIBE_BODY_LIMIT" in MAIN

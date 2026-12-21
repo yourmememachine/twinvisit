@@ -4231,19 +4231,21 @@ function visemeFor(ch, next) {
   if (" ".includes(ch)) return "rest";
   return "mid";
 }
-let captionsOn = localStorage.getItem("twinvisit-captions") === "1";
+/* Maya has no captions at all (owner order): no caption
+   element, no toggle, no text overlay while she speaks.
+   Clone captions are separate and OFF by default; only the
+   clone More-sheet toggle can turn them on. The old shared
+   preference is ignored so a past "on" cannot resurface. */
+let captionsOn = false;
 function applyCaptions() {
   document.body.classList.toggle("captions-on", captionsOn);
-  for (const id of ["demo-captions", "chat-captions"]) {
-    const b = $(id);
-    if (b) { b.setAttribute("aria-pressed", captionsOn ? "true" : "false");
-             b.querySelector("span:last-child").textContent =
-               captionsOn ? "Captions on" : "Captions off"; }
-  }
+  const b = $("chat-captions");
+  if (b) { b.setAttribute("aria-pressed", captionsOn ? "true" : "false");
+           b.querySelector("span:last-child").textContent =
+             captionsOn ? "Captions on" : "Captions off"; }
 }
 function toggleCaptions() {
   captionsOn = !captionsOn;
-  localStorage.setItem("twinvisit-captions", captionsOn ? "1" : "0");
   applyCaptions();
 }
 /* Idle life: blink only. Head/body motion is zero by owner
@@ -4288,9 +4290,8 @@ async function demoSpeakReply(answer, startedAt, lang) {
   lastReply.demo = answer;
   setEmotion("demo", ["sad", "concerned"].includes(userEmotion.demo) ? userEmotion.demo : (emotionFor(answer) !== "neutral" ? emotionFor(answer) : userEmotion.demo));
   const token = ++demoState.speakToken;
-  // Instant: full text immediately, no artificial pause;
+  // Instant: no artificial pause and no Maya captions;
   // first clause is fetched/played first below.
-  $("demo-caption").textContent = answer;
   if (token !== demoState.speakToken) return;
   const sentences = splitClauses(answer);
   let prefetched = sentences.length && voiceOn
@@ -4326,13 +4327,13 @@ async function demoSpeakReply(answer, startedAt, lang) {
         setDemoMode("speaking");
         await playCloneAudio(retry, "demo");
       } else if (token === demoState.speakToken) {
-        // Never fail silently: keep the words on screen and say why.
-        document.body.classList.add("captions-on");
-        $("demo-status").textContent = "Reading mode";
+        // Never fail silently: hear button holds the exact
+        // bytes; no caption text is shown for Maya.
+        $("demo-status").textContent = "Tap Hear to listen";
         showHearButton("demo");
         stopHandsFree("demo"); // voice failed: no silent loop
         setDemoMode("idle");
-        $("demo-status").textContent = "Reading mode";
+        $("demo-status").textContent = "Tap Hear to listen";
         return;
       }
     }
@@ -4396,7 +4397,6 @@ function demoSend(textOverride, spokenOverride) {
     // Answer + voice + next mic turn all follow the asked language.
     demoMemory.language = answerLang;
     if ($("demo-language")) $("demo-language").value = answerLang;
-    $("demo-caption").textContent = finalAnswer; // text first, voice follows
     demoSpeakReply(finalAnswer, Date.now(), answerLang);
   })();
 }
@@ -4450,8 +4450,8 @@ $("demo-camera-toggle").addEventListener("click", async () => {
     setCallBtn(toggle, "\u{1F4F7}", "Camera on");
     toggle.setAttribute("aria-pressed", "true");
   } catch (e) {
-    $("demo-caption").textContent =
-      "Camera could not start — that's fine, you can still talk with me.";
+    $("demo-status").textContent =
+      "Camera could not start — you can still talk";
   }
 });
 
@@ -4472,8 +4472,7 @@ $("demo-camera-toggle").addEventListener("click", async () => {
       onSend: (t, l) => { demoState.noSpeechStreak = 0;
         demoSend(t, l); },
       onFail: (msg) => handsFreeFail("demo", msg, (m) => {
-        document.body.classList.add("captions-on");
-        $("demo-caption").textContent = m;
+        $("demo-status").textContent = m;
         openDemoComposer();
       }),
       onDone: () => { if (demoState.mode === "listening") setDemoMode("idle"); },
@@ -4524,7 +4523,6 @@ $("demo-more").addEventListener("click", () => {
   const sheet = $("demo-more-sheet");
   if (sheet) { sheet.appendChild($("demo-forget")); sheet.appendChild($("demo-diag")); }
 })();
-$("demo-captions").addEventListener("click", toggleCaptions);
 $("chat-captions").addEventListener("click", toggleCaptions);
 applyCaptions();
 $("demo-forget").addEventListener("click", async () => {
@@ -4532,7 +4530,7 @@ $("demo-forget").addEventListener("click", async () => {
     await fetch("/api/demo/memory", { method: "DELETE", headers: demoMemoryHeaders() });
   } catch (e) { /* still clear locally */ }
   demoMemory = { name: "", language: "en-US", facts: [], summary: "", visits: 0, returning: false };
-  $("demo-caption").textContent = "Forgotten. Maya's demo memory of you is deleted.";
+  $("demo-status").textContent = "Forgotten — demo memory deleted";
   $("demo-memory-indicator").textContent = "Memory off";
   setDemoMode("idle");
 });
@@ -6084,7 +6082,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 59;
+const SHELL_VERSION = 60;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

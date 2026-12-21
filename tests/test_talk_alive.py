@@ -376,9 +376,11 @@ def test_bitcoin_single_word_live_price(client, monkeypatch):
 
 def test_captions_off_while_speaking_default(client):
     html = client.get("/").text
-    assert 'id="demo-captions"' in html and 'id="chat-captions"' in html
+    assert 'id="demo-captions"' not in html and 'id="demo-caption"' not in html
+    assert 'id="chat-captions"' in html
     assert "Captions off" in html
     css = client.get("/style.css").text
-    assert 'body:not(.captions-on)' in css and 'data-mode="speaking"' in css
+    assert 'body:not(.captions-on) #chat-caption' in css
+    assert "#demo-caption" not in css
     js = client.get("/app.js").text
     assert "visemeFor" in js and '"mbp"' in js and "toggleCaptions" in js

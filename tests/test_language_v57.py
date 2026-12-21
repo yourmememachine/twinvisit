@@ -29,8 +29,8 @@ def test_demo_instant_localized(tmp_path, monkeypatch):
             assert any(script<=ch<=chr(ord(script)+0x7f) for ch in out["answer"]), out
             assert out["language"] in ("te-IN","hi-IN"), out
 
-def test_shell_v59():
+def test_shell_v60():
     from pathlib import Path
     root=Path(__file__).parent.parent
-    assert "twinvisit-shell-v59" in (root/"static/sw.js").read_text()
+    assert "twinvisit-shell-v60" in (root/"static/sw.js").read_text()
     assert "detected !== \"en-US\"" in (root/"static/app.js").read_text()
