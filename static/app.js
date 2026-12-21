@@ -144,21 +144,30 @@ function stopStreamTracks(stream) {
   if (!stream) return;
   try { stream.getTracks().forEach((t) => { try { t.stop(); } catch (e) {} }); } catch (e) {}
 }
+const IN_APP_TOKENS =
+  /FBAN|FBAV|FBIOS|FB_IAB|Instagram|Line\/|MicroMessenger|Twitter|Snapchat|TikTok|WhatsApp|Telegram|GSA\/|Messenger|Pinterest|Reddit|LinkedInApp|KakaoTalk|Viber|Discord|Slack|WeChat/;
 function realSafari() {
   const ua = navigator.userAgent || "";
   // Genuine Safari carries BOTH Version/ and Safari/ tokens and no
   // other-browser / in-app tokens. It must never be blocked: the
   // owner hit the overlay inside real Safari (address bar visible).
   return /Version\/[\d.]+/.test(ua) && /Safari\//.test(ua) &&
-    !/CriOS|FxiOS|EdgiOS|OPiOS|FBAN|FBAV|Instagram|Line\/|MicroMessenger|Twitter|Snapchat|TikTok|WhatsApp|Telegram/.test(ua);
+    !/CriOS|FxiOS|EdgiOS|OPiOS|DuckDuckGo/.test(ua) &&
+    !IN_APP_TOKENS.test(ua);
 }
 function inAppBrowser() {
   const ua = navigator.userAgent || "";
-  if (!/iPhone|iPad|iPod/.test(ua)) return false;
   if (navigator.standalone) return false; // installed PWA is fine
   if (realSafari()) return false; // real Safari: never an in-app browser
-  if (/FBAN|FBAV|Instagram|Line\/|MicroMessenger|Twitter|Snapchat|TikTok|WhatsApp|Telegram/.test(ua)) return true;
+  const iosDevice = /iPhone|iPad|iPod/.test(ua) ||
+    // iPad desktop-mode UA: Macintosh + touch points.
+    (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  if (!iosDevice) return false;
+  if (IN_APP_TOKENS.test(ua)) return true;
   // WKWebView inside another app: AppleWebKit but no Safari token.
+  // (Grok's simpler !Safari check alone would also flag real
+  // browsers; the realSafari + token guards above keep them safe.
+  // Overlay still only shows after a real InvalidStateError.)
   return /AppleWebKit/.test(ua) && !/Safari\//.test(ua);
 }
 /* ONE big full-screen instruction when the camera is blocked by an
@@ -3146,7 +3155,10 @@ let faceBank = null; // {cloneId, manifest, images:{name:Image}, visemes:[Image]
 let faceBankSeq = 0;
 async function ensureFaceBank(clone) {
   if (!clone || !clone.has_clone_video) return null;
-  if (faceBank && faceBank.cloneId === clone.id) return faceBank;
+  if (faceBank && faceBank.cloneId === clone.id) {
+    startPortraitRenderer(); // cached bank: renderer may have stopped
+    return faceBank;
+  }
   const seq = ++faceBankSeq;
   faceBank = null;
   const headers = state.token ? { Authorization: "Bearer " + state.token } : {};
@@ -3641,6 +3653,18 @@ async function resumeTalk() {
 }
 window.addEventListener("online", () => toast("Back online — your talk is right where you left it."));
 
+/* Force-clear a composer after send (owner: typed question stayed
+   in the box). Setting .value alone can leave iOS autocorrect /
+   input listeners holding stale text, so fire a bubbling input
+   event too — every send path (typed, mic, chip) uses this. */
+function forceClearInput(id) {
+  const el = $(id);
+  if (!el) return;
+  el.value = "";
+  try { el.dispatchEvent(new Event("input", { bubbles: true })); }
+  catch (e) { /* value already cleared */ }
+}
+
 async function chatSend(textOverride, spokenLanguage) {
   primeSpeech(); // inside the tap: unlocks voice on iPhone Safari
   $("chat-error").textContent = "";
@@ -3649,7 +3673,7 @@ async function chatSend(textOverride, spokenLanguage) {
   const text = (textOverride !== undefined ? textOverride : $("chat-text").value).trim();
   if (!text) return;
   clearChatTyping();
-  $("chat-text").value = ""; // clear box after send, all layouts
+  forceClearInput("chat-text"); // clear box after send, all layouts
   userEmotion.chat = emotionFor(text);
   setEmotion("chat", userEmotion.chat);
   chatBubble(text, true);
@@ -4221,7 +4245,7 @@ function demoSend(textOverride) {
   const text = (textOverride !== undefined ? textOverride : $("demo-text").value).trim();
   if (!text) return;
   clearDemoTyping();
-  $("demo-text").value = ""; // clear box after send, all layouts
+  forceClearInput("demo-text"); // clear box after send, all layouts
   userEmotion.demo = emotionFor(text);
   setEmotion("demo", userEmotion.demo);
   demoBubble(text, true);
@@ -4793,7 +4817,7 @@ $("ask-btn").addEventListener("click", async () => {
   if (!clone) { $("ask-error").textContent = "Create and activate a clone first."; return; }
   const question = $("ask-text").value.trim();
   if (!question) { $("ask-error").textContent = "Type a question first."; return; }
-  $("ask-text").value = ""; // clear box after send
+  forceClearInput("ask-text"); // clear box after send
   try {
     const res = await api("/api/clones/" + clone.id + "/ask", { method: "POST", body: { question } });
     $("ask-answer").textContent = res.answer;
@@ -5912,7 +5936,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 55;
+const SHELL_VERSION = 56;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

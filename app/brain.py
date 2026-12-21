@@ -69,22 +69,22 @@ _NEWS_PHRASES = (
     "current events", "world news", "today's news", "todays news",
     "latest news", "news today", "in the news",
     "what is happening in the world", "what's happening in the world",
-    "whats happening in the world", "happening around the world",
-    "what happened today", "what happened in the world",
+    "whats happening in the world",
     "election results", "election result",
     # te / hi / es / fr / zh explicit news words
     "\u0c35\u0c3e\u0c30\u0c4d\u0c24\u0c32\u0c41", "\u0c35\u0c3e\u0c30\u0c4d\u0c24",
     "\u0938\u092e\u093e\u091a\u093e\u0930", "\u0916\u092c\u0930",
-    "noticias", "actualidad", "nouvelles", "actualit\u00e9s",
-    "actualites", "\u65b0\u95fb",
+    "noticias", "actualidad", "nouvelles", "actualit\u00e9",
+    "actualite", "\u65b0\u95fb",
 )
+# Residual tightening (Grok v55): a happening/what-happened ask is
+# news ONLY with world/election context nearby. Broad triggers
+# (latest/current/today + country/government/war...) and phrases
+# like "what happened today" hijacked ordinary questions.
 _NEWS_CONTEXT_RE = re.compile(
-    r"\b(what happened|what is happening|what's happening|"
-    r"whats happening|latest|current|today'?s)\b[^?]{0,60}"
-    r"\b(election|elections|war|summit|parliament|government|"
-    r"president|prime minister|world|country|canada|india|"
-    r"america|usa|europe)\b", re.IGNORECASE)
-
+    r"\b(what happened|what is happening|what's happening|whats happening)\b"
+    r"[^?]{0,40}\b(in the world|around the world|election|elections)\b",
+    re.IGNORECASE)
 
 
 def provider() -> str | None:
@@ -112,7 +112,11 @@ def _gemini_key() -> str | None:
 
 def is_news_question(question: str) -> bool:
     """True only for an explicit news/current-events ask."""
-    q = " " + (question or "").lower().strip() + " "
+    q = (question or "").lower().strip()
+    # Short ASCII fragments ("news", "hi news") are not an ask.
+    # Non-ASCII explicit asks can be very short (CJK), so exempt.
+    if len(q) < 8 and q.isascii():
+        return False
     if any(phrase in q for phrase in _NEWS_PHRASES):
         return True
     return bool(_NEWS_CONTEXT_RE.search(q))
@@ -315,10 +319,12 @@ def _persona_prompt(clone_name: str, memories: list[str],
         "a video call. Keep answers short enough to say out loud: two "
         "to four sentences unless asked for more. Answer in the "
         "language the question was asked in — always, whatever that language is, even if memories are saved in another language.",
-        (f"Reply ONLY in {_LANG_NAMES.get(reply_language, reply_language)} "
-         f"({reply_language}). The question may be romanized or "
-         "transcribed imperfectly; still answer fully in that "
-         "language, never in English."
+        (f"CRITICAL: Reply ONLY in "
+         f"{_LANG_NAMES.get(reply_language, reply_language)} "
+         f"({reply_language}). The entire reply must be in "
+         f"{reply_language}. If you answer in English you fail "
+         "the task. The question may be romanized or transcribed "
+         "imperfectly; still answer fully in that language."
          if reply_language and reply_language != "en-US" else ""),
         f"Today is {today}.",
         ("You are Maya, the TwinVisit demo sample clone — a made-up "
@@ -533,7 +539,10 @@ def answer(clone_name: str, memories: list[str], question: str,
             "You are Maya, the TwinVisit demo sample clone, not a "
             "real person. Answer warmly in 2-3 short sentences, in "
             "the language of the question"
-            + (f" — reply ONLY in {_LANG_NAMES.get(reply_language, reply_language)}, never English"
+            + (f" — CRITICAL: the entire reply must be in "
+               f"{_LANG_NAMES.get(reply_language, reply_language)} "
+               f"({reply_language}); if you answer in English you "
+               "fail the task"
                if reply_language and reply_language != "en-US" else "")
             + ". Personal facts only from: "
             + (mem or "nothing saved yet")

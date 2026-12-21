@@ -143,15 +143,15 @@ def test_mic_language_follows_reply_in_shell():
     assert "spoken_language: lang" in js
     assert "demoMemory.language = answerLang" in js
     assert "history: demoHistory.slice(-12)" in js
-    assert "SHELL_VERSION = 55" in js
-    assert "twinvisit-shell-v55" in (ROOT / "static/sw.js").read_text()
+    assert "SHELL_VERSION = 56" in js
+    assert "twinvisit-shell-v56" in (ROOT / "static/sw.js").read_text()
 
 
 def test_composer_clears_after_send_all_layouts():
     js = (ROOT / "static/app.js").read_text()
     # Unconditional clear (typed + mic + chip), Maya and clone.
-    assert '$("chat-text").value = ""; // clear box after send' in js
-    assert '$("demo-text").value = ""; // clear box after send' in js
-    assert '$("ask-text").value = ""; // clear box after send' in js
+    assert 'forceClearInput("chat-text"); // clear box after send' in js
+    assert 'forceClearInput("demo-text"); // clear box after send' in js
+    assert 'forceClearInput("ask-text"); // clear box after send' in js
     assert 'if (textOverride === undefined) $("chat-text")' not in js
     assert 'if (textOverride === undefined) $("demo-text")' not in js
