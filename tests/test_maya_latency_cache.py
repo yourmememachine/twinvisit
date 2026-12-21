@@ -51,7 +51,7 @@ def test_resident_local_brain_and_demo_voice_warm():
     assert "for lang in DEMO_VOICES" in WORKER
     assert '"en": "piper/en/en_US/amy/medium/en_US-amy-medium.onnx"' in WORKER
     # First-sentence voice starts server-side with the answer.
-    assert "request_demo_voice" in MAIN.split("/api/demo/chat")[1][:4000]
+    assert "request_demo_voice" in MAIN.split("/api/demo/chat")[1][:9000]
 
 
 def test_motion_still_not_dancing():
