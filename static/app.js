@@ -175,10 +175,9 @@ function avatarFigure(character) {
 
 /* A warm smile when you arrive, then back to resting. */
 function greetAvatar(id) {
+  /* Still neutral face only (owner: dancing). No greeting smile swap. */
   const figure = $(id);
-  if (!figure) return;
-  figure.classList.add("greeting");
-  setTimeout(() => figure.classList.remove("greeting"), 2800);
+  if (figure) figure.classList.remove("greeting");
 }
 
 function show(view) {
@@ -2196,11 +2195,9 @@ function setEmotion(which, emo) {
   currentEmotion[which] = emo;
   const stage = $(which + "-stage");
   if (!stage) return;
+  /* Emotion tunes voice + label only. Face never swaps frames:
+     single still neutral, mouth viseme + blink only. */
   Object.keys(EMOTIONS).forEach((e) => stage.classList.remove("emo-" + e));
-  if (emo !== "neutral") stage.classList.add("emo-" + emo);
-  if (which === "chat" && chatState.mode === "speaking") {
-    setExpression(EMOTION_EXPRESSION[emo] || "idle");
-  }
   const label = $(which + "-emo");
   if (label) {
     label.textContent = EMOTIONS[emo].label;
@@ -2633,7 +2630,7 @@ async function playCloneAudio(bytes) {
 }
 
 /* Mouth sync from the cloned audio itself: an analyser on the
-   playing element drives the mouth pulse + head sway by real
+   playing element drives the mouth pulse + mouth by real
    amplitude, so the face moves with the voice, not a timer. */
 let amplitudeRaf = null;
 let mouthLevelSmooth = 0;
@@ -2908,7 +2905,7 @@ const BANK_EXPRESSION = {
 };
 let bankExprFrom = "neutral", bankExprTo = "neutral", bankExprAt = 0;
 function bankSetExpression(name) {
-  const mapped = BANK_EXPRESSION[name] || "neutral";
+  const mapped = "neutral"; // still face only; mouth patch + blink move
   if (mapped !== bankExprTo) {
     bankExprFrom = bankExprTo; bankExprTo = mapped;
     bankExprAt = performance.now();
@@ -2952,8 +2949,6 @@ function drawBankFace(ctx, w, h, level) {
   const scale = (w * 1.12) / 512;
   const dw = 512 * scale, dh = 512 * scale;
   const dx = (w - dw) / 2, dy = (h - dh) / 2 - h * 0.04;
-  const sway = Math.sin(performance.now() / 1600) * 2;
-  ctx.translate(sway, 0);
   if (prev && prev !== base && fade < 1) ctx.drawImage(prev, dx, dy, dw, dh);
   ctx.globalAlpha = prev && prev !== base ? fade : 1;
   ctx.drawImage(base, dx, dy, dw, dh);
@@ -3049,7 +3044,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
 /* Canvas portrait renderer: draws the owner's expression-bank
    video with a subtle mouth-region warp driven by the clone
-   audio level (viseme openness), head sway and blink — his real
+   audio level (viseme openness) and blink — his real
    face talking, no artificial ellipse mouth. Falls back to the
    plain video element if canvas drawing fails. */
 let portraitRaf = null;
@@ -3088,11 +3083,9 @@ function startPortraitRenderer() {
       video.style.visibility = "hidden";
       return;
     }
-    const sway = Math.sin(performance.now() / 1600) * 2;
     const blink = $("chat-stage").classList.contains("blink") ? 0.985 : 1;
     try {
       ctx.save();
-      ctx.translate(sway, 0);
       ctx.scale(1, blink);
       /* upper face (eyes/brows) unwarped */
       const split = 0.62;
@@ -3739,19 +3732,12 @@ function toggleCaptions() {
   localStorage.setItem("twinvisit-captions", captionsOn ? "1" : "0");
   applyCaptions();
 }
-/* Alive idle: gaze shifts, breathing, sparse listening nods. */
+/* Idle life: blink only. Head/body motion is zero by owner
+   order — no gaze shift, no nod, no breathing, no sway. */
 setInterval(() => {
   for (const id of ["demo-avatar", "chat-avatar"]) {
     const el = $(id);
     if (!el || !el.offsetParent) continue;
-    const mode = el.dataset.mode || "";
-    if (mode === "speaking") continue;
-    el.style.setProperty("--gaze-x", (Math.random() * 6 - 3).toFixed(1) + "px");
-    el.style.setProperty("--gaze-y", (Math.random() * 3 - 1).toFixed(1) + "px");
-    if (mode === "listening" && Math.random() < 0.35) {
-      el.classList.add("nod");
-      setTimeout(() => el.classList.remove("nod"), 700);
-    }
     if (Math.random() < 0.18) { // occasional double blink
       el.classList.add("blink-now");
       setTimeout(() => el.classList.remove("blink-now"), 160);
@@ -5561,7 +5547,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 34;
+const SHELL_VERSION = 36;
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", async () => {
     try {

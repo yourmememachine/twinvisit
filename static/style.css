@@ -1191,3 +1191,52 @@ body.demo-fullscreen #demo-stage.speaking #demo-avatar,
 @keyframes breatheStill { 0%,100% { scale: 1; } 50% { scale: 1.002; } }
 #demo-avatar.nod, #chat-avatar.nod { animation: nodStill .8s ease-in-out; }
 @keyframes nodStill { 0%,100% { transform: translateY(0); } 40% { transform: translateY(2px); } }
+
+/* ZERO head/body motion (owner order 2026-12-20: "still dancing").
+   Final override wins over every earlier sway/bob/breathe/nod/
+   think-gaze/react layer above: face is completely still like a
+   real video call. Life = expression crossfade (opacity), blink
+   (opacity), viseme mouth layer only. */
+#demo-avatar, #chat-avatar, .talk-avatar,
+#demo-stage .talk-avatar, #chat-stage .talk-avatar,
+.talk-stage .talk-avatar, .talk-stage.speaking .talk-avatar,
+.talk-avatar.speaking, .talk-avatar.listening, .talk-avatar.reacting,
+body.demo-fullscreen #demo-stage.speaking #demo-avatar,
+body.demo-fullscreen #demo-stage.listening #demo-avatar,
+body.demo-fullscreen #demo-stage.thinking #demo-avatar,
+#chat-stage.listening .talk-avatar, #demo-stage.listening .talk-avatar,
+#chat-stage.thinking .talk-avatar, #demo-stage.thinking .talk-avatar,
+.talk-stage.emo-playful .talk-avatar, .talk-stage.emo-thoughtful .talk-avatar,
+.talk-stage.emo-concerned .talk-avatar,
+#demo-avatar.nod, #chat-avatar.nod,
+.chat-clone-video, .chat-clone-video.mouth-pulse,
+.chat-clone-video.mouth-open, #chat-clone-canvas {
+  animation: none !important;
+  transform: none !important;
+  scale: none !important;
+  transition: none !important;
+}
+#demo-avatar .face-base, #chat-avatar .face-base,
+.talk-avatar .face-base {
+  animation: none !important;
+  transform: none !important;
+  scale: none !important;
+}
+
+/* Still neutral face only: no expression frame swapping, no
+   crossfade movement. Mouth viseme layer clipped to mouth
+   region, blink clipped to eye region; everything else frozen. */
+.talk-avatar .face-smile, .talk-avatar .face-laugh,
+.talk-avatar .face-concern {
+  opacity: 0 !important; animation: none !important;
+  transform: none !important; transition: none !important;
+}
+.talk-avatar .face-talk {
+  clip-path: inset(42% 30% 36% 30% round 50%);
+  transform: none !important; transition: opacity .08s linear !important;
+}
+.talk-avatar .face-blink {
+  clip-path: inset(28% 30% 58% 30% round 50%);
+  transform: none !important;
+}
+.talk-avatar .face-base { opacity: 1 !important; }

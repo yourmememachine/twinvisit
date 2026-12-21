@@ -15,11 +15,11 @@ VOICE = (ROOT / "app" / "voice.py").read_text()
 WORKER = (ROOT / "app" / "clone_worker.py").read_text()
 
 
-def test_shell_v34_everywhere():
-    assert "twinvisit-shell-v34" in SW
-    assert "/app.js?v=34" in SW and "/style.css?v=34" in SW
-    assert "SHELL_VERSION = 34" in JS
-    assert "SHELL_VERSION = 34" in MAIN
+def test_shell_v36_everywhere():
+    assert "twinvisit-shell-v36" in SW
+    assert "/app.js?v=36" in SW and "/style.css?v=36" in SW
+    assert "SHELL_VERSION = 36" in JS
+    assert "SHELL_VERSION = 36" in MAIN
 
 
 def test_no_stale_shell_trap():
@@ -55,5 +55,9 @@ def test_resident_local_brain_and_demo_voice_warm():
 
 
 def test_motion_still_not_dancing():
-    assert "stillSway 7s" in CSS
-    assert "rotate(-.12deg)" in CSS
+    # Zero motion: final override kills every sway/bob/breathe layer.
+    assert "ZERO head/body motion" in CSS
+    tail = CSS[CSS.index("ZERO head/body motion"):]
+    assert "animation: none !important" in tail
+    assert "transform: none !important" in tail
+    assert "--gaze-x" not in JS and "ctx.translate(sway" not in JS
