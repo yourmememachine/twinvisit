@@ -1383,3 +1383,14 @@ body.clone-fullscreen #chat-stage .call-timer { right: 92px; }
 .record-btn { width: 84px; height: 84px; }
 .record-btn .record-dot { width: 60px; height: 60px; background: #C84B3C; }
 .record-btn.recording .record-dot { background: #C84B3C; }
+
+/* v62 continuous phone call: Listening indicator + Stop state.
+   Indicator only — avatar itself never moves (zero-motion rule). */
+.talk-stage.continuous.listening {
+  box-shadow: inset 0 0 0 2px rgba(224,196,138,.75),
+    inset 0 0 72px rgba(224,196,138,.18), var(--shadow-card);
+}
+.talk-stage.continuous .chat-status { color: var(--gold); }
+body.demo-fullscreen #demo-talk.continuous-on, body.clone-fullscreen #chat-talk.continuous-on, #demo-talk.continuous-on, #chat-talk.continuous-on {
+  background: #C84B3C; border-color: #C84B3C; color: #fff;
+}

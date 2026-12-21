@@ -138,13 +138,13 @@ def test_answer_voice_language_follows_asked(client, monkeypatch):
 def test_mic_language_follows_reply_in_shell():
     js = (ROOT / "static/app.js").read_text()
     # Clone mic: last reply language first, clone home only as start.
-    assert "lang: (chatState.lang = chatState.lang ||" in js
+    assert "(chatState.lang = chatState.lang ||" in js
     # Demo: spoken language sent, picker+memory follow answer lang.
     assert "spoken_language: lang" in js
     assert "demoMemory.language = answerLang" in js
     assert "history: demoHistory.slice(-12)" in js
-    assert "SHELL_VERSION = 61" in js
-    assert "twinvisit-shell-v61" in (ROOT / "static/sw.js").read_text()
+    assert "SHELL_VERSION = 62" in js
+    assert "twinvisit-shell-v62" in (ROOT / "static/sw.js").read_text()
 
 
 def test_composer_clears_after_send_all_layouts():

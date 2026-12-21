@@ -2777,6 +2777,10 @@ const chatState = {
   relistenTimer: null, noSpeechStreak: 0,
 };
 const hearBytes = { demo: null, chat: null }; // audio waiting on a hear button
+let lastVoiceProvider = ""; // provider that actually answered (diag)
+function noteVoiceProvider(provider) {
+  if (provider) lastVoiceProvider = provider;
+}
 let chatTypingTimer = null; // single-instance; cleared on send/end/leave
 function clearChatTyping() {
   if (chatTypingTimer) { clearTimeout(chatTypingTimer); chatTypingTimer = null; }
@@ -2848,7 +2852,7 @@ function playCloneAudio(bytes, which, opts) {
       URL.revokeObjectURL(url);
       if (ok) {
         audioUnlocked = true;
-        setDiag("audio: finished (element)");
+        setDiag("voice ready ✓ provider: " + (lastVoiceProvider || "clone-fast") + " · audio finished");
       } else if (!opts.optional && why !== "interrupted") {
         hearBytes[which] = bytes;
         const btn = $(which + "-hear");
@@ -2868,7 +2872,7 @@ function playCloneAudio(bytes, which, opts) {
     audio.onplaying = () => {
       playing = true;
       audioUnlocked = true;
-      setDiag("audio: playing (element)");
+      setDiag("voice ready ✓ provider: " + (lastVoiceProvider || "clone-fast") + " · playing");
       if (!opts.optional) startElementMouth(bytes, audio);
       const dur = isFinite(audio.duration) && audio.duration > 0
         ? audio.duration : 30;
@@ -3453,6 +3457,7 @@ async function fetchVoiceAudio(cloneId, key) {
 async function fetchClonedSentence(sentence, clone, language) {
   const job = await api("/api/clones/" + clone.id + "/voice-reply",
     { method: "POST", body: { text: sentence, language: language || clone.language || "en-US" } });
+  noteVoiceProvider(job.provider);
   if (job.status === "ready" || job.status === "pending") {
     const deadline = Date.now() + 30000;
     while (Date.now() < deadline) {
@@ -3699,6 +3704,7 @@ async function chatSend(textOverride, spokenLanguage) {
     setChatMode("idle");
     $("chat-error").textContent = e.message;
     if (e.status === 402) { loadPlan(); show("plans"); }
+    else scheduleRelisten("chat", 500);
   }
 }
 $("chat-send").addEventListener("click", () => chatSend());
@@ -3720,7 +3726,7 @@ $("chat-text").addEventListener("input", () => {
 /* Tap the stage to interrupt, exactly like cutting in on a call. */
 $("chat-stage").addEventListener("click", () => {
   if (interruptChat() && chatState.handsFree)
-    scheduleRelisten("chat", 300); // barge-in, then listen
+    scheduleRelisten("chat", 500); // barge-in, then listen
 });
 
 /* Conversation starters: from the clone's saved memories when
@@ -4030,67 +4036,190 @@ function listenOnce(opts) {
   startTimer = setTimeout(() => giveUp("hung"), 5000);
   maxTimer = setTimeout(() => st.finishListening(), 15000);
 }
-/* Continuous hands-free loop (Maya + clone): tap Talk once,
-   then speak -> reply -> listen again, until End/mute/type.
-   Echo guard: relisten ONLY after the reply audio has fully
-   ended + 650ms, never while speaking/thinking, and the mic
-   stream itself uses echoCancellation. Barge-in: tapping Talk
-   (or the stage) while she speaks interrupts and listens. */
+/* Continuous phone-call loop (Maya + clone), exact Grok shape:
+   tap Talk once -> Listening... -> speak -> reply -> relisten
+   500ms after speaking ends, with no further taps. Tap Stop,
+   End, mute, or Type to leave the loop. Recognition is used
+   where available; listenOnce() itself falls back to recording
+   + server ASR when recognition is unavailable/refused, so the
+   loop never dead-ends at a composer or Dictation setting. */
+let demoContinuous = false;
+let demoContinuousTimer = null;
+let chatContinuous = false;
+let chatContinuousTimer = null;
+
+function continuousOn(which) {
+  return which === "demo" ? demoContinuous : chatContinuous;
+}
+function setContinuous(which, on) {
+  if (which === "demo") demoContinuous = on;
+  else chatContinuous = on;
+  const st = which === "demo" ? demoState : chatState;
+  st.handsFree = on;
+  const btn = $(which + "-talk");
+  if (btn) {
+    setCallBtn(btn, on ? "⏹" : "🎤", on ? "Stop" : "Talk");
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+    btn.classList.toggle("continuous-on", on);
+  }
+  const stage = $(which + "-stage");
+  if (stage) stage.classList.toggle("continuous", on);
+}
+function clearContinuousTimer(which) {
+  if (which === "demo") {
+    clearTimeout(demoContinuousTimer); demoContinuousTimer = null;
+  } else {
+    clearTimeout(chatContinuousTimer); chatContinuousTimer = null;
+  }
+  const st = which === "demo" ? demoState : chatState;
+  clearTimeout(st.relistenTimer); st.relistenTimer = null;
+}
+function continuousAfter(which, delay, fn) {
+  clearContinuousTimer(which);
+  const timer = setTimeout(() => {
+    if (which === "demo") demoContinuousTimer = null;
+    else chatContinuousTimer = null;
+    fn();
+  }, delay);
+  if (which === "demo") demoContinuousTimer = timer;
+  else chatContinuousTimer = timer;
+  const st = which === "demo" ? demoState : chatState;
+  st.relistenTimer = timer;
+}
 function scheduleRelisten(which, delay) {
-  const st = which === "demo" ? demoState : chatState;
-  clearTimeout(st.relistenTimer);
-  st.relistenTimer = setTimeout(() => {
-    if (!st.handsFree || micMuted || st.recognition) return;
-    if (st.mode === "speaking" || st.mode === "thinking") return;
-    const view = $(which === "demo" ? "view-demo" : "view-chat");
-    if (view && view.classList.contains("hidden")) return;
-    const audio = chatState.cloneAudio;
-    if (audio && !audio.paused && !audio.ended) return; // no echo
-    $(which === "demo" ? "demo-mic" : "chat-mic").click();
-  }, delay || 650);
+  if (!continuousOn(which)) return;
+  continuousAfter(which, delay === undefined ? 500 : delay,
+    () => continuousLoop(which));
 }
-function stopHandsFree(which) {
+function continuousFail(which, msg) {
+  if (!continuousOn(which)) return;
   const st = which === "demo" ? demoState : chatState;
-  st.handsFree = false;
-  st.noSpeechStreak = 0;
-  clearTimeout(st.relistenTimer);
-}
-function handsFreeFail(which, msg, showFail) {
-  const st = which === "demo" ? demoState : chatState;
-  // Silence in the loop: listen once more, then stop cleanly
-  // instead of looping forever or opening the keyboard.
-  if (st.handsFree && /didn't hear/.test(msg) &&
-      st.noSpeechStreak < 1) {
+  if (/didn't hear|no-speech/i.test(msg || "") &&
+      st.noSpeechStreak < 2) {
     st.noSpeechStreak += 1;
-    scheduleRelisten(which, 800);
+    if (which === "demo") setDemoMode("listening");
+    else setChatMode("listening");
+    scheduleRelisten(which, 800); // silence: retry, don't stop
     return;
   }
+  stopContinuous(which, { keepMode: false });
+  if (which === "demo") {
+    setDemoMode("idle");
+    $("demo-status").textContent = msg;
+  } else {
+    setChatMode("idle", msg);
+    toast(msg);
+  }
+}
+function handsFreeFail(which, msg, showFail) {
+  if (continuousOn(which)) { continuousFail(which, msg); return; }
   stopHandsFree(which);
   showFail(msg);
+}
+function continuousLoop(which) {
+  if (!continuousOn(which) || micMuted) return;
+  const st = which === "demo" ? demoState : chatState;
+  const view = $(which === "demo" ? "view-demo" : "view-chat");
+  if (view && view.classList.contains("hidden")) {
+    stopContinuous(which, { keepMode: true }); return;
+  }
+  const audio = chatState.cloneAudio;
+  if (st.mode === "speaking" || st.mode === "thinking" ||
+      (audio && !audio.paused && !audio.ended)) {
+    scheduleRelisten(which, 400); return; // never hear herself
+  }
+  if (st.recognition) return; // one active listen turn only
+  let sent = false;
+  const lang = which === "demo"
+    ? (($("demo-language") && $("demo-language").value) ||
+       demoMemory.language || navigator.language || "en-US")
+    : (chatState.lang = chatState.lang ||
+       (cloneById($("chat-clone-select").value) || {}).language ||
+       navigator.language || "en-US");
+  listenOnce({
+    state: st,
+    button: $(which + "-mic"),
+    lang,
+    onStart: () => {
+      if (which === "demo") setDemoMode("listening");
+      else setChatMode("listening");
+    },
+    onText: (t) => { $(which + "-text").value = t; },
+    onSend: (t, l) => {
+      if (!continuousOn(which)) return;
+      sent = true;
+      st.noSpeechStreak = 0;
+      if (which === "demo") demoSend(t, l);
+      else chatSend(t, l || chatState.lang);
+      /* demoSpeakReply/chatSpeakReply schedule the 500ms
+         relisten after the reply audio has fully ended. */
+    },
+    onFail: (msg) => continuousFail(which, msg),
+    onDone: () => {
+      /* listenOnce calls onDone just before onSend/onFail;
+         defer so a sent turn is never double-listened. */
+      setTimeout(() => {
+        if (!continuousOn(which) || sent || st.recognition) return;
+        if (st.mode === "thinking" || st.mode === "speaking") {
+          scheduleRelisten(which, 500);
+        } else if (st.mode === "listening") {
+          if (which === "demo") setDemoMode("idle");
+          else setChatMode("idle");
+        }
+      }, 60);
+    },
+  });
+}
+function startContinuous(which) {
+  if (continuousOn(which)) return;
+  primeSpeech();
+  if (micMuted) setMicMuted(false);
+  const st = which === "demo" ? demoState : chatState;
+  st.noSpeechStreak = 0;
+  setContinuous(which, true);
+  if (which === "demo") interruptDemo(); // barge-in
+  else interruptChat(false, true);
+  continuousLoop(which);
+}
+function stopContinuous(which, opts) {
+  opts = opts || {};
+  const wasOn = continuousOn(which);
+  setContinuous(which, false);
+  clearContinuousTimer(which);
+  const st = which === "demo" ? demoState : chatState;
+  st.noSpeechStreak = 0;
+  if (st.recognition && st.abortListening) st.abortListening();
+  else if (st.recognition && st.recognition.abort) {
+    try { st.recognition.abort(); } catch (e) {}
+    st.recognition = null;
+  }
+  if (opts.interrupt) {
+    if (which === "demo") interruptDemo();
+    else interruptChat(true);
+  }
+  if (!opts.keepMode && wasOn &&
+      (st.mode === "listening" || opts.interrupt)) {
+    if (which === "demo") setDemoMode("idle");
+    else setChatMode("idle");
+  }
+}
+function startDemoContinuous() { startContinuous("demo"); }
+function stopDemoContinuous() {
+  stopContinuous("demo", { interrupt: true });
+}
+function startChatContinuous() { startContinuous("chat"); }
+function stopChatContinuous() {
+  stopContinuous("chat", { interrupt: true });
+}
+function stopHandsFree(which) {
+  stopContinuous(which, { keepMode: true });
 }
 
 {
   $("chat-mic").classList.remove("hidden");
   $("chat-mic").addEventListener("click", () => {
-    if (micMuted) return; // disabled button is UI; this is the guard
-    chatState.handsFree = true; // Talk starts the voice loop
-    interruptChat(false, true); // barge-in while speaking
-    listenOnce({
-      state: chatState, button: $("chat-mic"),
-      // v46/47: listen in the clone's language and keep it for the reply
-      // Mic follows the last reply language; clone home language
-      // is only the starting point (set when entering the call).
-      lang: (chatState.lang = chatState.lang ||
-        (cloneById($("chat-clone-select").value) || {}).language ||
-        navigator.language || "en-US"),
-      onStart: () => setChatMode("listening"),
-      onText: (t) => { $("chat-text").value = t; },
-      onSend: (t, l) => { chatState.noSpeechStreak = 0;
-        chatSend(t, l || chatState.lang); },
-      onFail: (msg) => handsFreeFail("chat", msg, (m) => {
-        setChatMode("idle", m); toast(m); openChatComposer(true); }),
-      onDone: () => { if (chatState.mode === "listening") setChatMode("idle"); },
-    });
+    if (chatContinuous) stopChatContinuous();
+    else startChatContinuous();
   });
 }
 function openDemoComposer() {
@@ -4274,6 +4403,7 @@ async function fetchDemoSentence(sentence, lang) {
     }, 8000);
     if (!res.ok) return null;
     const job = await res.json();
+    noteVoiceProvider(job.provider);
     if (job.status === "unavailable" || job.status === "failed") return null;
     const deadline = Date.now() + 12000;
     while (Date.now() < deadline) {
@@ -4331,7 +4461,6 @@ async function demoSpeakReply(answer, startedAt, lang) {
         // bytes; no caption text is shown for Maya.
         $("demo-status").textContent = "Tap Hear to listen";
         showHearButton("demo");
-        stopHandsFree("demo"); // voice failed: no silent loop
         setDemoMode("idle");
         $("demo-status").textContent = "Tap Hear to listen";
         return;
@@ -4376,7 +4505,7 @@ function demoSend(textOverride, spokenOverride) {
     (detected !== "en-US" ? detected : picked);
   learnFromDemoText(text, lang);
   setDemoMode("thinking");
-  (async () => {
+  return (async () => {
     let answer = null, answerLang = lang;
     try {
       const ctl = new AbortController();
@@ -4397,7 +4526,8 @@ function demoSend(textOverride, spokenOverride) {
     // Answer + voice + next mic turn all follow the asked language.
     demoMemory.language = answerLang;
     if ($("demo-language")) $("demo-language").value = answerLang;
-    demoSpeakReply(finalAnswer, Date.now(), answerLang);
+    await demoSpeakReply(finalAnswer, Date.now(), answerLang);
+    scheduleRelisten("demo", 500);
   })();
 }
 $("demo-send").addEventListener("click", () => demoSend());
@@ -4414,7 +4544,7 @@ $("demo-text").addEventListener("input", () => {
 });
 $("demo-stage").addEventListener("click", () => {
   if (interruptDemo() && demoState.handsFree)
-    scheduleRelisten("demo", 300); // barge-in, then listen
+    scheduleRelisten("demo", 500); // barge-in, then listen
 });
 
 DEMO_STARTERS.forEach((text) => {
@@ -4458,25 +4588,8 @@ $("demo-camera-toggle").addEventListener("click", async () => {
 {
   $("demo-mic").classList.remove("hidden");
   $("demo-mic").addEventListener("click", () => {
-    if (micMuted) return;
-    demoState.handsFree = true; // Talk starts the voice loop
-    interruptDemo(); // barge-in while speaking
-    primeSpeech();
-    listenOnce({
-      state: demoState, button: $("demo-mic"),
-      // Maya listens in the language picked on HER screen.
-      lang: ($("demo-language") && $("demo-language").value) ||
-        demoMemory.language || navigator.language || "en-US",
-      onStart: () => setDemoMode("listening"),
-      onText: (t) => { $("demo-text").value = t; },
-      onSend: (t, l) => { demoState.noSpeechStreak = 0;
-        demoSend(t, l); },
-      onFail: (msg) => handsFreeFail("demo", msg, (m) => {
-        $("demo-status").textContent = m;
-        openDemoComposer();
-      }),
-      onDone: () => { if (demoState.mode === "listening") setDemoMode("idle"); },
-    });
+    if (demoContinuous) stopDemoContinuous();
+    else startDemoContinuous();
   });
 }
 
@@ -4536,8 +4649,9 @@ $("demo-forget").addEventListener("click", async () => {
 });
 $("demo-talk").addEventListener("click", () => {
   primeSpeech();
+  if (demoContinuous) { stopDemoContinuous(); return; }
   if (micMuted) setMicMuted(false); // pressing Talk means "hear me"
-  $("demo-mic").click();
+  startDemoContinuous();
 });
 $("demo-back").addEventListener("click", () => {
   stopHandsFree("demo"); // End stops the loop
@@ -5970,34 +6084,32 @@ $("chat-more").addEventListener("click", () => {
 });
 $("chat-talk").addEventListener("click", () => {
   primeSpeech();
-  const mic = $("chat-mic");
-  if (mic && !mic.classList.contains("hidden")) {
-    if (micMuted) setMicMuted(false);
-    mic.click(); return;
-  }
-  openChatComposer(true);
-  setChatMode("idle", "Type your message below");
+  if (chatContinuous) { stopChatContinuous(); return; }
+  if (micMuted) setMicMuted(false);
+  startChatContinuous();
 });
 /* One tap, inside the gesture: prime, then speak the last reply. */
-$("demo-hear").addEventListener("click", () => {
+$("demo-hear").addEventListener("click", async () => {
   hideHearButton("demo");
   if (hearBytes.demo) {
     const bytes = hearBytes.demo;
     hearBytes.demo = null;
-    playCloneAudio(bytes, "demo"); // sync play() inside this tap
+    await playCloneAudio(bytes, "demo"); // sync play() inside this tap
+    scheduleRelisten("demo", 500);
     return;
   }
   primeSpeech();
   if (lastReply.demo) demoSpeakReply(lastReply.demo, Date.now());
 });
-$("chat-hear").addEventListener("click", () => {
+$("chat-hear").addEventListener("click", async () => {
   hideHearButton("chat");
   const hearBtn = $("chat-hear");
   if (hearBytes.chat) {
     const bytes = hearBytes.chat;
     hearBytes.chat = null;
     hearBtn.textContent = "🔊 Tap to hear your clone's voice";
-    playCloneAudio(bytes, "chat"); // sync play() inside this tap
+    await playCloneAudio(bytes, "chat"); // sync play() inside this tap
+    scheduleRelisten("chat", 500);
     return;
   }
   primeSpeech();
@@ -6082,7 +6194,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 61;
+const SHELL_VERSION = 62;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

@@ -3249,6 +3249,7 @@ def ensure_face_bank(video, folder, windows=None) -> bool:
     def _build():
         try:
             facebank.build_bank(Path(video), folder, windows)
+            _log.info("face bank build ok: %s", folder)
         except Exception:
             _log.exception("face bank build failed")
         finally:
@@ -3259,7 +3260,7 @@ def ensure_face_bank(video, folder, windows=None) -> bool:
     return True
 
 
-SHELL_VERSION = 61
+SHELL_VERSION = 62
 
 
 @app.get("/api/build")

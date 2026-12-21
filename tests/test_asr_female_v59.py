@@ -19,9 +19,9 @@ VOICE = (ROOT / "app/voice.py").read_text()
 
 
 def test_shell_v60_everywhere():
-    assert "SHELL_VERSION = 61" in MAIN and "SHELL_VERSION = 61" in JS
-    assert "twinvisit-shell-v61" in SW
-    assert "/app.js?v=61" in SW and "/app.js?v=61" in HTML
+    assert "SHELL_VERSION = 62" in MAIN and "SHELL_VERSION = 62" in JS
+    assert "twinvisit-shell-v62" in SW
+    assert "/app.js?v=62" in SW and "/app.js?v=62" in HTML
 
 
 def test_no_dictation_dead_end():
@@ -73,7 +73,7 @@ def test_maya_female_every_language():
 
 def test_hands_free_loop_barge_end_no_echo():
     assert "scheduleRelisten" in JS and "stopHandsFree" in JS
-    assert "handsFree = true" in JS  # Talk starts loop
+    assert "startDemoContinuous" in JS and "startChatContinuous" in JS  # Talk starts loop
     assert 'scheduleRelisten("demo")' in JS
     assert 'scheduleRelisten("chat")' in JS
     # End stops loop on both screens
@@ -82,7 +82,7 @@ def test_hands_free_loop_barge_end_no_echo():
     # echo guard: never relisten while speaking/thinking/playing
     assert 'st.mode === "speaking"' in JS
     assert "!audio.paused && !audio.ended" in JS
-    assert "650" in JS  # post-reply echo delay
+    assert "delay === undefined ? 500 : delay" in JS  # 500ms relisten
 
 
 def test_instant_reply_no_pause_text_first():
