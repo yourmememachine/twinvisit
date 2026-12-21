@@ -2378,6 +2378,7 @@ function setDiag(msg) {
   if (demo) demo.textContent = msg;
 }
 let audioUnlocked = false; // element really played inside a tap
+let audioUnlocking = false; // silent-clip play() already in flight
 function primeSpeech() {
   if (!voiceOn) return false;
   /* Plain media-element playback is the iOS route: it uses media
@@ -2394,16 +2395,20 @@ function primeSpeech() {
       unlockedAudio.preload = "auto";
       unlockedAudio.playsInline = true;
     }
-    if (audioUnlocked) return true;
+    if (audioUnlocked || audioUnlocking) return true;
     if (chatState.cloneAudio === unlockedAudio && !unlockedAudio.paused)
       return true; // voice already playing: never touch it
     unlockedAudio.muted = false;
     unlockedAudio.volume = 1;
     unlockedAudio.src = silentClip();
+    audioUnlocking = true;
     const played = unlockedAudio.play();
     if (played && played.then) played.then(
-      () => { audioUnlocked = true; setDiag("audio unlock: ok"); },
-      (e) => setDiag("audio unlock error: " + (e && e.name || e)));
+      () => { audioUnlocked = true; audioUnlocking = false;
+              setDiag("audio unlock: ok"); },
+      (e) => { audioUnlocking = false;
+               setDiag("audio unlock error: " + (e && e.name || e)); });
+    else audioUnlocking = false;
     return true; // unlock started synchronously inside the tap
   } catch (e) { return false; /* hear button is the fallback */ }
 }
@@ -2412,9 +2417,16 @@ function primeSpeech() {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   speechPrimed = false;
-  audioUnlocked = false; // next tap re-unlocks the element
+  audioUnlocked = false; audioUnlocking = false; // next tap re-unlocks
 });
-window.addEventListener("pageshow", () => { speechPrimed = false; audioUnlocked = false; });
+window.addEventListener("pageshow", () => { speechPrimed = false; audioUnlocked = false; audioUnlocking = false; });
+/* First-tap audit (Grok diagnosis): EVERY first tap primes the
+   audio element synchronously, not only Talk/Send — demo-mic,
+   demo-type and stage taps previously skipped primeSpeech(), so
+   Maya's first reply could land on a locked iOS audio session.
+   Capture phase runs inside the gesture; primeSpeech() is a
+   no-op once unlocked. */
+document.addEventListener("pointerdown", () => primeSpeech(), true);
 /* Mouth pulse: one pending removal timer per figure, ever. Word
    boundaries can arrive faster than the 110ms pulse; without this
    each boundary stacked its own timeout and an early one cut a
@@ -6203,7 +6215,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 63;
+const SHELL_VERSION = 64;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

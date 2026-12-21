@@ -303,6 +303,26 @@ _LANG_NAMES = {
 }
 
 
+def _strict_language_rule(reply_language: str) -> str:
+    """Grok diagnosis: models ignore a soft language hint, so the
+    rule is stated as a hard failure condition in every prompt."""
+    if reply_language and reply_language != "en-US":
+        name = _LANG_NAMES.get(reply_language, reply_language)
+        return (f"STRICT LANGUAGE RULE: You MUST reply ONLY in "
+                f"{name} ({reply_language}), the language of the "
+                f"question. Never switch to English unless the "
+                f"question is English. If the question is in "
+                f"{name}, your entire answer must be in {name}, "
+                f"in its native script. Repeating English is a "
+                f"failure. The question may be romanized or "
+                f"transcribed imperfectly; still answer fully "
+                f"in {name}.")
+    return ("STRICT LANGUAGE RULE: You MUST reply ONLY in the "
+            "language of the question. Never switch to English "
+            "unless the question is English. Repeating English "
+            "for a non-English question is a failure.")
+
+
 def _persona_prompt(clone_name: str, memories: list[str],
                     headlines: list[str], history=None,
                     summary: str = "", demo: bool = False,
@@ -319,13 +339,7 @@ def _persona_prompt(clone_name: str, memories: list[str],
         "a video call. Keep answers short enough to say out loud: two "
         "to four sentences unless asked for more. Answer in the "
         "language the question was asked in — always, whatever that language is, even if memories are saved in another language.",
-        (f"CRITICAL: Reply ONLY in "
-         f"{_LANG_NAMES.get(reply_language, reply_language)} "
-         f"({reply_language}). The entire reply must be in "
-         f"{reply_language}. If you answer in English you fail "
-         "the task. The question may be romanized or transcribed "
-         "imperfectly; still answer fully in that language."
-         if reply_language and reply_language != "en-US" else ""),
+        _strict_language_rule(reply_language),
         f"Today is {today}.",
         (f"CRITICAL: You are Maya, a friendly demo twin — a made-up "
          f"person for demonstration, not a real person. Answer the "
@@ -588,11 +602,7 @@ def answer(clone_name: str, memories: list[str], question: str,
             "You are Maya, the TwinVisit demo sample clone, not a "
             "real person. Answer warmly in 2-3 short sentences, in "
             "the language of the question"
-            + (f" — CRITICAL: the entire reply must be in "
-               f"{_LANG_NAMES.get(reply_language, reply_language)} "
-               f"({reply_language}); if you answer in English you "
-               "fail the task"
-               if reply_language and reply_language != "en-US" else "")
+            + " " + _strict_language_rule(reply_language)
             + ". Answer any topic fully and directly: science, "
               "personal, news, prices, advice, slang — never switch "
               "to English unless they used English, and never give "
