@@ -1272,3 +1272,11 @@ body.demo-fullscreen #demo-caption, .talk-caption {
 .safari-copy-btn{display:block;width:100%;min-height:64px;font-size:20px;font-weight:700;border:0;border-radius:16px;background:#d9b875;color:#102f30;cursor:pointer}
 .safari-copy-note{min-height:28px;text-align:center;color:#d9b875}
 .safari-close-btn{display:block;margin:8px auto 0;min-height:48px;padding:0 28px;font-size:17px;border:1px solid #d9b875;border-radius:14px;background:transparent;color:#f4efe5;cursor:pointer}
+
+/* Clone Talk without face video: illustrated Twin fills stage,
+   re-record prompt unmistakable (never blank/no-video). */
+#chat-stage.no-face-video #chat-avatar{position:absolute;inset:0;width:100%;height:100%;--avatar-size:100%;border-radius:inherit;border:0}
+#chat-stage.no-face-video #chat-avatar .face{object-fit:cover;object-position:center 18%}
+.chat-no-face{position:absolute;left:12px;right:12px;bottom:40px;z-index:6;background:rgba(16,47,48,.92);border:1px solid rgba(217,184,117,.65);border-radius:16px;padding:8px 10px;text-align:center}
+.chat-no-face p{margin:0 0 6px;color:#f4efe5;font-size:13px;line-height:1.35}
+.chat-no-face .btn{min-height:44px;width:100%}

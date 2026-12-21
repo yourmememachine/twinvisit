@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TwinVisit">
-<link rel="stylesheet" href="/style.css?v=45">
+<link rel="stylesheet" href="/style.css?v=46">
 <link rel="preload" as="image" href="/avatar/maya.webp">
 <link rel="preload" as="image" href="/avatar/clone.webp">
 </head>
@@ -343,6 +343,7 @@
       <canvas id="chat-clone-canvas" class="chat-clone-canvas hidden" aria-hidden="true"></canvas>
       <div class="talk-avatar" data-character="clone" id="chat-avatar" aria-hidden="true"><img class="face face-base" src="/avatar/clone.webp" alt="" draggable="false"><img class="face face-smile" src="/avatar/clone-smile.webp" alt="" draggable="false"><img class="face face-talk" src="/avatar/clone-talk.webp" alt="" draggable="false"><img class="face face-laugh" src="/avatar/clone-laugh.webp" alt="" draggable="false"><img class="face face-concern" src="/avatar/clone-concern.webp" alt="" draggable="false"><img class="face face-blink" src="/avatar/clone-blink.webp" alt="" draggable="false"></div>
       <div class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div id="chat-no-face" class="chat-no-face hidden"><p>Your face video didn't save yet — this illustrated Twin is shown for now. Your voice is saved.</p><button id="chat-record-face-stage" class="btn primary">🎥 Record my face</button></div>
       <p id="chat-caption" class="talk-caption">Hi. It's nice to see you.</p>
       <p id="chat-hint" class="chat-hint hidden">Tap to interrupt</p>
       <p id="chat-status" class="chat-status" aria-live="polite">Here with you</p>
@@ -937,6 +938,6 @@
 </nav>
 
 <script src="/vendor/mediapipe-pose/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk"></script>
-<script src="/app.js?v=45"></script>
+<script src="/app.js?v=46"></script>
 </body>
 </html>

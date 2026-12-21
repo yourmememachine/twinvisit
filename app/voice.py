@@ -129,8 +129,10 @@ def cache_key(clone_id: int, text: str,
     ).hexdigest()[:32]
 
 
-def _cached_file(clone_id: int, key: str) -> Path | None:
-    for suffix in (".m4a", ".mp3", ".wav"):
+def _cached_file(clone_id: int, key: str, ready_only: bool = False) -> Path | None:
+    # ready_only: a WAV still transcoding to AAC is NOT ready —
+    # serving "ready" then 404 on voice-audio left clones silent.
+    for suffix in (".m4a", ".mp3") if ready_only else (".m4a", ".mp3", ".wav"):
         path = cache_dir() / f"clone{clone_id}-{key}{suffix}"
         if path.exists() and path.stat().st_size > 0:
             return path
@@ -478,7 +480,7 @@ def request_voice(clone_id: int, text: str,
     clone lands in ~3-4s) so the call screen can play it at once
     instead of polling."""
     key = cache_key(clone_id, text, sample_path, ref_text + ":" + emotion, lang)
-    if _cached_file(clone_id, key):
+    if _cached_file(clone_id, key, ready_only=True):
         return {"status": "ready", "key": key, "provider": provider()}
     if provider() is None:
         return {"status": "unavailable", "key": key, "provider": None,
@@ -497,7 +499,7 @@ def request_voice(clone_id: int, text: str,
         import time
         deadline = time.time() + wait_seconds
         while time.time() < deadline:
-            if _cached_file(clone_id, key):
+            if _cached_file(clone_id, key, ready_only=True):
                 return {"status": "ready", "key": key,
                         "provider": provider()}
             with _LOCK:

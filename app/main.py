@@ -3230,7 +3230,7 @@ def voice_audio(clone_id: int, key: str,
                  "Accept-Ranges": "bytes"})
 
 
-SHELL_VERSION = 45
+SHELL_VERSION = 46
 
 
 @app.get("/api/build")
@@ -4376,6 +4376,35 @@ def _chat_smalltalk(question: str, clone_name: str) -> str | None:
     cleaned = re.sub(r"[^a-z ]+", "", question.lower()).strip()
     cleaned = re.sub(r"\s+", " ", cleaned)
     name = clone_name.strip() or "your clone"
+    lang = languages.detect(question)
+    i18n = {
+        "hi-IN": ("नमस्ते, मैं {name} हूँ। आपसे बात करके अच्छा लगा। मुझसे कुछ भी पूछिए।",
+                  "आपका बहुत धन्यवाद। फिर कभी भी मुझसे बात कीजिए।",
+                  "अभी के लिए अलविदा। मैं यहाँ रहूँगा, जब चाहें बात कीजिए।"),
+        "te-IN": ("నమస్కారం, నేను {name}. మీతో మాట్లాడటం సంతోషంగా ఉంది. నన్ను ఏదైనా అడగండి.",
+                  "చాలా ధన్యవాదాలు. ఎప్పుడైనా నాతో మాట్లాడండి.",
+                  "ప్రస్తుతానికి వీడ్కోలు. మీరు ఎప్పుడు కావాలంటే అప్పుడు నేను ఇక్కడే ఉంటాను."),
+        "es-ES": ("Hola, soy {name}. Es bueno hablar contigo. Pregúntame lo que quieras.",
+                  "Muchas gracias. Háblame cuando quieras.",
+                  "Adiós por ahora. Estaré aquí cuando quieras hablar."),
+        "fr-FR": ("Bonjour, c'est {name}. C'est bon de te parler. Demande-moi ce que tu veux.",
+                  "Merci beaucoup. Parle-moi quand tu veux.",
+                  "Au revoir pour le moment. Je serai là quand tu voudras parler."),
+        "zh-CN": ("你好，我是{name}。很高兴和你说话。问我任何问题吧。",
+                  "非常感谢。随时和我说话。",
+                  "暂时再见。你想说话时我都在这里。"),
+    }
+    greet_words = ("नमस्ते", "नमस्कार", "నమస్కారం", "హలో", "hola", "bonjour", "你好", "namaste", "namaskaram", "ela unnaru", "kaise ho")
+    thanks_words = ("धन्यवाद", "ధన్యవాదాలు", "gracias", "merci", "谢谢", "dhanyavaad")
+    bye_words = ("अलविदा", "వీడ్కోలు", "adiós", "adios", "au revoir", "再见")
+    q = question.lower()
+    if lang in i18n:
+        if any(w in q for w in greet_words):
+            return i18n[lang][0].format(name=name)
+        if any(w in q for w in thanks_words):
+            return i18n[lang][1]
+        if any(w in q for w in bye_words):
+            return i18n[lang][2]
     if cleaned in _CHAT_GREETINGS or cleaned.startswith(("hello ", "hi ", "hey ")):
         return (
             f"Hello, it's {name}. It's good to hear from you. "
@@ -4392,6 +4421,7 @@ _FALLBACK_I18N = {
     "hi-IN": "यह अच्छा सवाल है। मैंने अभी इसका जवाब नहीं बचाया है, इसलिए मैं कुछ बनाकर नहीं कहूँगा। इसे मेरी यादों में जोड़ दीजिए, फिर मैं याद रखूँगा।",
     "te-IN": "అది మంచి ప్రశ్న. దీనికి సమాధానం నేను ఇంకా దాచుకోలేదు, కాబట్టి ఊహించి చెప్పను. నా జ్ఞాపకాల్లో చేర్చండి, అప్పుడు గుర్తుంచుకుంటాను.",
     "es-ES": "Es una buena pregunta. Todavía no guardé una respuesta para eso, así que no voy a inventarla. Añádela a mis recuerdos y la recordaré.",
+    "zh-CN": "这是个好问题。我还没有保存这个答案，所以不会编造。把它加到我的记忆里，我就会记住。",
     "fr-FR": "C'est une bonne question. Je n'ai pas encore enregistré de réponse à cela, alors je ne vais pas l'inventer. Ajoutez-la à mes souvenirs et je m'en souviendrai.",
 }
 

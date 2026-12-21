@@ -338,6 +338,7 @@ function avatarFigure(character) {
 }
 
 /* A warm smile when you arrive, then back to resting. */
+let greetedCloneId = null;
 function greetAvatar(id) {
   /* Still neutral face only (owner: dancing). No greeting smile swap. */
   const figure = $(id);
@@ -383,11 +384,11 @@ function show(view) {
   if (view === "home") loadClones().then(renderHome).catch(() => {});
   if (view === "create") prepareCreate();
   if (view === "clones") loadClones().then(renderCloneList);
-  if (view === "mirror" || view === "talk" || view === "chat") loadClones().then(fillCloneSelects).then(() => { if (view === "chat") { loadCloneVideo(); resumeTalk(); } });
+  if (view === "mirror" || view === "talk" || view === "chat") loadClones().then(fillCloneSelects).then(() => { if (view === "chat") { loadCloneVideo(); resumeTalk(); greetCloneVoice(); } });
   if (view === "demo" || view === "chat") startCallTimer(view); else stopCallTimer();
   if (view === "chat") { greetAvatar("chat-avatar"); loadClones().then(() => { renderChatStarters(); renderPastTalks(); }); }
   if (view === "demo") greetAvatar("demo-avatar");
-  if (view !== "chat") { interruptChat(true); stopChatCamera(); document.body.classList.remove("clone-fullscreen"); }
+  if (view !== "chat") { greetedCloneId = null; interruptChat(true); stopChatCamera(); document.body.classList.remove("clone-fullscreen"); }
   if (view !== "demo") { interruptDemo(); stopDemoCamera(); }
   if (view === "talk") loadClones().then(() => renderTalkHistory());
   if (view === "connections") {
@@ -410,7 +411,7 @@ function show(view) {
 }
 
 document.querySelectorAll("[data-go]").forEach((btn) => {
-  btn.addEventListener("click", () => show(btn.dataset.go));
+  btn.addEventListener("click", () => { if (btn.dataset.go === "chat" || btn.dataset.go === "talk") primeSpeech(); show(btn.dataset.go); });
 });
 /* The wordmark is a home button, like every professional site:
    Home when signed in, the landing when signed out. */
@@ -1502,13 +1503,20 @@ async function recordMyFace() {
 }
 $("home-record-face").addEventListener("click", recordMyFace);
 $("chat-record-face").addEventListener("click", recordMyFace);
+$("chat-record-face-stage").addEventListener("click", recordMyFace);
 function refreshRecordFaceButtons() {
   const act = activeClone();
   const home = $("home-record-face");
   if (home) home.classList.toggle("hidden", !act);
   const chatBtn = $("chat-record-face");
   const sel = cloneById($("chat-clone-select").value);
-  if (chatBtn) chatBtn.classList.toggle("hidden", !sel || !!sel.has_clone_video);
+  const missingFace = !!sel && !sel.has_clone_video;
+  if (chatBtn) chatBtn.classList.toggle("hidden", !missingFace);
+  const banner = $("chat-no-face");
+  if (banner) banner.classList.toggle("hidden", !missingFace);
+  const stage = $("chat-stage");
+  if (stage) stage.classList.toggle("no-face-video", missingFace);
+  if (missingFace) $("chat-avatar").classList.remove("hidden");
 }
 
 let createSubmitting = false;
@@ -2941,6 +2949,7 @@ function clearCloneVideo() {
   cloneVideoFor = null;
 }
 async function loadCloneVideo() {
+  refreshRecordFaceButtons();
   const video = $("chat-clone-video");
   if (!video) return;
   const clone = cloneById($("chat-clone-select").value);
@@ -3258,11 +3267,7 @@ async function fetchVoiceAudio(cloneId, key) {
 async function fetchClonedSentence(sentence, clone, language) {
   const job = await api("/api/clones/" + clone.id + "/voice-reply",
     { method: "POST", body: { text: sentence, language: language || "en-US" } });
-  if (job.status === "ready") {
-    const bytes = await fetchVoiceAudio(clone.id, job.key);
-    if (bytes) return bytes;
-  }
-  if (job.status === "pending") {
+  if (job.status === "ready" || job.status === "pending") {
     const deadline = Date.now() + 30000;
     while (Date.now() < deadline) {
       const bytes = await fetchVoiceAudio(clone.id, job.key);
@@ -3273,6 +3278,26 @@ async function fetchClonedSentence(sentence, clone, language) {
   return null;
 }
 
+
+/* Talk entry speaks at once in the clone voice (plain <audio>
+   element). If iOS blocks it, exact bytes wait on hear button. */
+async function greetCloneVoice() {
+  const clone = cloneById($("chat-clone-select").value);
+  if (!clone || !clone.has_voice_sample || greetedCloneId === clone.id) return;
+  greetedCloneId = clone.id;
+  const greetings = {"hi-IN":"नमस्ते, आपको देखकर बहुत अच्छा लगा।","te-IN":"నమస్కారం, మిమ్మల్ని చూడటం చాలా సంతోషంగా ఉంది.","es-ES":"Hola, es muy bueno verte.","fr-FR":"Bonjour, c'est très bon de te voir.","zh-CN":"你好，见到你真好。","zh-TW":"你好，見到你真好。"};
+  const line = greetings[clone.language] || "Hello, it is really good to see you.";
+  lastReply.chat = line;
+  $("chat-caption").textContent = line;
+  setChatMode("speaking");
+  let bytes = null;
+  try { bytes = await fetchClonedSentence(line, clone, clone.language || "en-US"); } catch (e) {}
+  if ($("view-chat").classList.contains("hidden")) return;
+  if (!bytes) { setChatMode("idle", "Tap Hear to listen"); showHearButton("chat"); return; }
+  await playCloneAudio(bytes, "chat");
+  if (!$("view-chat").classList.contains("hidden") && chatState.mode === "speaking")
+    setChatMode("idle");
+}
 async function speakSentenceCloned(sentence, clone, token, language, prefetched) {
   const stale = () => token !== undefined && token !== chatState.speakToken;
   if (stale()) return true;
@@ -5688,7 +5713,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 45;
+const SHELL_VERSION = 46;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 if ("serviceWorker" in navigator) {
