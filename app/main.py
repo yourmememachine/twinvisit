@@ -3230,7 +3230,7 @@ def voice_audio(clone_id: int, key: str,
                  "Accept-Ranges": "bytes"})
 
 
-SHELL_VERSION = 44
+SHELL_VERSION = 45
 
 
 @app.get("/api/build")

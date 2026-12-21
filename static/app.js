@@ -54,6 +54,29 @@ function storedToken() {
   try { return sessionStorage.getItem(TOKEN_KEY) || ""; } catch (e) { return ""; }
 }
 
+/* Upload with real progress (XHR): a big guided video on a
+   phone connection must show % and never look stuck. */
+function uploadProgress(path, form, onPct, timeoutMs = 240000) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", path);
+    if (state.token) xhr.setRequestHeader("Authorization", "Bearer " + state.token);
+    xhr.timeout = timeoutMs;
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && onPct) onPct(Math.round(e.loaded / e.total * 100));
+    };
+    xhr.onload = () => {
+      let data = null;
+      try { data = JSON.parse(xhr.responseText); } catch (e) { /* not json */ }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+      else reject(new Error((data && data.detail) || "That didn't go through. Please check and try again."));
+    };
+    xhr.ontimeout = () => reject(new Error("Upload took too long and was stopped. Check connection and tap Create again — your recording is still here."));
+    xhr.onerror = () => reject(new Error("We couldn't reach TwinVisit just now. Check your connection and try again."));
+    xhr.send(form);
+  });
+}
+
 async function api(path, options = {}) {
   const headers = { ...(options.headers || {}) };
   if (state.token) headers["Authorization"] = "Bearer " + state.token;
@@ -1886,14 +1909,24 @@ $("create-finish").addEventListener("click", async () => {
     form.append("phrase", state.draft.consent_phrase);
     form.append("recorded_in_browser", "true");
     form.append("language", guideLang());
-    await api("/api/clones/" + state.draft.id + "/voice-sample", { method: "POST", body: form });
+    btn.textContent = "Saving your voice…";
+    await uploadProgress("/api/clones/" + state.draft.id + "/voice-sample", form,
+      (p) => { btn.textContent = "Saving your voice… " + p + "%"; });
+    /* Clone is active once voice+consent saved. Video upload
+       must never trap creation: show progress, and on failure
+       proceed — face can be re-recorded from Talk > More. */
+    let videoOk = true;
     if (state.cloneVideoBlob) {
-      const vform = new FormData();
-      vform.append("file", state.cloneVideoBlob, "video." + extForMime(state.cloneVideoMime, "webm"));
-      vform.append("recorded_in_browser", "true");
-      if (state.expressionWindows)
-        vform.append("expression_windows", JSON.stringify(state.expressionWindows));
-      await api("/api/clones/" + state.draft.id + "/clone-video", { method: "POST", body: vform });
+      try {
+        const vform = new FormData();
+        vform.append("file", state.cloneVideoBlob, "video." + extForMime(state.cloneVideoMime, "webm"));
+        vform.append("recorded_in_browser", "true");
+        if (state.expressionWindows)
+          vform.append("expression_windows", JSON.stringify(state.expressionWindows));
+        btn.textContent = "Saving your face video… 0%";
+        await uploadProgress("/api/clones/" + state.draft.id + "/clone-video", vform,
+          (p) => { btn.textContent = "Saving your face video… " + p + "%"; });
+      } catch (e) { videoOk = false; }
     }
     state.draft = null; state.sampleBlob = null; state.cloneVideoBlob = null;
     $("consent-confirm").checked = false;
@@ -1911,7 +1944,8 @@ $("create-finish").addEventListener("click", async () => {
     /* Land straight on the full-screen video call with the new
        clone — recording done, twin on screen, talk now. */
     show("chat");
-    toast("Your clone is ready. Say hello.");
+    toast(videoOk ? "Your clone is ready. Say hello."
+      : "Clone ready — face video didn't finish uploading. Re-record face from More when on Wi-Fi.");
   } catch (e) {
     $("create-error").textContent = e.message;
   } finally {
@@ -5654,7 +5688,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 44;
+const SHELL_VERSION = 45;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 if ("serviceWorker" in navigator) {
