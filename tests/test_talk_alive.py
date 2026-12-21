@@ -236,7 +236,7 @@ def test_demo_is_labelled_no_signup_and_reaches_no_account_data():
     assert demo_js.count("fetch(") == 4
     assert 'fetch("/api/demo/voice"' in demo_js
     assert 'fetch("/api/demo/voice-audio/"' in demo_js
-    assert "playCloneAudio(bytes)" in demo_js
+    assert 'playCloneAudio(bytes, "demo")' in demo_js
     assert "twinvisit-demo-token" in JS
     assert 'fetch("/api/demo/memory"' in demo_js
     assert "sessionStorage" not in demo_js
