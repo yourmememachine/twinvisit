@@ -92,6 +92,91 @@ async function api(path, options = {}) {
 
 /* A small, warm confirmation that floats above the nav and fades
    on its own — feedback for saves that have no screen of their own. */
+
+/* ---------- camera/microphone acquisition (iPhone-safe) ----------
+   iOS in-app browsers and the installed PWA can throw
+   InvalidStateError on a combined video+audio request, or when a
+   previous stream still holds the camera. Every camera start goes
+   through here: old tracks are stopped first, then we try ideal
+   constraints, plain video+audio, video only, audio only — merging
+   single-kind streams when both are needed. A permission refusal
+   stops the chain at once (retrying only re-prompts). */
+function stopStreamTracks(stream) {
+  if (!stream) return;
+  try { stream.getTracks().forEach((t) => { try { t.stop(); } catch (e) {} }); } catch (e) {}
+}
+function inAppBrowser() {
+  const ua = navigator.userAgent || "";
+  if (!/iPhone|iPad|iPod/.test(ua)) return false;
+  if (navigator.standalone) return false; // installed PWA is fine
+  if (/FBAN|FBAV|Instagram|Line\/|MicroMessenger|Twitter|Snapchat|TikTok|WhatsApp|Telegram/.test(ua)) return true;
+  // WKWebView inside another app: AppleWebKit but no Safari token.
+  return /AppleWebKit/.test(ua) && !/Safari\//.test(ua);
+}
+function cameraErrorMessage(e, what) {
+  const name = (e && e.name) || "";
+  const thing = what || "Camera/microphone";
+  if (name === "NotAllowedError" || name === "SecurityError")
+    return thing + " blocked. Tap Allow when asked — if no popup, iPhone Settings → Safari → Camera → Allow and Microphone → Allow, then tap Record again.";
+  if (name === "InvalidStateError" && inAppBrowser())
+    return thing + " can't start inside this app's browser. Open twinvisit.com in Safari (the blue compass app), sign in there, and tap Record — Safari can use your camera and microphone.";
+  if (name === "InvalidStateError")
+    return thing + " got stuck starting. Close other apps using the camera, refresh this page, and tap Record again. If it still fails, open twinvisit.com in Safari.";
+  if (name === "NotFoundError" || name === "OverconstrainedError")
+    return "No camera or microphone found on this device. Try another phone or browser, then tap Record again.";
+  if (name === "NotReadableError" || name === "AbortError")
+    return "Camera is busy in another app. Close it, then tap Record again.";
+  return thing + " could not start. Please allow camera + microphone and tap Record again — or open twinvisit.com in Safari.";
+}
+async function acquireMedia(opts) {
+  const wantVideo = opts.video !== false, wantAudio = !!opts.audio;
+  (opts.stopFirst || []).forEach(stopStreamTracks);
+  if (opts.stopFirst && opts.stopFirst.some(Boolean))
+    await new Promise((r) => setTimeout(r, 300)); // let iOS release the camera
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    const e = new Error("no mediaDevices"); e.name = "InvalidStateError"; throw e;
+  }
+  const facing = opts.facing || "user";
+  const idealVideo = { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } };
+  const idealAudio = { echoCancellation: true, noiseSuppression: true };
+  const attempts = [];
+  if (wantVideo && wantAudio) {
+    attempts.push({ video: idealVideo, audio: idealAudio });
+    attempts.push({ video: true, audio: true });
+    attempts.push({ video: true, audio: false });
+    attempts.push({ video: false, audio: true });
+  } else if (wantVideo) {
+    attempts.push({ video: idealVideo, audio: false });
+    attempts.push({ video: true, audio: false });
+  } else {
+    attempts.push({ video: false, audio: idealAudio });
+    attempts.push({ video: false, audio: true });
+  }
+  let lastErr = null, partial = null;
+  for (const c of attempts) {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia(c);
+      const hasV = stream.getVideoTracks().length > 0;
+      const hasA = stream.getAudioTracks().length > 0;
+      if ((!wantVideo || hasV) && (!wantAudio || hasA)) {
+        if (partial) { partial.getTracks().forEach((t) => stream.addTrack(t)); }
+        return stream;
+      }
+      // One kind only: keep it and let the next attempt fetch the other.
+      if (!partial) partial = stream;
+      else { stream.getTracks().forEach((t) => partial.addTrack(t)); }
+      if ((!wantVideo || partial.getVideoTracks().length) &&
+          (!wantAudio || partial.getAudioTracks().length)) return partial;
+    } catch (e) {
+      lastErr = e;
+      if (e && (e.name === "NotAllowedError" || e.name === "SecurityError")) break;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+  stopStreamTracks(partial);
+  throw lastErr || new Error("camera unavailable");
+}
+
 let toastTimer = null;
 function toast(text, ms) {
   const el = $("toast");
@@ -1414,14 +1499,11 @@ $("consent-rec-btn").addEventListener("click", async () => {
   }
   if (!state.draft) { $("create-error").textContent = "One moment — getting your phrase ready."; return; }
   try {
-    consentStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+    const oldConsent = consentStream, oldMirror = state.mirrorStream;
+    consentStream = null; state.mirrorStream = null;
+    consentStream = await acquireMedia({ video: true, audio: true, stopFirst: [oldConsent, oldMirror] });
   } catch (e) {
-    const name = (e && e.name) || "";
-    $("create-error").textContent =
-      name==="NotAllowedError"||name==="SecurityError" ? "Camera/microphone blocked. Tap Allow when asked — if no popup, iPhone Settings → Safari → Camera → Allow and Microphone → Allow, then tap Record again."
-      : name==="NotFoundError"||name==="OverconstrainedError" ? "No camera or microphone found on this device. Try another phone or browser, then tap Record again."
-      : name==="NotReadableError"||name==="AbortError" ? "Camera is busy in another app. Close it, then tap Record again."
-      : "Camera/microphone could not start ("+(name||"error")+"). Please allow them and tap Record again.";
+    $("create-error").textContent = cameraErrorMessage(e);
     $("consent-rec-label").textContent = "Tap Record to try again";
     flashEl($("create-error"));
     return;
@@ -1851,14 +1933,16 @@ function setupPose(videoEl, canvas) {
 
 $("mirror-start").addEventListener("click", async () => {
   try {
-    state.mirrorStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+    const oldMirror = state.mirrorStream; state.mirrorStream = null;
+    state.mirrorStream = await acquireMedia({ video: true, audio: true, stopFirst: [oldMirror, consentStream] });
+    consentStream = null;
     $("mirror-you").srcObject = state.mirrorStream;
     $("mirror-clone").srcObject = state.mirrorStream;
     $("mirror-record").disabled = false;
     $("mirror-status").textContent = "Mirroring live. Move naturally — your mirror follows. If it cannot see you well, step back so your head and shoulders fill the frame.";
     setupPose($("mirror-you"), $("mirror-overlay"));
   } catch (e) {
-    $("mirror-status").textContent = "We need your camera for Mirror. Please allow it and tap Start camera again — your picture never leaves this device.";
+    $("mirror-status").textContent = cameraErrorMessage(e, "Camera") + " Your picture never leaves this device.";
   }
 });
 
@@ -3405,9 +3489,7 @@ function stopChatCamera() {
 $("chat-camera-toggle").addEventListener("click", async () => {
   if (chatState.cameraStream) { stopChatCamera(); return; }
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: "user" }, audio: false,
-    });
+    const stream = await acquireMedia({ video: true, audio: false });
     chatState.cameraStream = stream;
     const video = $("chat-camera");
     video.srcObject = stream;
@@ -3867,9 +3949,7 @@ function stopDemoCamera() {
 $("demo-camera-toggle").addEventListener("click", async () => {
   if (demoState.cameraStream) { stopDemoCamera(); return; }
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: "user" }, audio: false,
-    });
+    const stream = await acquireMedia({ video: true, audio: false });
     demoState.cameraStream = stream;
     const video = $("demo-camera");
     video.srcObject = stream;
@@ -5130,17 +5210,17 @@ async function startRoomCamera() {
   const seq = roomState.cameraSeq;
   const roomId = roomState.room && roomState.room.id;
   try {
-    const fresh = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+    const oldRoom = roomState.stream; roomState.stream = null;
+    const fresh = await acquireMedia({ video: true, audio: true, stopFirst: [oldRoom] });
     if (seq !== roomState.cameraSeq || !roomState.room || roomState.room.id !== roomId) {
       fresh.getTracks().forEach((t) => t.stop()); // left while asking
       return;
     }
-    if (roomState.stream) roomState.stream.getTracks().forEach((t) => t.stop());
     roomState.stream = fresh;
     $("room-you-video").srcObject = roomState.stream;
     if (roomState.room && roomState.room.you_are === "owner") $("room-clone-video").srcObject = roomState.stream;
     refreshRoomPanels();
-  } catch (e) { $("room-error").textContent = "Camera permission is needed for your side of the room."; }
+  } catch (e) { $("room-error").textContent = cameraErrorMessage(e); }
 }
 $("room-cam").addEventListener("click", startRoomCamera);
 
@@ -5149,18 +5229,18 @@ $("showtell-cam").addEventListener("click", async () => {
   const seq = roomState.cameraSeq;
   const roomId = roomState.room && roomState.room.id;
   try {
-    const freshShow = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+    const oldShow = roomState.showStream; roomState.showStream = null;
+    const freshShow = await acquireMedia({ video: true, audio: false, facing: "environment", stopFirst: [oldShow] });
     if (seq !== roomState.cameraSeq || !roomState.room || roomState.room.id !== roomId) {
       freshShow.getTracks().forEach((t) => t.stop());
       return;
     }
-    if (roomState.showStream) roomState.showStream.getTracks().forEach((t) => t.stop());
     roomState.showStream = freshShow;
     $("showtell-video").srcObject = roomState.showStream;
     $("showtell-video").classList.remove("hidden");
     clearShowtellImage(); // the camera replaces the photo: revoke it
     $("showtell-note").textContent = "Your rear camera is showing here, on your device only.";
-  } catch (e) { $("showtell-note").textContent = "Camera permission is needed to show your rear camera."; }
+  } catch (e) { $("showtell-note").textContent = cameraErrorMessage(e, "Rear camera"); }
 });
 $("showtell-file").addEventListener("change", () => {
   const file = $("showtell-file").files[0];
@@ -5493,7 +5573,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 41;
+const SHELL_VERSION = 42;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 if ("serviceWorker" in navigator) {
