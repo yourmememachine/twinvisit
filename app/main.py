@@ -3208,7 +3208,7 @@ def voice_reply(clone_id: int, body: VoiceReplyBody, request: Request,
         else (clone.get("language") or languages.DEFAULT_LANGUAGE)
     return voice.request_voice(
         clone_id, body.text, clone.get("voice_sample_path"),
-        clone["consent_phrase"], lang=lang,
+        clone["consent_phrase"], lang=lang, emotion=body.emotion,
         wait_seconds=25 if voice.provider() == "clone-fast" else 0)
 
 
@@ -3260,7 +3260,7 @@ def ensure_face_bank(video, folder, windows=None) -> bool:
     return True
 
 
-SHELL_VERSION = 62
+SHELL_VERSION = 63
 
 
 @app.get("/api/build")

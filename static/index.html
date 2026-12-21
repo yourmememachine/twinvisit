@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TwinVisit">
-<link rel="stylesheet" href="/style.css?v=62">
+<link rel="stylesheet" href="/style.css?v=63">
 <link rel="preload" as="image" href="/avatar/maya.webp">
 <link rel="preload" as="image" href="/avatar/clone.webp">
 </head>
@@ -106,7 +106,7 @@
         <p>1. Create your account. We email you a 5-digit code to finish.</p>
         <p>2. Say one short phrase on camera. That single recording is your consent and your voice sample.</p>
         <p>3. Your clone is ready — mirror yourself, talk with it, or bring it live to your family.</p>
-        <p class="fine">Only you can make your clone, and only people you accept can ever talk with it. Every recording carries the TwinVisit watermark, always on, with no off switch. Your clone speaks in your own cloned voice, made on our server from your sample.</p>
+        <p class="fine">Only you can make your clone, and only people you accept can ever talk with it. Every recording carries the TwinVisit watermark, always on, with no off switch. Voice is your timbre from your sample; emotion and accent come from the base voice. Face is your real still frame with a moving mouth.</p>
       </details>
       <div class="landing-footer">
         <p>Made for the people who matter.</p>
@@ -186,7 +186,7 @@
       <p id="demo-hint" class="chat-hint hidden">Tap to interrupt</p>
       <p class="demo-helper">Ask anything — news, advice, any language. Demo clone, not a real person.</p>
       <p id="demo-status" class="chat-status" aria-live="polite">Here with you</p>
-      <p id="demo-diag" class="chat-diag" aria-hidden="true"></p><span id="build-stamp" class="build-stamp">build v62</span>
+      <p id="demo-diag" class="chat-diag" aria-hidden="true"></p><span id="build-stamp" class="build-stamp">build v63</span>
       <span class="watermark">TwinVisit</span>
     </div>
     <div class="chat-scroll" id="demo-scroll">
@@ -247,7 +247,7 @@
       <p><strong>Delete means delete.</strong> Deleting a clone wipes its sample and talk lines; deleting your account wipes everything — every row and every file.</p>
       <p><strong>Your data is not for sale.</strong> Nothing you record or type here is sold or shared. Accounts are for adults (18+) only.</p>
       <p><strong>Built to be recognised as a clone.</strong> Every recording — session recordings and the consent camera recording alike — carries the TwinVisit watermark burned into the picture itself — a solid mark in the corner, a mark across the centre, and the name tiled faintly over the whole frame — painted into every frame as it records. It is always on: there is no setting to turn it off or remove it inside the app, and if a browser cannot record the marked view, recording is refused rather than made unmarked. Passwords are stored only as strong salted hashes, and sign-in sessions expire.</p>
-      <p class="fine">Honest scope: your clone speaks in your own cloned voice from your sample. A labelled backup voice is used only if the cloned route ever fails.</p>
+      <p class="fine">Honest scope: voice is your timbre; emotion and accent come from the base voice. Face is your real still frame with a moving mouth. A labelled backup voice is used only if the cloned route ever fails.</p>
       <button class="btn small" data-go="privacy">Privacy notice</button>
     </details>
   </section>
@@ -349,7 +349,7 @@
       <button id="chat-new" class="btn small ghost">New talk</button>
       <button id="chat-record-face" class="btn small primary hidden">🎥 Record my face</button>
     </div>
-    <p class="fine">Your clone answers from the memories you saved — and, once a free brain key is connected, any question about the world and today's news too. It speaks in your own cloned voice. Teach it more under My clones. Your camera is off unless you tap Camera, and it is never recorded.</p>
+    <p class="fine">Your clone answers from the memories you saved — and, once a free brain key is connected, any question about the world and today's news too. Voice is your timbre; emotion and accent come from the base voice, and the face is your real still frame with a moving mouth. Teach it more under My clones. Your camera is off unless you tap Camera, and it is never recorded.</p>
     <label>Clone
       <select id="chat-clone-select"></select>
     </label>
@@ -436,7 +436,7 @@
       <p class="chat-status">Here with you</p>
       <span class="watermark">TwinVisit</span>
     </div>
-    <p class="fine">Your clone speaks in your own cloned voice, made on our server from your sample. A labelled backup voice is used only if that route ever fails.</p>
+    <p class="fine">Voice is your timbre from your sample; emotion and accent come from the base voice. Face is your real still frame with a moving mouth. A labelled backup voice is used only if that route ever fails.</p>
     <label>Language
       <select id="talk-language"></select>
     </label>
@@ -932,6 +932,6 @@
 </nav>
 
 <script src="/vendor/mediapipe-pose/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk"></script>
-<script src="/app.js?v=62"></script>
+<script src="/app.js?v=63"></script>
 </body>
 </html>

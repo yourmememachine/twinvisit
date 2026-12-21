@@ -2509,8 +2509,11 @@ function setEmotion(which, emo) {
   currentEmotion[which] = emo;
   const stage = $(which + "-stage");
   if (!stage) return;
-  /* Emotion tunes voice + label only. Face never swaps frames:
-     single still neutral, mouth viseme + blink only. */
+  /* Emotion tunes voice + label and, for the clone, crossfades
+     to the matching still face-bank frame. No transform or
+     body motion: mouth viseme + blink only move. */
+  if (which === "chat" && typeof bankSetExpression === "function")
+    bankSetExpression(emo);
   Object.keys(EMOTIONS).forEach((e) => stage.classList.remove("emo-" + e));
   const label = $(which + "-emo");
   if (label) {
@@ -3207,12 +3210,15 @@ async function ensureFaceBank(clone) {
 }
 const loadFaceBank = ensureFaceBank;
 const BANK_EXPRESSION = {
-  idle: "neutral", smile: "smile", listen: "thinking",
-  warm: "smile", laugh: "happy", gentle: "sad",
+  idle: "neutral", neutral: "neutral", smile: "smile",
+  listen: "thinking", thoughtful: "thinking", warm: "smile",
+  laugh: "happy", happy: "happy", playful: "happy",
+  surprised: "surprised", gentle: "sad", sad: "sad",
+  concerned: "sad", concern: "sad",
 };
 let bankExprFrom = "neutral", bankExprTo = "neutral", bankExprAt = 0;
 function bankSetExpression(name) {
-  const mapped = "neutral"; // still face only; mouth patch + blink move
+  const mapped = BANK_EXPRESSION[name] || "neutral";
   if (mapped !== bankExprTo) {
     bankExprFrom = bankExprTo; bankExprTo = mapped;
     bankExprAt = performance.now();
@@ -3225,16 +3231,17 @@ function bankSetExpression(name) {
 let visemeText = "", visemeStartedAt = 0;
 function visemeIndex(level, count) {
   if (!count) return 0;
-  let openness = level;
+  const amp = Math.min(1, Math.max(0, level || 0) * 1.4);
+  let openness = amp;
   if (visemeText) {
-    const charsPerSec = 13;
+    const charsPerSec = 12;
     const pos = Math.floor((performance.now() - visemeStartedAt) / 1000 * charsPerSec);
     const ch = (visemeText[pos] || " ").toLowerCase();
-    const cls = "aeiou".includes(ch) ? 0.85
-      : "bmp".includes(ch) ? 0.05
-      : "fvsz".includes(ch) ? 0.35
-      : ch === " " ? 0.15 : 0.55;
-    openness = Math.max(level, cls * (0.4 + 0.6 * level));
+    const cls = "aeiouy".includes(ch) ? 0.95
+      : "bmp".includes(ch) ? 0.08
+      : "fvsz".includes(ch) ? 0.40
+      : ch === " " ? 0.12 : 0.55;
+    openness = Math.max(amp, cls * (0.5 + 0.5 * amp));
   }
   return Math.min(count - 1, Math.floor(openness * count));
 }
@@ -3298,8 +3305,8 @@ function drawBankFace(ctx, w, h, level) {
   return true;
 }
 
-/* Still twin: neutral real frame only; mouth patch + blink move.
-   No sway, no expression swap, no dancing. */
+/* Still twin: emotion-matched real frame, crossfaded in place;
+   mouth patch + blink move. No sway/transform, no dancing. */
 function drawStillTwin(ctx, w, h, level) {
   return drawBankFace(ctx, w, h, level);
 }
@@ -3454,9 +3461,11 @@ async function fetchVoiceAudio(cloneId, key) {
    the tap-unlocked element. The next sentence is prefetched
    while the current one plays, so the talk flows. Device speech
    is only a labelled backup if the clone route fails. */
-async function fetchClonedSentence(sentence, clone, language) {
+async function fetchClonedSentence(sentence, clone, language, emotion) {
   const job = await api("/api/clones/" + clone.id + "/voice-reply",
-    { method: "POST", body: { text: sentence, language: language || clone.language || "en-US" } });
+    { method: "POST", body: { text: sentence,
+      language: language || clone.language || "en-US",
+      emotion: emotion || currentEmotion.chat || emotionFor(sentence) } });
   noteVoiceProvider(job.provider);
   if (job.status === "ready" || job.status === "pending") {
     const deadline = Date.now() + 30000;
@@ -3483,7 +3492,7 @@ async function greetCloneVoice() {
   $("chat-caption").textContent = line;
   setChatMode("speaking");
   let bytes = null;
-  try { bytes = await fetchClonedSentence(line, clone, clone.language || "en-US"); } catch (e) {}
+  try { bytes = await fetchClonedSentence(line, clone, clone.language || "en-US", "warm"); } catch (e) {}
   if ($("view-chat").classList.contains("hidden")) return;
   if (!bytes) { setChatMode("idle", "Tap Hear to listen"); showHearButton("chat"); return; }
   await playCloneAudio(bytes, "chat");
@@ -6194,7 +6203,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 62;
+const SHELL_VERSION = 63;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

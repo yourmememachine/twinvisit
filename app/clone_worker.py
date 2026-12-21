@@ -110,7 +110,7 @@ def _clean_reference(audio, sr):
     parts, total = [], 0.0
     for start, end in librosa.effects.split(
             audio, top_db=32, frame_length=2048, hop_length=512):
-        if end - start < sr * 0.35:
+        if end - start < sr * 0.2:
             continue
         seg = audio[start:end].copy()
         rms = float(np.sqrt(np.mean(seg ** 2))) + 1e-9
@@ -123,19 +123,36 @@ def _clean_reference(audio, sr):
         total += len(seg) / sr
         if total >= 20:
             break
-    if total < 1.0:  # too little detected speech: use it all
-        return audio
-    return np.concatenate(parts)
+    if total < 1.0:  # too little detected speech: trim edges only
+        cleaned = audio
+        try:
+            trimmed, _ = librosa.effects.trim(
+                audio, top_db=32, frame_length=2048, hop_length=512)
+            if len(trimmed) >= sr // 2:
+                cleaned = trimmed
+        except Exception:
+            pass
+    else:
+        cleaned = np.concatenate(parts)
+    # Final RMS normalise (~-20 dB) with a peak ceiling so the
+    # speaker embedding sees a stable level on every sample.
+    cleaned = np.asarray(cleaned, dtype=np.float32)
+    rms = float(np.sqrt(np.mean(cleaned ** 2))) + 1e-9
+    cleaned *= min(0.1 / rms, 8.0)
+    peak = float(np.max(np.abs(cleaned))) if len(cleaned) else 0
+    if peak > 0.89:
+        cleaned *= 0.89 / peak
+    return cleaned
 
 
 def target_se(sample_path: str):
     """Owner timbre embedding, cached on disk by sample content.
-    v2 cache: cleaned voiced reference, embedding averaged over
+    v3 cache: silence-trimmed, RMS-normalised voiced reference, embedding averaged over
     4 chunks (held-out similarity 0.96 vs 0.91 for old window)."""
     key = _sample_key(sample_path)
     if key in _tgt_se:
         return _tgt_se[key]
-    cache = Path("data/voice-cache") / f"se-v2-{key}.pth"
+    cache = Path("data/voice-cache") / f"se-v3-{key}.pth"
     if cache.exists():
         se = torch.load(cache, map_location="cpu", weights_only=False)
     else:
@@ -154,7 +171,7 @@ def target_se(sample_path: str):
                     check=True, timeout=60)
                 audio, sr = librosa.load(tmp.name, sr=22050, mono=True)
         cleaned = _clean_reference(audio, sr)
-        ref = Path("data/voice-cache") / f"se-v2-{key}.wav"
+        ref = Path("data/voice-cache") / f"se-v3-{key}.wav"
         ref.parent.mkdir(parents=True, exist_ok=True)
         sf.write(ref, cleaned, sr)
         chunks = []
@@ -162,7 +179,7 @@ def target_se(sample_path: str):
             part = cleaned[i * len(cleaned) // 4:(i + 1) * len(cleaned) // 4]
             if len(part) < sr // 2:
                 continue
-            chunk = Path("data/voice-cache") / f"se-v2-{key}-c{i}.wav"
+            chunk = Path("data/voice-cache") / f"se-v3-{key}-c{i}.wav"
             sf.write(chunk, part, sr)
             chunks.append(str(chunk))
         se = converter().extract_se(chunks or [str(ref)],
@@ -173,9 +190,16 @@ def target_se(sample_path: str):
     return se
 
 
+# Stronger free-CPU emotion prosody. This changes pace and
+# variability only: accent/emotion still come from the base
+# Piper voice, while OpenVoice transfers the owner's timbre.
 _PROSODY = {  # emotion -> (length_scale, noise_scale)
-    "happy": (0.92, 0.75), "laugh": (0.9, 0.8), "surprised": (0.94, 0.8),
-    "concern": (1.08, 0.55), "sad": (1.12, 0.5), "calm": (1.04, 0.6)}
+    "happy": (0.85, 0.85), "laugh": (0.80, 0.90),
+    "playful": (0.82, 0.90), "surprised": (0.88, 0.82),
+    "concern": (1.15, 0.45), "concerned": (1.15, 0.45),
+    "sad": (1.22, 0.40), "calm": (1.06, 0.55),
+    "warm": (1.04, 0.58), "thoughtful": (1.08, 0.50),
+    "angry": (0.90, 0.70), "neutral": (1.00, 0.65)}
 
 
 def _synth_wav(voice, text: str, out_path: str, emotion: str = "") -> None:
