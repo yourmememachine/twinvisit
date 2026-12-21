@@ -12,7 +12,10 @@ def one(base, i):
     url = base.rstrip("/") + PATHS[i % len(PATHS)]
     start = time.time()
     try:
-        with urllib.request.urlopen(url, timeout=10) as res:
+        req = urllib.request.Request(url, headers={
+            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+                          "AppleWebKit/605.1.15 TwinVisitLoadSmoke"})
+        with urllib.request.urlopen(req, timeout=10) as res:
             res.read()
             return res.status, (time.time() - start) * 1000
     except Exception as exc:
