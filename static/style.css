@@ -1257,3 +1257,8 @@ body.demo-fullscreen #demo-caption, .talk-caption {
   bottom: calc(196px + var(--safe-bottom, 0px));
   font-size: 11px; opacity: .75; color: var(--ivory, #F4EFE5);
   background: rgba(16,47,48,.55); border-radius: 8px; padding: 2px 8px; }
+
+/* Record guidance: tappable button, missing step flashes */
+#create-finish:not(.ready){opacity:.75}
+.flash-attention{animation:flashAttention 1.2s ease-in-out 2;outline:3px solid #d9b875;outline-offset:3px;border-radius:12px}
+@keyframes flashAttention{50%{outline-color:#fff3d6;transform:scale(1.03)}}

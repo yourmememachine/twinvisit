@@ -1331,14 +1331,23 @@ function refreshRecordFaceButtons() {
   if (chatBtn) chatBtn.classList.toggle("hidden", !sel || !!sel.has_clone_video);
 }
 
-function updateCreateFinish() {
-  // Three separate acknowledgements, each ticked on its own:
-  // the recording is me and creates my representation, only
-  // people I approve can access it, and recordings carry the
-  // permanent watermark. No recording or any tick missing, no clone.
-  $("create-finish").disabled = !(state.draft && state.sampleBlob && $("consent-confirm").checked
-    && $("consent-ack-circle").checked && $("consent-ack-watermark").checked);
+let createSubmitting = false;
+function createMissing() {
+  const ticks = ["consent-confirm","consent-ack-circle","consent-ack-watermark"].filter(id=>!$(id).checked);
+  return {ticks, ready: !!(state.draft && state.sampleBlob && !ticks.length)};
 }
+function updateCreateFinish() {
+  // Button stays tappable: a dead disabled button reads as broken.
+  // Tapping guides to the missing step instead (see click handler).
+  const m = createMissing();
+  $("create-finish").disabled = createSubmitting;
+  $("create-finish").classList.toggle("ready", m.ready);
+  const hint = $("create-step-hint");
+  if (hint) hint.textContent = m.ready ? "Ready — tap Create my clone."
+    : !state.sampleBlob ? "Step 1: tap the red Record button above and allow camera + microphone. Step 2: tick the 3 boxes. Step 3: Create my clone."
+    : "Recording done. Tick the " + m.ticks.length + " remaining box" + (m.ticks.length>1?"es":"") + " above, then tap Create my clone.";
+}
+function flashEl(el){ if(!el) return; el.scrollIntoView({behavior:"smooth",block:"center"}); el.classList.remove("flash-attention"); void el.offsetWidth; el.classList.add("flash-attention"); setTimeout(()=>el.classList.remove("flash-attention"),2400); }
 $("consent-confirm").addEventListener("change", updateCreateFinish);
 $("consent-ack-circle").addEventListener("change", updateCreateFinish);
 $("consent-ack-watermark").addEventListener("change", updateCreateFinish);
@@ -1391,7 +1400,14 @@ $("consent-rec-btn").addEventListener("click", async () => {
   try {
     consentStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
   } catch (e) {
-    $("create-error").textContent = "We need your camera and microphone for this — your clone must be you, recorded live. Please allow them and try again.";
+    const name = (e && e.name) || "";
+    $("create-error").textContent =
+      name==="NotAllowedError"||name==="SecurityError" ? "Camera/microphone blocked. Tap Allow when asked — if no popup, iPhone Settings → Safari → Camera → Allow and Microphone → Allow, then tap Record again."
+      : name==="NotFoundError"||name==="OverconstrainedError" ? "No camera or microphone found on this device. Try another phone or browser, then tap Record again."
+      : name==="NotReadableError"||name==="AbortError" ? "Camera is busy in another app. Close it, then tap Record again."
+      : "Camera/microphone could not start ("+(name||"error")+"). Please allow them and tap Record again.";
+    $("consent-rec-label").textContent = "Tap Record to try again";
+    flashEl($("create-error"));
     return;
   }
   $("consent-video").srcObject = consentStream;
@@ -1674,8 +1690,21 @@ $("record-retake").addEventListener("click", () => {
 
 $("create-finish").addEventListener("click", async () => {
   $("create-error").textContent = "";
-  if (!state.draft || !state.sampleBlob) return;
+  const m = createMissing();
+  if (!state.sampleBlob) {
+    $("create-error").textContent = "First record: tap the red Record button — camera will ask Allow.";
+    flashEl($("consent-rec-btn"));
+    $("consent-rec-btn").click();  // camera request on this tap
+    return;
+  }
+  if (m.ticks.length) {
+    $("create-error").textContent = "Tick the 3 boxes above first.";
+    flashEl($(m.ticks[0]).closest("label") || $(m.ticks[0]));
+    return;
+  }
+  if (!state.draft) { $("create-error").textContent = "One moment — getting your phrase ready, tap again."; prepareCreate(); return; }
   const btn = $("create-finish");
+  createSubmitting = true;
   btn.disabled = true;
   btn.textContent = "Creating…";
   try {
@@ -1717,6 +1746,7 @@ $("create-finish").addEventListener("click", async () => {
   } catch (e) {
     $("create-error").textContent = e.message;
   } finally {
+    createSubmitting = false;
     btn.textContent = "Create my clone";
     updateCreateFinish();
   }
@@ -5546,7 +5576,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 38;
+const SHELL_VERSION = 39;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 if ("serviceWorker" in navigator) {

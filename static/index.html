@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TwinVisit">
-<link rel="stylesheet" href="/style.css?v=38">
+<link rel="stylesheet" href="/style.css?v=39">
 <link rel="preload" as="image" href="/avatar/maya.webp">
 <link rel="preload" as="image" href="/avatar/clone.webp">
 </head>
@@ -187,7 +187,7 @@
       <p id="demo-hint" class="chat-hint hidden">Tap to interrupt</p>
       <p class="demo-helper">Ask anything — news, advice, any language. Demo clone, not a real person.</p>
       <p id="demo-status" class="chat-status" aria-live="polite">Here with you</p>
-      <p id="demo-diag" class="chat-diag" aria-hidden="true"></p><span id="build-stamp" class="build-stamp">build v38</span>
+      <p id="demo-diag" class="chat-diag" aria-hidden="true"></p><span id="build-stamp" class="build-stamp">build v39</span>
       <span class="watermark">TwinVisit</span>
     </div>
     <div class="chat-scroll" id="demo-scroll">
@@ -325,7 +325,8 @@
         <label class="checkbox"><input id="consent-ack-circle" type="checkbox"> Only family I approve can ever access my clone.</label>
         <label class="checkbox"><input id="consent-ack-watermark" type="checkbox"> Recordings carry a permanent, visible watermark that cannot be turned off.</label>
       </div>
-      <button id="create-finish" class="btn primary wide big" disabled>Create my clone</button>
+      <p id="create-step-hint" class="fine center" aria-live="polite">Step 1: tap the red Record button above. Step 2: tick the 3 boxes. Step 3: Create my clone.</p>
+      <button id="create-finish" class="btn primary wide big">Create my clone</button>
       <p id="create-error" class="error" role="alert"></p>
       <p class="fine">You stay in control: pause, share, or delete your clone whenever you like.</p>
     </div>
@@ -934,6 +935,6 @@
 </nav>
 
 <script src="/vendor/mediapipe-pose/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk"></script>
-<script src="/app.js?v=38"></script>
+<script src="/app.js?v=39"></script>
 </body>
 </html>
