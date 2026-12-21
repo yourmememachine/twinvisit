@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TwinVisit">
-<link rel="stylesheet" href="/style.css?v=39">
+<link rel="stylesheet" href="/style.css?v=40">
 <link rel="preload" as="image" href="/avatar/maya.webp">
 <link rel="preload" as="image" href="/avatar/clone.webp">
 </head>
@@ -187,7 +187,7 @@
       <p id="demo-hint" class="chat-hint hidden">Tap to interrupt</p>
       <p class="demo-helper">Ask anything — news, advice, any language. Demo clone, not a real person.</p>
       <p id="demo-status" class="chat-status" aria-live="polite">Here with you</p>
-      <p id="demo-diag" class="chat-diag" aria-hidden="true"></p><span id="build-stamp" class="build-stamp">build v39</span>
+      <p id="demo-diag" class="chat-diag" aria-hidden="true"></p><span id="build-stamp" class="build-stamp">build v40</span>
       <span class="watermark">TwinVisit</span>
     </div>
     <div class="chat-scroll" id="demo-scroll">
@@ -216,6 +216,7 @@
       <input id="demo-text" type="text" placeholder="Talk to Maya…" maxlength="500" aria-label="Message to Maya, the demo clone">
       <button id="demo-mic" class="btn hidden" aria-label="Speak instead of typing">🎤</button>
       <button id="demo-send" class="btn primary">Send</button>
+      <button id="demo-type-close" class="btn" aria-label="Close typing, back to call buttons">✕</button>
     </div>
       <div id="demo-wall" class="demo-wall hidden" role="dialog" aria-label="Sign in to keep talking with Maya">
       <div class="demo-wall-card">
@@ -379,6 +380,7 @@
         <button id="chat-camera-toggle" class="call-btn" aria-pressed="false"><span class="call-ico">📷</span><span>Camera</span></button>
         <button id="chat-test-sound" class="call-btn"><span class="call-ico">🔊</span><span>Test sound</span></button>
         <button id="chat-captions" class="call-btn" aria-pressed="false"><span class="call-ico">💬</span><span>Captions off</span></button>
+        <button id="chat-lines" class="call-btn"><span class="call-ico">✍️</span><span>Say a line</span></button>
       </div>
       <p class="fine">No sound? Check your phone volume and silent switch, then tap Test sound. A slow connection makes your Twin pause longer before answering.</p>
       <p id="chat-diag" class="chat-diag" aria-live="polite"></p>
@@ -413,7 +415,7 @@
     </div>
     <p id="mirror-status" class="fine">Your camera is off. When you tap Start camera, your browser will ask permission — your picture stays on this device, and recordings carry the watermark in every frame, always on, no off switch.</p>
     <div class="mirror-controls">
-      <button id="mirror-record" class="mirror-record-btn" disabled aria-label="Record session">
+      <button id="mirror-record" class="mirror-record-btn" aria-label="Record session">
         <span class="record-dot"></span>
       </button>
       <span id="mirror-record-label" class="record-label">Record</span>
@@ -935,6 +937,6 @@
 </nav>
 
 <script src="/vendor/mediapipe-pose/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk"></script>
-<script src="/app.js?v=39"></script>
+<script src="/app.js?v=40"></script>
 </body>
 </html>

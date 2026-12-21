@@ -316,7 +316,7 @@ audio { width: 100%; margin: 12px 0; }
   max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .chat-status {
-  position: absolute; left: 16px; bottom: 14px; z-index: 3;
+  position: absolute; left: 16px; right: 118px; bottom: 14px; z-index: 3;
   margin: 0; font-size: 11px; font-weight: 600;
   letter-spacing: .06em; text-transform: uppercase; color: var(--sage);
   display: flex; align-items: center; gap: 7px;
@@ -870,8 +870,8 @@ body.clone-fullscreen header, body.clone-fullscreen .app-header { display: none 
 /* Declutter (owner order): core = video-call twin, record, circle basics.
    Secondary/confusing controls removed from UI (APIs kept). */
 #view-home [data-go="talk"], #chat-starters, #chat-new, #chat-past-card,
-#view-chat .chat-scroll .fine, #shared-load, #inbox-load,
-#room-owner-tools, #live-room div:has(> #showtell-send), #view-live details:has(#ci-text), #conn-mode-room, label:has(#conn-mode-room),
+#view-chat .chat-scroll .fine,
+#live-room div:has(> #showtell-send), #view-live details:has(#ci-text), #conn-mode-room, label:has(#conn-mode-room),
 #mood-row, #reaction-row,
 label:has(#detail-look), label:has(#detail-pitch), label:has(#detail-speed) { display: none !important; }
 /* Status/watermark no overlap, no clipping */
@@ -963,7 +963,7 @@ body.clone-fullscreen .chat-clone-canvas{position:fixed;inset:0;width:100vw;heig
 .call-controls.simple .btn { min-height: 60px; font-size: 16px; border-radius: 18px; }
 .call-controls.simple .talk-big { flex: 1; min-height: 68px; font-size: 21px; }
 .call-controls.simple .end-btn { background: var(--terracotta); border-color: var(--terracotta); color: #2A140D; }
-.more-sheet { flex: none; background: var(--card); border: 1px solid var(--border-soft); border-radius: 20px; padding: 14px; margin-top: 10px; }
+.more-sheet { flex: 0 1 auto; min-height: 0; max-height: 44dvh; overflow-y: auto; -webkit-overflow-scrolling: touch; background: var(--card); border: 1px solid var(--border-soft); border-radius: 20px; padding: 14px; margin-top: 10px; }
 .more-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
 .more-grid .call-btn { width: auto; min-height: 64px; }
 .more-sheet .chat-diag { position: static; display: block; margin-top: 8px; white-space: normal; }
@@ -1164,7 +1164,7 @@ body.demo-fullscreen .stage-name { top: 104px; }
 body.demo-fullscreen .demo-label { top: 148px; }
 body.demo-fullscreen #demo-avatar .face { object-position: center 14%; }
 body.demo-fullscreen .demo-helper { display: none; }
-body.demo-typing .call-controls { display: none !important; }
+body.demo-typing #view-demo .call-controls { display: none !important; }
 body.demo-typing #demo-composer { bottom: calc(14px + var(--kb, 0px)); }
 body.demo-fullscreen #demo-create { position: static; }
 @media (max-height: 700px) {

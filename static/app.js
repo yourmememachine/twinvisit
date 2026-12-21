@@ -182,6 +182,19 @@ function greetAvatar(id) {
 
 function show(view) {
   if (view === "talk") view = "chat"; // declutter: Talk means the video call
+  if (view === "lines") view = "talk"; // say-a-line / translate screen
+  /* Leaving Maya must never leak typing mode: it hid every call
+     control (clone Talk/Type/End included) on later screens. */
+  if (view !== "demo") {
+    document.body.classList.remove("demo-typing");
+    const dc = $("demo-composer"); if (dc) dc.classList.add("hidden");
+  }
+  /* More sheets always start closed on entry: a sheet left open
+     across End/re-enter made the first More tap close it instead. */
+  [["demo", "demo-more-sheet", "demo-more"], ["chat", "chat-more-sheet", "chat-more"]]
+    .forEach(([v, sheet, btn]) => {
+      if (view === v) { $(sheet).classList.add("hidden"); $(btn).setAttribute("aria-expanded", "false"); }
+    });
   ["auth", "demo", "home", "create", "chat", "mirror", "talk", "clones", "privacy", "connections", "settings", "live", "plans"].forEach((v) => {
     $("view-" + v).classList.toggle("hidden", v !== view);
   });
@@ -213,7 +226,10 @@ function show(view) {
   if (view !== "chat") { interruptChat(true); stopChatCamera(); document.body.classList.remove("clone-fullscreen"); }
   if (view !== "demo") { interruptDemo(); stopDemoCamera(); }
   if (view === "talk") loadClones().then(() => renderTalkHistory());
-  if (view === "connections") { loadConnections(); loadInbox(); }
+  if (view === "connections") {
+    ["conn-error", "shared-error", "inbox-error"].forEach((i) => { const e = $(i); if (e) e.textContent = ""; });
+    loadConnections(); loadInbox();
+  }
   if (view === "settings") { loadVault(); loadPlan(); }
   if (view === "plans") loadPlan();
   if (view === "home" || view === "chat") loadPlan();
@@ -1940,7 +1956,13 @@ function drawRecordFrame() {
 
 $("mirror-record").addEventListener("click", () => {
   if (state.recorder && state.recorder.state === "recording") { state.recorder.stop(); return; }
-  if (!state.mirrorStream) return;
+  if (!state.mirrorStream) {
+    /* Never a dead button: explain + start the camera on this tap. */
+    $("mirror-status").textContent = "Starting your camera first — allow it, then tap Record again.";
+    toast("Starting camera — then tap Record");
+    $("mirror-start").click();
+    return;
+  }
   state.recordedChunks = [];
   /* The recorder only ever gets the painted canvas stream. There is
      no raw-feed fallback: if this browser cannot record the canvas,
@@ -4039,6 +4061,10 @@ $("demo-type").addEventListener("click", () => {
   panel.classList.toggle("hidden");
   if (!panel.classList.contains("hidden")) $("demo-text").focus();
 });
+$("demo-type-close").addEventListener("click", () => {
+  document.body.classList.remove("demo-typing");
+  $("demo-composer").classList.add("hidden");
+});
 $("demo-more").addEventListener("click", () => {
   const sheet = $("demo-more-sheet");
   const opening = sheet.classList.contains("hidden");
@@ -5467,6 +5493,7 @@ $("chat-type-toggle").addEventListener("click", () => {
   const btn = $("chat-record-face"), sheet = $("chat-more-sheet");
   if (btn && sheet) { btn.classList.add("wide"); sheet.appendChild(btn); }
 })();
+$("chat-lines").addEventListener("click", () => show("lines"));
 $("chat-more").addEventListener("click", () => {
   const sheet = $("chat-more-sheet");
   const opening = sheet.classList.contains("hidden");
@@ -5576,7 +5603,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 39;
+const SHELL_VERSION = 40;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 if ("serviceWorker" in navigator) {
@@ -5755,7 +5782,8 @@ function renderPlan(plan) {
       : "";
   document.querySelectorAll(".plan-buy").forEach((btn) => {
     const current = plan && btn.dataset.plan === plan.plan;
-    btn.disabled = !!current;
+    btn.disabled = false; // tappable: tap explains, never dead
+    btn.dataset.current = current ? "1" : "";
     if (current) btn.textContent = "Your current plan";
     else if (plan && !plan.payments_open) {
       if (!btn.dataset.label) btn.dataset.label = btn.textContent;
@@ -5787,6 +5815,12 @@ $("pricing-get-legacy")?.addEventListener("click", () => {
 document.querySelectorAll(".plan-buy").forEach((btn) => {
   btn.addEventListener("click", async () => {
     $("plan-error").textContent = "";
+    if (btn.dataset.current) { toast("This is your current plan."); return; }
+    if (state.plan && !state.plan.payments_open) {
+      $("plan-error").textContent = "Payments opening soon — your free minutes work now, no card needed.";
+      toast("Payments opening soon — free minutes work now");
+      return;
+    }
     try {
       const res = await api("/api/billing/checkout", {
         method: "POST",
