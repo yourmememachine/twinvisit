@@ -38,9 +38,11 @@ PIPER_VOICES = {
     "zh": "piper/zh/zh_CN/huayan/medium/zh_CN-huayan-medium.onnx",
 }
 
-# Maya demo voice: female models (clone conversion keeps the
-# owner's own timbre and is unchanged). Telugu has no female
-# Piper model, so it falls back to the existing base honestly.
+# Maya demo voice: female in EVERY language (clone conversion
+# keeps the owner's own timbre and is unchanged). Telugu has no
+# female Piper model — its male base (venkatesh, F0 ~160Hz) is
+# tone-colour converted to a female timbre below (measured
+# F0 ~239Hz, in line with the other female bases 196-246Hz).
 DEMO_VOICES = {
     "en": "piper/en/en_US/amy/medium/en_US-amy-medium.onnx",
     "es": "piper/es/es_MX/claude/high/es_MX-claude-high.onnx",
@@ -53,6 +55,10 @@ _converter = None
 _piper: dict = {}
 _src_se: dict = {}
 _tgt_se: dict = {}
+_female_se = None
+# Demo languages whose only Piper base is male: convert the
+# base to Maya's female timbre instead of shipping a male Maya.
+DEMO_FEMALE_CONVERT = {"te"}
 
 
 def converter():
@@ -186,13 +192,44 @@ def _synth_wav(voice, text: str, out_path: str, emotion: str = "") -> None:
         voice.synthesize_wav(text, wf)
 
 
+def female_se():
+    """Maya's female timbre embedding, from a generated female
+    base line (priyamvada). Cached in-process + on disk."""
+    global _female_se
+    if _female_se is not None:
+        return _female_se
+    cache = Path("data/voice-cache") / "maya-female-se.pth"
+    if cache.exists():
+        _female_se = torch.load(cache, map_location="cpu",
+                                weights_only=False)
+        return _female_se
+    _, voice = piper_voice("hi", demo=True)
+    ref = Path("data/voice-cache") / "maya-female-ref.wav"
+    ref.parent.mkdir(parents=True, exist_ok=True)
+    _synth_wav(voice, "नमस्ते, मैं माया हूँ। मुझसे कुछ भी पूछिए।",
+               str(ref))
+    _female_se = converter().extract_se(
+        [str(ref)], se_save_path=str(cache))
+    return _female_se
+
+
 def synth(text: str, lang: str, sample_path: str, out_path: str,
           emotion: str = "") -> dict:
     started = time.time()
     base, voice = piper_voice(lang, demo=not sample_path)
     if not sample_path:
-        # Demo voice: Piper base only, no clone conversion.
-        _synth_wav(voice, text, out_path, emotion)
+        # Demo voice: female base, or female conversion where
+        # the only base is male (Telugu). Never a male Maya.
+        if base in DEMO_FEMALE_CONVERT:
+            tmp = out_path + ".base.wav"
+            _synth_wav(voice, text, tmp, emotion)
+            converter().convert(
+                audio_src_path=tmp,
+                src_se=converter().extract_se([tmp]),
+                tgt_se=female_se(), output_path=out_path, tau=0.3)
+            os.unlink(tmp)
+        else:
+            _synth_wav(voice, text, out_path, emotion)
         import soundfile as sf
         info = sf.info(out_path)
         return {"ok": True, "seconds": round(time.time() - started, 2),
@@ -223,6 +260,9 @@ def warmup() -> None:
     # pay the model-load cost (it did — seconds of silence).
     for lang in DEMO_VOICES:
         piper_voice(lang, demo=True)
+    for lang in DEMO_FEMALE_CONVERT:  # male base + female timbre
+        piper_voice(lang, demo=True)
+    female_se()
     for lang in PIPER_VOICES:
         base, voice = piper_voice(lang)
         tmp = f"data/voice-cache/warmup-{base}.wav"

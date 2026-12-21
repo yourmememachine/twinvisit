@@ -589,7 +589,9 @@ def delete_clone_voice(clone_id: int) -> None:
 def request_demo_voice(text: str, lang: str = "en-US", emotion: str = "") -> dict:
     """Maya demo voice: Piper base only (clone_id 0), no sample,
     no conversion. Cached like clone audio; public demo lines."""
-    return request_voice(0, text, None, "demo-female-amy-v2", lang=lang, emotion=emotion,
+    # v3 fingerprint: Telugu Maya converted female (was male
+    # venkatesh base) — old cached male clips must never serve.
+    return request_voice(0, text, None, "demo-female-all-v3", lang=lang, emotion=emotion,
                          wait_seconds=0)  # the page polls
 
 

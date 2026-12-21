@@ -43,7 +43,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
-from . import auth, billing, brain, db, facebank, voice, languages, mailer, otp, passwords, phrases, ratelimit, segments
+from . import asr, auth, billing, brain, db, facebank, voice, languages, mailer, otp, passwords, phrases, ratelimit, segments
 
 MAX_VOICE_SAMPLE_BYTES = 5 * 1024 * 1024  # 5 MB cap per sample, enforced while streaming
 
@@ -379,6 +379,7 @@ async def _lifespan(_app):
     db.init_db()
     voice.warm_clone_worker()
     voice.warm_demo_voice()
+    asr.warm_asr_worker()
     brain.warm_local_brain()
     # Retry any folder removals owed by deletions that could not
     # finish them (see _attempt_file_cleanups).
@@ -427,6 +428,7 @@ def _integrity_conflict(request: Request, exc: sqlite3.IntegrityError):
 # the body is parsed or spooled anywhere.
 _JSON_BODY_LIMIT = 64 * 1024
 _SAMPLE_BODY_LIMIT = 6 * 1024 * 1024
+_TRANSCRIBE_BODY_LIMIT = 9 * 1024 * 1024  # mic question + multipart overhead
 _VIDEO_BODY_LIMIT = 42 * 1024 * 1024  # 30s recording + multipart overhead
 
 
@@ -510,6 +512,8 @@ class _RequestSizeLimitMiddleware:
             limit = _VIDEO_BODY_LIMIT
         elif scope["method"] == "POST" and scope["path"].endswith("/voice-sample"):
             limit = _SAMPLE_BODY_LIMIT
+        elif scope["method"] == "POST" and scope["path"] == "/api/transcribe":
+            limit = _TRANSCRIBE_BODY_LIMIT
         else:
             limit = _JSON_BODY_LIMIT
         # Header names are case-insensitive by spec, and not
@@ -3255,7 +3259,7 @@ def ensure_face_bank(video, folder, windows=None) -> bool:
     return True
 
 
-SHELL_VERSION = 58
+SHELL_VERSION = 59
 
 
 @app.get("/api/build")
@@ -3289,6 +3293,29 @@ def shell_version():
     phone stays stuck on a stale cached shell."""
     return {"shell": SHELL_VERSION}
 
+
+
+@app.post("/api/transcribe")
+async def transcribe(file: UploadFile = File(...),
+                     language: str = Form(""), request: Request = None):
+    """Mic fallback when browser recognition refuses (iOS
+    Dictation off / language unsupported): the page records the
+    question, free local whisper transcribes it here, audio is
+    deleted immediately and never stored. Rate-limited; guest
+    demo and signed-in clone both use it."""
+    _rate("transcribe_ip", _client_key(request), 120, 3600)
+    audio = await file.read(asr.MAX_ASR_BYTES + 1)
+    if not audio or len(audio) > asr.MAX_ASR_BYTES:
+        raise HTTPException(status_code=413,
+                            detail="Recording too large — keep it short.")
+    lang = language if languages.is_allowed(language) else ""
+    try:
+        out = await run_in_threadpool(asr.transcribe, audio, lang)
+    except Exception:
+        raise HTTPException(
+            status_code=503,
+            detail="I could not hear that clearly — tap Talk and try again, or type.")
+    return {"text": out["text"], "language": out["language"]}
 
 @app.post("/api/demo/voice")
 def demo_voice(body: VoiceReplyBody, request: Request):

@@ -2773,6 +2773,8 @@ const chatState = {
   cloneSource: null, // WebAudio BufferSource now playing, if any
   cloneAudioResolve: null, // settles the play promise on interrupt
   voiceNoteTimer: null, // the one pending voice-note poll, if any
+  handsFree: false, // voice loop: relisten after each reply
+  relistenTimer: null, noSpeechStreak: 0,
 };
 const hearBytes = { demo: null, chat: null }; // audio waiting on a hear button
 let chatTypingTimer = null; // single-instance; cleared on send/end/leave
@@ -3049,8 +3051,8 @@ function splitSentences(text) {
 function splitClauses(text) {
   const out = [];
   for (const sentence of splitSentences(text)) {
-    if (sentence.length > 70) {
-      const m = sentence.match(/^(.{25,}?[,;:])\s+(.+)$/);
+    if (sentence.length > 45) {
+      const m = sentence.match(/^(.{15,}?[,;:])\s+(.+)$/);
       if (m) { out.push(m[1], m[2]); continue; }
     }
     out.push(sentence);
@@ -3480,8 +3482,10 @@ async function greetCloneVoice() {
   if ($("view-chat").classList.contains("hidden")) return;
   if (!bytes) { setChatMode("idle", "Tap Hear to listen"); showHearButton("chat"); return; }
   await playCloneAudio(bytes, "chat");
-  if (!$("view-chat").classList.contains("hidden") && chatState.mode === "speaking")
+  if (!$("view-chat").classList.contains("hidden") && chatState.mode === "speaking") {
     setChatMode("idle");
+    scheduleRelisten("chat");
+  }
 }
 async function speakSentenceCloned(sentence, clone, token, language, prefetched) {
   const stale = () => token !== undefined && token !== chatState.speakToken;
@@ -3569,16 +3573,15 @@ async function chatSpeakReply(answer, clone, language, startedAt) {
   let prefetched = clone.has_voice_sample && sentences.length
     ? fetchClonedSentence(sentences[0], clone, language).catch(() => null)
     : null;
-  const elapsed = Date.now() - startedAt;
-  const pause = 400 + Math.random() * 300; // 400–700ms, like a person
-  if (elapsed < pause) await chatSleep(pause - elapsed);
+  // Instant: no artificial pause. Full text on screen now,
+  // first clause audio plays as soon as it lands.
+  $("chat-caption").textContent = answer;
   if (token !== chatState.speakToken) return;
   setChatMode("speaking");
   for (let i = 0; i < sentences.length; i++) {
     const sentence = sentences[i];
     if (token !== chatState.speakToken) return;
     chatBubble(sentence, false);
-    $("chat-caption").textContent = sentence;
     const current = prefetched;
     prefetched = clone.has_voice_sample && i + 1 < sentences.length
       ? fetchClonedSentence(sentences[i + 1], clone, language).catch(() => null)
@@ -3604,6 +3607,7 @@ async function chatSpeakReply(answer, clone, language, startedAt) {
   }
   if (token === chatState.speakToken) {
     setChatMode("idle");
+    scheduleRelisten("chat"); // hands-free: listen again
   }
 }
 
@@ -3714,7 +3718,10 @@ $("chat-text").addEventListener("input", () => {
 });
 
 /* Tap the stage to interrupt, exactly like cutting in on a call. */
-$("chat-stage").addEventListener("click", () => { interruptChat(); });
+$("chat-stage").addEventListener("click", () => {
+  if (interruptChat() && chatState.handsFree)
+    scheduleRelisten("chat", 300); // barge-in, then listen
+});
 
 /* Conversation starters: from the clone's saved memories when
    there are some, friendly generic ones when there are not. */
@@ -3853,17 +3860,118 @@ function setAudioSession(type) {
    leads to the same cleanup, so the button can never stay stuck. */
 const MIC_HELP = {
   "not-allowed": "Microphone is blocked. Allow it in your browser settings, or type instead.",
-  "service-not-allowed": "Turn on Dictation (Settings › General › Keyboard), or type instead.",
   "audio-capture": "No microphone found — type instead.",
-  "network": "Speech service is unreachable — type instead.",
-  "language-not-supported": "This browser cannot listen in that language — type instead.",
-  "hung": "The mic did not start here. Open twinvisit.com in Safari, or type instead.",
   "no-speech": "I didn't hear anything — tap Talk and try again, or type.",
 };
+/* iOS Safari recognition refuses outright when Dictation is off
+   (service-not-allowed) and for some languages. That must never
+   be a dead end: record the question and let the server's free
+   local whisper transcribe it (/api/transcribe). Once refused,
+   remember it and go straight to recording next taps. */
+function asrFallbackWanted() {
+  try { return localStorage.getItem("twinvisit-asr-fallback") === "1"; }
+  catch (e) { return false; }
+}
+function rememberAsrFallback() {
+  try { localStorage.setItem("twinvisit-asr-fallback", "1"); } catch (e) {}
+}
+async function listenByRecording(opts) {
+  const st = opts.state;
+  if (st.recognition) { st.finishListening(); return; }
+  const sentinel = { asrFallback: true };
+  st.recognition = sentinel;
+  let stream = null, rec = null, chunks = [], done = false;
+  let maxTimer = null, silenceTimer = null, audioCtx = null;
+  const cleanup = () => {
+    clearTimeout(maxTimer); clearTimeout(silenceTimer);
+    if (audioCtx) { try { audioCtx.close(); } catch (e) {} audioCtx = null; }
+    stopStreamTracks(stream); stream = null;
+    if (st.recognition === sentinel) st.recognition = null;
+    opts.button.textContent = "🎤";
+    setAudioSession("playback");
+  };
+  const fail = (msg) => {
+    if (done) return; done = true; cleanup(); opts.onDone(); opts.onFail(msg);
+  };
+  st.abortListening = () => fail(MIC_HELP["no-speech"]);
+  st.finishListening = () => {
+    if (rec && rec.state !== "inactive") { try { rec.stop(); } catch (e) {} }
+    else fail(MIC_HELP["no-speech"]);
+  };
+  opts.button.textContent = "●";
+  opts.onStart();
+  setAudioSession("play-and-record");
+  try {
+    stream = await acquireMedia({ video: false, audio: true });
+  } catch (e) {
+    fail(MIC_HELP["not-allowed"]); return;
+  }
+  if (done) { stopStreamTracks(stream); return; }
+  const made = makeRecorder(stream, "audio");
+  rec = made.rec;
+  rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+  rec.onerror = () => fail(MIC_HELP["no-speech"]);
+  rec.onstop = async () => {
+    if (done) return; done = true;
+    const blob = new Blob(chunks, { type: made.mime || "audio/mp4" });
+    cleanup();
+    if (blob.size < 2000) { opts.onDone(); opts.onFail(MIC_HELP["no-speech"]); return; }
+    opts.onText("…");
+    try {
+      const form = new FormData();
+      form.append("file", blob, "question." + extForMime(made.mime, "m4a"));
+      form.append("language", opts.lang || "");
+      const out = await api("/api/transcribe",
+        { method: "POST", body: form, timeout: 90000 });
+      const text = (out.text || "").trim();
+      opts.onDone();
+      if (!text) { opts.onFail(MIC_HELP["no-speech"]); return; }
+      opts.onText(text);
+      const detected = out.language
+        ? ({ te: "te-IN", hi: "hi-IN", es: "es-ES", fr: "fr-FR",
+             zh: "zh-CN", en: "en-US" }[out.language] || opts.lang)
+        : opts.lang;
+      opts.onSend(text, detected);
+    } catch (e) {
+      opts.onDone();
+      opts.onFail("I could not hear that clearly — tap Talk and try again, or type.");
+    }
+  };
+  try { startRecorder(rec); } catch (e) { fail(MIC_HELP["no-speech"]); return; }
+  maxTimer = setTimeout(() => st.finishListening(), 15000);
+  // Stop on silence after speech, so nobody must tap again.
+  try {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const analyser = audioCtx.createAnalyser();
+    audioCtx.createMediaStreamSource(stream).connect(analyser);
+    const data = new Uint8Array(analyser.fftSize);
+    let spoke = false, quietSince = 0;
+    const started = Date.now();
+    const tick = () => {
+      if (done || !rec || rec.state === "inactive") return;
+      analyser.getByteTimeDomainData(data);
+      let sum = 0;
+      for (const v of data) sum += (v - 128) * (v - 128);
+      const rms = Math.sqrt(sum / data.length) / 128;
+      if (rms > 0.03) { spoke = true; quietSince = 0; }
+      else if (spoke && Date.now() - started > 900) {
+        if (!quietSince) quietSince = Date.now();
+        else if (Date.now() - quietSince > 1400) {
+          st.finishListening(); return;
+        }
+      }
+      silenceTimer = setTimeout(tick, 120);
+    };
+    tick();
+  } catch (e) { /* tap-to-stop + max timer still work */ }
+}
 function listenOnce(opts) {
   // opts: state, button, lang, onStart, onText, onSend, onFail, onDone
   const st = opts.state;
   if (st.recognition) { st.finishListening(); return; }
+  if (!SpeechRec || asrFallbackWanted()) {
+    listenByRecording(opts); return;
+  }
   const rec = new SpeechRec();
   let heard = "", done = false, failure = null;
   let startTimer = null, maxTimer = null, stopTimer = null;
@@ -3877,7 +3985,16 @@ function listenOnce(opts) {
     setAudioSession("playback");
     opts.onDone();
     // iOS often ends without ever marking a result final.
-    if (heard.trim() && failure !== "aborted") opts.onSend(heard.trim());
+    if (heard.trim() && failure !== "aborted") opts.onSend(heard.trim(), opts.lang);
+    else if (failure === "service-not-allowed" ||
+             failure === "language-not-supported" ||
+             failure === "network" || failure === "hung") {
+      // Dictation off / language refused / service down: record
+      // + server whisper instead. Remember service refusals so
+      // the next tap goes straight to recording.
+      if (failure !== "hung") rememberAsrFallback();
+      listenByRecording(opts);
+    }
     else if (failure !== "aborted") opts.onFail(MIC_HELP[failure] || MIC_HELP["no-speech"]);
   };
   const giveUp = (why) => { failure = why; try { rec.abort(); } catch (e) {} finish(); };
@@ -3913,11 +4030,51 @@ function listenOnce(opts) {
   startTimer = setTimeout(() => giveUp("hung"), 5000);
   maxTimer = setTimeout(() => st.finishListening(), 15000);
 }
-if (SpeechRec) {
+/* Continuous hands-free loop (Maya + clone): tap Talk once,
+   then speak -> reply -> listen again, until End/mute/type.
+   Echo guard: relisten ONLY after the reply audio has fully
+   ended + 650ms, never while speaking/thinking, and the mic
+   stream itself uses echoCancellation. Barge-in: tapping Talk
+   (or the stage) while she speaks interrupts and listens. */
+function scheduleRelisten(which, delay) {
+  const st = which === "demo" ? demoState : chatState;
+  clearTimeout(st.relistenTimer);
+  st.relistenTimer = setTimeout(() => {
+    if (!st.handsFree || micMuted || st.recognition) return;
+    if (st.mode === "speaking" || st.mode === "thinking") return;
+    const view = $(which === "demo" ? "view-demo" : "view-chat");
+    if (view && view.classList.contains("hidden")) return;
+    const audio = chatState.cloneAudio;
+    if (audio && !audio.paused && !audio.ended) return; // no echo
+    $(which === "demo" ? "demo-mic" : "chat-mic").click();
+  }, delay || 650);
+}
+function stopHandsFree(which) {
+  const st = which === "demo" ? demoState : chatState;
+  st.handsFree = false;
+  st.noSpeechStreak = 0;
+  clearTimeout(st.relistenTimer);
+}
+function handsFreeFail(which, msg, showFail) {
+  const st = which === "demo" ? demoState : chatState;
+  // Silence in the loop: listen once more, then stop cleanly
+  // instead of looping forever or opening the keyboard.
+  if (st.handsFree && /didn't hear/.test(msg) &&
+      st.noSpeechStreak < 1) {
+    st.noSpeechStreak += 1;
+    scheduleRelisten(which, 800);
+    return;
+  }
+  stopHandsFree(which);
+  showFail(msg);
+}
+
+{
   $("chat-mic").classList.remove("hidden");
   $("chat-mic").addEventListener("click", () => {
     if (micMuted) return; // disabled button is UI; this is the guard
-    interruptChat(false, true);
+    chatState.handsFree = true; // Talk starts the voice loop
+    interruptChat(false, true); // barge-in while speaking
     listenOnce({
       state: chatState, button: $("chat-mic"),
       // v46/47: listen in the clone's language and keep it for the reply
@@ -3928,8 +4085,10 @@ if (SpeechRec) {
         navigator.language || "en-US"),
       onStart: () => setChatMode("listening"),
       onText: (t) => { $("chat-text").value = t; },
-      onSend: (t) => chatSend(t, chatState.lang),
-      onFail: (msg) => { setChatMode("idle", msg); toast(msg); openChatComposer(true); },
+      onSend: (t, l) => { chatState.noSpeechStreak = 0;
+        chatSend(t, l || chatState.lang); },
+      onFail: (msg) => handsFreeFail("chat", msg, (m) => {
+        setChatMode("idle", m); toast(m); openChatComposer(true); }),
       onDone: () => { if (chatState.mode === "listening") setChatMode("idle"); },
     });
   });
@@ -4026,7 +4185,9 @@ function demoReply(question, lang) {
     "That answer did not finish — ask me again.";
 }
 
-const demoState = { mode: "idle", speakToken: 0, cameraStream: null, recognition: null };
+const demoState = { mode: "idle", speakToken: 0, cameraStream: null,
+  recognition: null, handsFree: false, relistenTimer: null,
+  noSpeechStreak: 0 };
 const demoHistory = []; // recent turns, sent for conversation context
 let demoTypingTimer = null; // single-instance; cleared on send/end/leave
 function clearDemoTyping() {
@@ -4127,7 +4288,9 @@ async function demoSpeakReply(answer, startedAt, lang) {
   lastReply.demo = answer;
   setEmotion("demo", ["sad", "concerned"].includes(userEmotion.demo) ? userEmotion.demo : (emotionFor(answer) !== "neutral" ? emotionFor(answer) : userEmotion.demo));
   const token = ++demoState.speakToken;
-  setDemoMode("thinking");
+  // Instant: full text immediately, no artificial pause;
+  // first clause is fetched/played first below.
+  $("demo-caption").textContent = answer;
   if (token !== demoState.speakToken) return;
   const sentences = splitClauses(answer);
   let prefetched = sentences.length && voiceOn
@@ -4138,7 +4301,6 @@ async function demoSpeakReply(answer, startedAt, lang) {
     const sentence = sentences[i];
     if (token !== demoState.speakToken) return;
     demoBubble(sentence, false);
-    $("demo-caption").textContent = sentence;
     const sentEmo = emotionFor(sentence);
     if (sentEmo !== "neutral") setEmotion("demo", sentEmo);
     const current = prefetched;
@@ -4168,6 +4330,7 @@ async function demoSpeakReply(answer, startedAt, lang) {
         document.body.classList.add("captions-on");
         $("demo-status").textContent = "Reading mode";
         showHearButton("demo");
+        stopHandsFree("demo"); // voice failed: no silent loop
         setDemoMode("idle");
         $("demo-status").textContent = "Reading mode";
         return;
@@ -4176,7 +4339,10 @@ async function demoSpeakReply(answer, startedAt, lang) {
     if (token !== demoState.speakToken) return;
     await chatSleep(140);
   }
-  if (token === demoState.speakToken) setDemoMode("idle");
+  if (token === demoState.speakToken) {
+    setDemoMode("idle");
+    scheduleRelisten("demo"); // hands-free: listen again
+  }
 }
 
 function interruptDemo() {
@@ -4192,7 +4358,7 @@ function interruptDemo() {
   return true;
 }
 
-function demoSend(textOverride) {
+function demoSend(textOverride, spokenOverride) {
   primeSpeech(); // inside the tap: unlocks voice on iPhone Safari
   const text = (textOverride !== undefined ? textOverride : $("demo-text").value).trim();
   if (!text) return;
@@ -4205,7 +4371,8 @@ function demoSend(textOverride) {
   // Romanized Telugu/Hindi typed with picker on English must still
   // answer in that language: detection wins, picker is fallback.
   const detected = detectLanguage(text);
-  const lang = detected !== "en-US" ? detected : picked;
+  const lang = spokenOverride ||
+    (detected !== "en-US" ? detected : picked);
   learnFromDemoText(text, lang);
   setDemoMode("thinking");
   (async () => {
@@ -4245,7 +4412,10 @@ $("demo-text").addEventListener("input", () => {
     if (demoState.mode === "listening" && !demoState.recognition) setDemoMode("idle");
   }, 1600);
 });
-$("demo-stage").addEventListener("click", () => { interruptDemo(); });
+$("demo-stage").addEventListener("click", () => {
+  if (interruptDemo() && demoState.handsFree)
+    scheduleRelisten("demo", 300); // barge-in, then listen
+});
 
 DEMO_STARTERS.forEach((text) => {
   const chip = document.createElement("button");
@@ -4285,11 +4455,12 @@ $("demo-camera-toggle").addEventListener("click", async () => {
   }
 });
 
-if (SpeechRec) {
+{
   $("demo-mic").classList.remove("hidden");
   $("demo-mic").addEventListener("click", () => {
     if (micMuted) return;
-    interruptDemo();
+    demoState.handsFree = true; // Talk starts the voice loop
+    interruptDemo(); // barge-in while speaking
     primeSpeech();
     listenOnce({
       state: demoState, button: $("demo-mic"),
@@ -4298,12 +4469,13 @@ if (SpeechRec) {
         demoMemory.language || navigator.language || "en-US",
       onStart: () => setDemoMode("listening"),
       onText: (t) => { $("demo-text").value = t; },
-      onSend: (t) => demoSend(t),
-      onFail: (msg) => {
+      onSend: (t, l) => { demoState.noSpeechStreak = 0;
+        demoSend(t, l); },
+      onFail: (msg) => handsFreeFail("demo", msg, (m) => {
         document.body.classList.add("captions-on");
-        $("demo-caption").textContent = msg;
+        $("demo-caption").textContent = m;
         openDemoComposer();
-      },
+      }),
       onDone: () => { if (demoState.mode === "listening") setDemoMode("idle"); },
     });
   });
@@ -4331,6 +4503,7 @@ $("welcome-demo").addEventListener("click", async () => {
   demoSpeakReply(greet, Date.now(), mem.language || "en-US");
 });
 $("demo-type").addEventListener("click", () => {
+  stopHandsFree("demo"); // choosing to type ends the voice loop
   document.body.classList.toggle("demo-typing",
     $("demo-composer").classList.contains("hidden"));
   const panel = $("demo-composer");
@@ -4365,11 +4538,15 @@ $("demo-forget").addEventListener("click", async () => {
 });
 $("demo-talk").addEventListener("click", () => {
   primeSpeech();
-  if (!SpeechRec) { openDemoComposer(); return; }
   if (micMuted) setMicMuted(false); // pressing Talk means "hear me"
   $("demo-mic").click();
 });
-$("demo-back").addEventListener("click", () => show("auth"));
+$("demo-back").addEventListener("click", () => {
+  stopHandsFree("demo"); // End stops the loop
+  if (demoState.abortListening) demoState.abortListening();
+  interruptDemo();
+  show("auth");
+});
 $("demo-create").addEventListener("click", () => {
   show("auth");
   setAuthMode("register");
@@ -5731,19 +5908,26 @@ function setMicMuted(muted) {
       // abort() (not stop()) so audio already captured is discarded
       // instead of being recognised and sent after muting.
       if (muted && st.recognition) {
-        try { st.recognition.abort(); }
-        catch (e) { try { st.recognition.stop(); } catch (e2) { /* not running */ } }
+        if (st.abortListening) st.abortListening();
+        else {
+          try { st.recognition.abort(); }
+          catch (e) { try { st.recognition.stop(); } catch (e2) { /* not running */ } }
+        }
       }
       if (st.cameraStream) {
         st.cameraStream.getAudioTracks().forEach((t) => { t.enabled = !muted; });
       }
     });
 }
-$("demo-mute").addEventListener("click", () => setMicMuted(!micMuted));
-$("chat-mute").addEventListener("click", () => setMicMuted(!micMuted));
+$("demo-mute").addEventListener("click", () => {
+  if (!micMuted) stopHandsFree("demo"); setMicMuted(!micMuted); });
+$("chat-mute").addEventListener("click", () => {
+  if (!micMuted) stopHandsFree("chat"); setMicMuted(!micMuted); });
 $("demo-voice").addEventListener("click", () => setVoiceOn(!voiceOn));
 $("chat-voice").addEventListener("click", () => setVoiceOn(!voiceOn));
 $("chat-end").addEventListener("click", () => {
+  stopHandsFree("chat");
+  if (chatState.abortListening) chatState.abortListening();
   interruptChat(true); stopChatCamera(); show("home");
 });
 /* Simple call controls: one huge Talk, Type instead reveals the
@@ -5763,6 +5947,7 @@ function closeChatComposer() {
   if (document.activeElement === $("chat-text")) $("chat-text").blur();
 }
 $("chat-type-toggle").addEventListener("click", () => {
+  stopHandsFree("chat"); // choosing to type ends the voice loop
   primeSpeech();
   const opening = $("chat-composer").classList.contains("hidden");
   if (opening) openChatComposer(true); else closeChatComposer();
@@ -5899,7 +6084,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 58;
+const SHELL_VERSION = 59;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */
