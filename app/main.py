@@ -2867,6 +2867,29 @@ def _sample_voiced_ratio(data: bytes):
             voiced += 1
     return voiced / frames if frames else None
 
+
+def _extract_voice_from_video(data: bytes):
+    """Safari can return an empty audio-only recorder while the
+    guided MP4 (H.264+AAC) contains the voice. Extract that AAC
+    track to WAV server-side; return None if no audio track."""
+    import subprocess as _sp
+    if not _ftyp_box_sane(data):
+        return None
+    try:
+        proc = _sp.run(
+            ["ffmpeg", "-v", "error", "-i", "pipe:0", "-vn",
+             "-ac", "1", "-ar", "16000", "-t", "120",
+             "-f", "wav", "pipe:1"],
+            input=data, capture_output=True, timeout=30)
+    except Exception:
+        return None
+    out = proc.stdout
+    if proc.returncode != 0 or len(out) < MIN_VOICE_SAMPLE_BYTES:
+        return None
+    if sniff_audio(out) != (".wav", "audio/wav"):
+        return None
+    return out
+
 @app.post("/api/clones/{clone_id}/voice-sample")
 async def upload_voice_sample(
     clone_id: int,
@@ -2912,8 +2935,8 @@ async def upload_voice_sample(
         if not chunk:
             break
         data += chunk
-        if len(data) > MAX_VOICE_SAMPLE_BYTES:
-            raise HTTPException(status_code=413, detail="Voice sample is too large (5 MB max)")
+        if len(data) > 42 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="Voice sample is too large")
     if len(data) == 0:
         raise HTTPException(status_code=422, detail="Voice sample is empty")
     if len(data) < MIN_VOICE_SAMPLE_BYTES:
@@ -2922,8 +2945,16 @@ async def upload_voice_sample(
         raise HTTPException(status_code=422, detail="That recording is too short to be a voice sample")
     sniffed = sniff_audio(bytes(data))
     if sniffed is None:
-        raise HTTPException(status_code=422, detail="That recording is not recognisable audio")
+        # Safari guided recording fallback: client sends the
+        # watermarked MP4 when its audio-only recorder is empty.
+        extracted = await run_in_threadpool(_extract_voice_from_video, bytes(data))
+        if extracted is None:
+            raise HTTPException(status_code=422, detail="That recording is not recognisable audio")
+        data = bytearray(extracted)
+        sniffed = (".wav", "audio/wav")
     suffix, _media = sniffed
+    if len(data) > MAX_VOICE_SAMPLE_BYTES:
+        raise HTTPException(status_code=413, detail="Voice sample is too large (5 MB max)")
     voiced = await run_in_threadpool(_sample_voiced_ratio, bytes(data))
     if voiced is not None and voiced < 0.15:
         raise HTTPException(
@@ -3199,7 +3230,7 @@ def voice_audio(clone_id: int, key: str,
                  "Accept-Ranges": "bytes"})
 
 
-SHELL_VERSION = 43
+SHELL_VERSION = 44
 
 
 @app.get("/api/build")

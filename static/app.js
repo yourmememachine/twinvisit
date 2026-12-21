@@ -1614,13 +1614,18 @@ $("consent-rec-btn").addEventListener("click", async () => {
   const { rec, mime } = makeRecorder(stream, "video");
   consentRecorder = rec;
   const chunks = [];
-  rec.ondataavailable = (ev) => chunks.push(ev.data);
+  rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
   rec.onstop = () => {
     consentDrawing = false;
     // Kept on this device only; offer a download so the user keeps it.
     const ext = extForMime(mime, "webm");
     state.cloneVideoBlob = new Blob(chunks, { type: mime || "video/webm" });
     state.cloneVideoMime = mime;
+    if ((!state.sampleBlob || state.sampleBlob.size < 512) && state.cloneVideoBlob.size >= 512) {
+      state.sampleBlob = state.cloneVideoBlob;
+      state.sampleMime = mime || "video/mp4";
+      updateCreateFinish();
+    }
     const url = URL.createObjectURL(state.cloneVideoBlob);
     const box = $("consent-download");
     if (box.dataset.blobUrl) URL.revokeObjectURL(box.dataset.blobUrl);
@@ -1639,9 +1644,16 @@ $("consent-rec-btn").addEventListener("click", async () => {
   const made = makeRecorder(new MediaStream([audioTrack]), "audio");
   sampleRecorder = made.rec; state.sampleMime = made.mime;
   const sampleChunks = [];
-  sampleRecorder.ondataavailable = (ev) => sampleChunks.push(ev.data);
+  sampleRecorder.ondataavailable = (ev) => { if (ev.data && ev.data.size) sampleChunks.push(ev.data); };
   sampleRecorder.onstop = () => {
     state.sampleBlob = new Blob(sampleChunks, { type: state.sampleMime || "audio/webm" });
+    /* Safari empty-audio guard: second recorder can yield 0 bytes
+       while guided MP4 has AAC voice. Use video blob; server
+       extracts audio. If both empty, auto-retake below. */
+    if (state.sampleBlob.size < 512 && state.cloneVideoBlob && state.cloneVideoBlob.size >= 512) {
+      state.sampleBlob = state.cloneVideoBlob;
+      state.sampleMime = state.cloneVideoMime || "video/mp4";
+    }
     const preview = $("sample-preview");
     const oldPreviewUrl = preview.dataset.blobUrl;
     preview.src = URL.createObjectURL(state.sampleBlob);
@@ -1660,8 +1672,8 @@ $("consent-rec-btn").addEventListener("click", async () => {
   };
   consentDrawing = true;
   drawConsentFrame();
-  rec.start();
-  sampleRecorder.start();
+  rec.start(1000);
+  sampleRecorder.start(1000);
   setConsentRecordingUi(true, "Stop");
   /* Guided enrollment: big preview, ONE instruction at a time.
      Neutral -> read aloud (script on screen) -> expressions in
@@ -1845,11 +1857,14 @@ $("record-retake").addEventListener("click", () => {
 $("create-finish").addEventListener("click", async () => {
   $("create-error").textContent = "";
   const m = createMissing();
-  if (!state.sampleBlob) {
+  if (!state.sampleBlob || state.sampleBlob.size < 512) {
+    if (state.cloneVideoBlob && state.cloneVideoBlob.size >= 512) { state.sampleBlob = state.cloneVideoBlob; state.sampleMime = state.cloneVideoMime || "video/mp4"; }
+    else {
     $("create-error").textContent = "First record: tap the red Record button — camera will ask Allow.";
     flashEl($("consent-rec-btn"));
     $("consent-rec-btn").click();  // camera request on this tap
     return;
+    }
   }
   if (m.ticks.length) {
     $("create-error").textContent = "Tick the 3 boxes above first.";
@@ -1911,6 +1926,16 @@ $("create-finish").addEventListener("click", async () => {
    and ask for a re-record with a clear reason instead of
    building a weak clone. */
 async function checkSampleQuality(blob) {
+  if (!blob || blob.size < 512) {
+    state.sampleBlob = null;
+    $("sample-status").textContent = guideText().silence;
+    updateCreateFinish();
+    setTimeout(() => {
+      if (!state.sampleBlob && !$("view-create").classList.contains("hidden"))
+        $("consent-rec-btn").click();
+    }, 2500);
+    return;
+  }
   try {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC || !blob) throw new Error("no-decode");
@@ -5629,7 +5654,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 42;
+const SHELL_VERSION = 44;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 if ("serviceWorker" in navigator) {
