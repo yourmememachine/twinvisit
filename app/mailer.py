@@ -287,6 +287,35 @@ def _outbox_lock(path: Path):
         os.close(fd)
 
 
+_CODE_LIFETIME = 600  # seconds; the email itself says 10 minutes
+
+
+def _expired(entry: dict) -> bool:
+    """A queued one-time code is plaintext: never keep it past expiry."""
+    return (entry.get("purpose") != "notice"
+            and time.time() - entry.get("ts", 0) > _CODE_LIFETIME)
+
+
+def _write_outbox(path: Path, entries: list) -> None:
+    tmp = path.with_suffix(".jsonl.tmp")
+    fd = os.open(tmp, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        for entry in entries:
+            os.write(fd, (json.dumps(entry) + "\n").encode("utf-8"))
+    finally:
+        os.close(fd)
+    os.replace(tmp, path)
+
+
+def purge_expired_codes() -> None:
+    path = _outbox_path()
+    if not path.exists():
+        return
+    with _outbox_lock(path):
+        _write_outbox(path, [e for e in _read_outbox(path) if not _expired(e)])
+
+
 def _queue_message(msg: EmailMessage, purpose: str) -> str:
     """Append one message to the outbox; returns its entry id."""
     entry = {
@@ -337,6 +366,7 @@ def drain_outbox(send=None) -> dict:
             _send_smtp_message(_notice_message(
                 entry["to"], entry["subject"], entry["body"]))
     path = _outbox_path()
+    purge_expired_codes()
     with _outbox_lock(path):
         entries = _read_outbox(path)
     sent_ids, failed_ids = set(), set()
@@ -360,15 +390,7 @@ def drain_outbox(send=None) -> dict:
                         entry.get("to"), entry["attempts"])
                     continue
             kept.append(entry)
-        tmp = path.with_suffix(".jsonl.tmp")
-        fd = os.open(tmp, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600)
-        try:
-            os.fchmod(fd, 0o600)
-            for entry in kept:
-                os.write(fd, (json.dumps(entry) + "\n").encode("utf-8"))
-        finally:
-            os.close(fd)
-        os.replace(tmp, path)
+        _write_outbox(path, kept)
     return {"sent": len(sent_ids), "kept": len(kept), "dropped": dropped}
 
 

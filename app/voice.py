@@ -587,8 +587,28 @@ def delete_clone_voice(clone_id: int) -> None:
             pass
 
 
+def purge_voiceprints() -> None:
+    """Drop speaker embeddings and reference audio with no live sample."""
+    conn = db.connect()
+    try:
+        paths = [r[0] for r in conn.execute(
+            "SELECT voice_sample_path FROM clones WHERE voice_sample_path IS NOT NULL")]
+    finally:
+        conn.close()
+    live = set()
+    for sample in paths:
+        try:
+            live.add(hashlib.sha256(Path(sample).read_bytes()).hexdigest()[:32])
+        except OSError:
+            pass
+    for path in cache_dir().glob("se-v3-*"):
+        if path.suffix != ".pth" or path.stem[6:] not in live:
+            path.unlink(missing_ok=True)
+
+
 def purge_orphan_audio() -> None:
     """Remove cached speech whose clone no longer exists."""
+    purge_voiceprints()
     conn = db.connect()
     try:
         live = {r[0] for r in conn.execute("SELECT id FROM clones")}

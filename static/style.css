@@ -1102,7 +1102,7 @@ body.demo-fullscreen #demo-avatar .face { object-position: center 38%; }
   backdrop-filter: blur(10px); }
 .demo-pill.ghost { font-weight: 600; letter-spacing: 0; }
 .demo-topbar select { margin-left: auto; width: auto; min-height: 36px; padding: 6px 10px;
-  border-radius: 999px; background: rgba(13,37,38,.72); color: var(--ivory); font-size: 14px; }
+  border-radius: 999px; background: rgba(13,37,38,.72); color: var(--ivory); font-size: 16px; }
 .demo-topbar .btnlike { cursor: pointer; font-family: var(--font-ui); }
 body.demo-fullscreen #demo-stage .stage-name { top: calc(58px + var(--safe-top, 0px)); font-size: 26px;
   font-family: var(--font-serif); background: none; padding: 0; }
@@ -1119,7 +1119,7 @@ body.demo-fullscreen #view-demo .call-controls { bottom: calc(24px + var(--kb, 0
 body.demo-fullscreen #view-demo .chat-input-row { bottom: calc(104px + var(--kb, 0px) + var(--safe-bottom, 0px)); }
 .demo-topbar { flex-wrap: nowrap; }
 .demo-pill { white-space: nowrap; font-size: 11px; padding: 7px 9px; }
-.demo-topbar select { max-width: 96px; font-size: 13px; padding: 6px 6px; }
+.demo-topbar select { max-width: 96px; font-size: 16px; padding: 6px 6px; }
 /* Maya: no captions at all. Clone captions off by default:
    face only while speaking; toggle in clone More sheet. */
 body:not(.captions-on) #chat-caption { opacity: 0; pointer-events: none; }

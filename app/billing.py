@@ -24,6 +24,7 @@ changes a paid plan, apart from the owner exemption.
 import hashlib
 import hmac
 import json
+import logging
 import os
 import time
 import urllib.error
@@ -406,6 +407,32 @@ def _fallback_expiry(interval):
         "%Y-%m-%d %H:%M:%S")
 
 
+def _second_subscription(row, sub_id) -> bool:
+    """Another subscription while the stored one is still paid up.
+    Checkout refuses this, so it is two tabs paying twice."""
+    stored, expires = row["stripe_subscription_id"], row["plan_expires_at"]
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    return bool(stored and sub_id != stored and row["plan"] in ("plus", "legacy")
+                and expires and expires > now)
+
+
+def _delete_subscription(sub_id: str) -> None:
+    """Raises RuntimeError unless the provider confirms it is gone."""
+    key = os.environ.get("STRIPE_SECRET_KEY", "")
+    if not key:
+        raise RuntimeError("payment provider not configured")
+    req = urllib.request.Request(
+        "https://api.stripe.com/v1/subscriptions/" + urllib.parse.quote(sub_id),
+        method="DELETE", headers={"Authorization": "Bearer " + key})
+    try:
+        urllib.request.urlopen(req, timeout=20).close()
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            raise RuntimeError("cancel failed") from exc
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise RuntimeError("cancel failed") from exc
+
+
 def _user_id_for(conn, obj: dict):
     details = (obj.get("parent") or {}).get("subscription_details") or {}
     for candidate in ((obj.get("metadata") or {}).get("user_id"),
@@ -452,8 +479,15 @@ def apply_webhook_event(event: dict) -> str:
             conn.rollback()
             return "duplicate"
         outcome = _apply(conn, kind, obj, int(event.get("created") or 0))
+        if outcome.startswith("second:"):
+            conn.rollback()  # cancel outside the lock, then record
+            _delete_subscription(outcome[7:])  # raises -> provider retries
+            logging.getLogger("twinvisit").error(
+                "Duplicate subscription %s cancelled; refund it by hand", outcome[7:])
+            conn.execute("BEGIN IMMEDIATE")
+            outcome = "duplicate-subscription"
         if event_id and outcome != "no-user":
-            conn.execute("INSERT INTO billing_events (id, type) VALUES (?, ?)",
+            conn.execute("INSERT OR IGNORE INTO billing_events (id, type) VALUES (?, ?)",
                          (event_id, kind))
         conn.commit()
         return outcome
@@ -488,6 +522,8 @@ def _apply(conn, kind, obj, created) -> str:
             return "stale"
         if sub_id and sub_id == row["stripe_subscription_id"] and current:
             return current  # the subscription event already set it
+        if sub_id and _second_subscription(row, sub_id):
+            return "second:" + sub_id
         _set_plan(user_id, plan=plan, status="active",
                   expires=_fallback_expiry(interval),
                   customer_id=obj.get("customer"),
@@ -501,11 +537,15 @@ def _apply(conn, kind, obj, created) -> str:
     if kind == "invoice.paid":
         if not sub_id or not same:
             return "ignored"
-        _set_plan(user_id, plan=plan, status="active",
+        _set_plan(user_id, plan=plan,
+                  status="canceling" if row["plan_status"] == "canceling" else "active",
                   expires=_period_end(obj) or _fallback_expiry(interval),
                   customer_id=obj.get("customer"), subscription_id=sub_id,
                   conn=conn)
         return plan
+    if not same and _second_subscription(row, sub_id):
+        return ("second:" + sub_id
+                if kind != "customer.subscription.deleted" else "ignored")
     if same and created and created < row["stripe_event_at"]:
         return "stale"
     live = (kind != "customer.subscription.deleted"
@@ -540,16 +580,4 @@ def end_subscription_now(user: dict) -> None:
     sub_id = row["stripe_subscription_id"] if row is not None else None
     if not sub_id:
         return
-    key = os.environ.get("STRIPE_SECRET_KEY", "")
-    if not key:
-        raise RuntimeError("payment provider not configured")
-    req = urllib.request.Request(
-        "https://api.stripe.com/v1/subscriptions/" + urllib.parse.quote(sub_id),
-        method="DELETE", headers={"Authorization": "Bearer " + key})
-    try:
-        urllib.request.urlopen(req, timeout=20).close()
-    except urllib.error.HTTPError as exc:
-        if exc.code != 404:
-            raise RuntimeError("cancel failed") from exc
-    except (urllib.error.URLError, TimeoutError) as exc:
-        raise RuntimeError("cancel failed") from exc
+    _delete_subscription(sub_id)

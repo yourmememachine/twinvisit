@@ -386,6 +386,7 @@ async def _lifespan(_app):
     _attempt_file_cleanups()
     voice.purge_orphan_audio()  # also clears audio older deletes left
     _purge_demo_memory()
+    mailer.purge_expired_codes()
     yield
 
 
@@ -1538,6 +1539,7 @@ def password_reset_verify(body: ResetVerifyBody, request: Request):
         # A reset signs the account out everywhere: any session an
         # attacker (or a lost device) holds stops working now.
         conn.execute("DELETE FROM sessions WHERE user_id = ?", (user["id"],))
+        conn.execute("DELETE FROM login_challenges WHERE user_id = ?", (user["id"],))
         # A completed reset is a mailbox proof: it also clears
         # the account's reset-event record, so the failure count
         # that gated issuance starts over.
@@ -2098,6 +2100,8 @@ def change_password(
             "DELETE FROM sessions WHERE user_id = ? AND token_hash != ?",
             (user["id"], _token_hash(token)),
         )
+        conn.execute("DELETE FROM login_challenges WHERE user_id = ?", (user["id"],))
+        conn.execute("DELETE FROM password_resets WHERE user_id = ?", (user["id"],))
         conn.commit()
     finally:
         conn.close()
@@ -2767,6 +2771,7 @@ def delete_clone(
     db.checkpoint()  # keep deleted clone/talk pages out of the WAL
     voice.delete_clone_voice(clone_id)
     _attempt_file_cleanups()
+    voice.purge_voiceprints()
     return {"ok": True}
 
 
@@ -3284,7 +3289,7 @@ def ensure_face_bank(video, folder, windows=None, force=False) -> bool:
     return True
 
 
-SHELL_VERSION = 66
+SHELL_VERSION = 67
 
 
 @app.get("/api/build")
@@ -3859,7 +3864,7 @@ class ConnectionRequestBody(BaseModel):
         return _clean_text(v, strip=True)
 
 
-def _require_family_room(conn, user: dict) -> None:
+def _require_family_room(conn, user: dict, pending_own: int = 0) -> None:
     """Family seats by plan: Free 1, Plus 2, Legacy Family 6
     (accepted or invited); owner-exempt unlimited."""
     if billing.is_exempt(user):
@@ -3869,7 +3874,7 @@ def _require_family_room(conn, user: dict) -> None:
         "SELECT COUNT(*) FROM connections WHERE status IN ('accepted', 'pending') "
         "AND (requester_id = ? OR addressee_id = ?)",
         (user["id"], user["id"])).fetchone()[0]
-    if count >= billing.max_family_for(plan):
+    if count >= billing.max_family_for(plan) + pending_own:
         raise HTTPException(
             status_code=402,
             detail=_upgrade_detail(
@@ -3928,6 +3933,7 @@ def request_connection(body: ConnectionRequestBody, request: Request, user: dict
                  min(user["id"], target["id"]), max(user["id"], target["id"]),
                  existing["id"]),
             )
+            _require_family_room(conn, user, pending_own=1)  # under the write lock
             conn.commit()
             row = conn.execute("SELECT * FROM connections WHERE id = ?", (existing["id"],)).fetchone()
             return _connection_view(row, user)
@@ -3955,6 +3961,7 @@ def request_connection(body: ConnectionRequestBody, request: Request, user: dict
             if raced is not None and raced["status"] == "accepted":
                 raise HTTPException(status_code=409, detail="That person is already in your circle")
             raise HTTPException(status_code=409, detail="A request is already open between you")
+        _require_family_room(conn, user, pending_own=1)  # closing rolls back
         conn.commit()
         row = conn.execute("SELECT * FROM connections WHERE id = ?", (cur.lastrowid,)).fetchone()
     finally:
@@ -5407,6 +5414,20 @@ def vault_export(body: PasswordConfirmBody, user: dict = Depends(auth.current_us
             (user["id"],),
         ).fetchall()
         still_connected = _still_connected_ids(conn, user["id"])
+        extra = {
+            "connections": [dict(r) for r in conn.execute(
+                "SELECT id, status, created_at, updated_at FROM connections "
+                "WHERE requester_id = ? OR addressee_id = ?", (user["id"], user["id"]))],
+            "room_lines_i_sent": [dict(r) for r in conn.execute(
+                "SELECT room_id, seq, kind, text, language, created_at "
+                "FROM room_events WHERE sender_id = ?", (user["id"],))],
+            "consent_records": [dict(r) for r in conn.execute(
+                "SELECT clone_id, kind, client_ip, created_at "
+                "FROM consent_events WHERE user_id = ?", (user["id"],))],
+            "maya_demo_memory": [dict(r) for r in conn.execute(
+                "SELECT name, language, facts, updated_at FROM demo_memory "
+                "WHERE owner_key = ?", (f"user:{user['id']}",))],
+        }
         conn.commit()  # the snapshot has served; release it
     finally:
         conn.close()
@@ -5468,6 +5489,7 @@ def vault_export(body: PasswordConfirmBody, user: dict = Depends(auth.current_us
         "talks": [dict(t) for t in talks],
         "checkins": exported_checkins,
         "room_summaries": exported_summaries,
+        **extra,
         "past_talks": [
             {
                 **dict(session),

@@ -145,6 +145,12 @@ def _clean_reference(audio, sr):
     return cleaned
 
 
+def _cache_dir() -> Path:
+    path = Path(os.environ.get("TWINVISIT_DATA_DIR", "data")) / "voice-cache"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def target_se(sample_path: str):
     """Owner timbre embedding, cached on disk by sample content.
     v3 cache: silence-trimmed, RMS-normalised voiced reference, embedding averaged over
@@ -152,7 +158,7 @@ def target_se(sample_path: str):
     key = _sample_key(sample_path)
     if key in _tgt_se:
         return _tgt_se[key]
-    cache = Path("data/voice-cache") / f"se-v3-{key}.pth"
+    cache = _cache_dir() / f"se-v3-{key}.pth"
     if cache.exists():
         se = torch.load(cache, map_location="cpu", weights_only=False)
     else:
@@ -171,21 +177,20 @@ def target_se(sample_path: str):
                     check=True, timeout=60)
                 audio, sr = librosa.load(tmp.name, sr=22050, mono=True)
         cleaned = _clean_reference(audio, sr)
-        ref = Path("data/voice-cache") / f"se-v3-{key}.wav"
-        ref.parent.mkdir(parents=True, exist_ok=True)
-        sf.write(ref, cleaned, sr)
-        chunks = []
-        for i in range(4):
-            part = cleaned[i * len(cleaned) // 4:(i + 1) * len(cleaned) // 4]
-            if len(part) < sr // 2:
-                continue
-            chunk = Path("data/voice-cache") / f"se-v3-{key}-c{i}.wav"
-            sf.write(chunk, part, sr)
-            chunks.append(str(chunk))
-        se = converter().extract_se(chunks or [str(ref)],
-                                    se_save_path=str(cache))
-        for chunk in chunks:
-            Path(chunk).unlink(missing_ok=True)
+        import tempfile
+        with tempfile.TemporaryDirectory() as work:
+            ref = Path(work) / "ref.wav"
+            sf.write(ref, cleaned, sr)
+            chunks = []
+            for i in range(4):
+                part = cleaned[i * len(cleaned) // 4:(i + 1) * len(cleaned) // 4]
+                if len(part) < sr // 2:
+                    continue
+                chunk = Path(work) / f"c{i}.wav"
+                sf.write(chunk, part, sr)
+                chunks.append(str(chunk))
+            se = converter().extract_se(chunks or [str(ref)],
+                                        se_save_path=str(cache))
     _tgt_se[key] = se
     return se
 
@@ -298,12 +303,14 @@ def warmup() -> None:
 
 
 def main() -> None:
+    proto = sys.stdout
+    sys.stdout = sys.stderr
     try:
         warmup()
     except Exception as exc:  # report on first request instead
         print(json.dumps({"warmup_error": type(exc).__name__}),
               file=sys.stderr, flush=True)
-    print(json.dumps({"ready": True}), flush=True)
+    print(json.dumps({"ready": True}), file=proto, flush=True)
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -315,7 +322,7 @@ def main() -> None:
                         req.get("emotion") or "")
         except Exception as exc:
             out = {"ok": False, "error": type(exc).__name__}
-        print(json.dumps(out), flush=True)
+        print(json.dumps(out), file=proto, flush=True)
 
 
 if __name__ == "__main__":
