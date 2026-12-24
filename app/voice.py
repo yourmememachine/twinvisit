@@ -587,6 +587,21 @@ def delete_clone_voice(clone_id: int) -> None:
             pass
 
 
+def purge_orphan_audio() -> None:
+    """Remove cached speech whose clone no longer exists."""
+    conn = db.connect()
+    try:
+        live = {r[0] for r in conn.execute("SELECT id FROM clones")}
+    finally:
+        conn.close()
+    for path in cache_dir().glob("clone*-*"):
+        head = path.name[5:].split("-", 1)[0]
+        if head.isdigit() and int(head) != 0 and int(head) not in live:
+            path.unlink(missing_ok=True)
+
+
+
+
 def request_demo_voice(text: str, lang: str = "en-US", emotion: str = "") -> dict:
     """Maya demo voice: Piper base only (clone_id 0), no sample,
     no conversion. Cached like clone audio; public demo lines."""
@@ -603,7 +618,7 @@ def warm_demo_voice() -> None:
         return
     def _warm():
         for text in ("Hello! I'm Maya, a sample clone. "
-                     "Ask me something."):
+                     "Ask me something.",):
             try:
                 request_demo_voice(text, lang="en-US")
             except Exception as exc:

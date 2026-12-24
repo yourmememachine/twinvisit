@@ -314,7 +314,9 @@ def cancel_subscription(user: dict) -> str:
     hand — simply ends). Caller checks entitlement first."""
     row = _row(user["id"])
     sub_id = row["stripe_subscription_id"] if row is not None else None
-    if sub_id and os.environ.get("STRIPE_SECRET_KEY"):
+    if sub_id:
+        if not os.environ.get("STRIPE_SECRET_KEY"):
+            raise RuntimeError("payment provider not configured")
         _stripe_post(f"/v1/subscriptions/{urllib.parse.quote(sub_id)}",
                      {"cancel_at_period_end": "true"})
         _set_plan(user["id"], status="canceling")
@@ -349,7 +351,8 @@ def verify_webhook(payload: bytes, signature_header: str,
 
 def _set_plan(user_id, plan=None, status=None, expires="keep",
               customer_id="keep", subscription_id="keep",
-              interval="keep", add_extra_seconds=0):
+              interval="keep", add_extra_seconds=0, conn=None):
+    """With conn, the caller owns the transaction."""
     sets, values = [], []
     if plan is not None:
         sets.append("plan = ?"); values.append(plan)
@@ -357,7 +360,7 @@ def _set_plan(user_id, plan=None, status=None, expires="keep",
         sets.append("plan_status = ?"); values.append(status)
     if expires != "keep":
         sets.append("plan_expires_at = ?"); values.append(expires)
-    if customer_id != "keep":
+    if customer_id not in ("keep", None):
         sets.append("stripe_customer_id = ?"); values.append(customer_id)
     if subscription_id != "keep":
         sets.append("stripe_subscription_id = ?"); values.append(subscription_id)
@@ -368,32 +371,56 @@ def _set_plan(user_id, plan=None, status=None, expires="keep",
         values.append(int(add_extra_seconds))
     if not sets:
         return
-    conn = db.connect()
+    own = conn is None
+    conn = conn or db.connect()
     try:
         conn.execute(f"UPDATE users SET {', '.join(sets)} WHERE id = ?",
                      (*values, user_id))
-        conn.commit()
+        if own:
+            conn.commit()
     finally:
-        conn.close()
+        if own:
+            conn.close()
 
 
-def _user_id_for(obj: dict):
-    meta = obj.get("metadata") or {}
-    for candidate in (meta.get("user_id"), obj.get("client_reference_id")):
+def _subscription_of(obj: dict):
+    """invoice.subscription (old API) or invoice.parent (basil+)."""
+    details = (obj.get("parent") or {}).get("subscription_details") or {}
+    return obj.get("subscription") or details.get("subscription")
+
+
+def _period_end(obj: dict):
+    """Top level (old API) or per subscription item (basil+)."""
+    ends = [obj.get("current_period_end")]
+    for item in ((obj.get("items") or {}).get("data") or []):
+        ends.append(item.get("current_period_end"))
+    for line in ((obj.get("lines") or {}).get("data") or []):
+        ends.append((line.get("period") or {}).get("end"))
+    ends = [e for e in ends if isinstance(e, int)]
+    return _stamp(max(ends)) if ends else None
+
+
+def _fallback_expiry(interval):
+    days = 372 if interval == "year" else 32
+    return (datetime.now(timezone.utc) + timedelta(days=days)).strftime(
+        "%Y-%m-%d %H:%M:%S")
+
+
+def _user_id_for(conn, obj: dict):
+    details = (obj.get("parent") or {}).get("subscription_details") or {}
+    for candidate in ((obj.get("metadata") or {}).get("user_id"),
+                      (details.get("metadata") or {}).get("user_id"),
+                      obj.get("client_reference_id")):
         try:
-            return int(candidate)
+            row = conn.execute("SELECT id FROM users WHERE id = ?",
+                               (int(candidate),)).fetchone()
+            return row["id"] if row else None
         except (TypeError, ValueError):
             pass
-    customer = obj.get("customer")
-    if customer:
-        conn = db.connect()
-        try:
-            row = conn.execute(
-                "SELECT id FROM users WHERE stripe_customer_id = ?",
-                (customer,)).fetchone()
-            return row["id"] if row else None
-        finally:
-            conn.close()
+    if obj.get("customer"):
+        row = conn.execute("SELECT id FROM users WHERE stripe_customer_id = ?",
+                           (obj["customer"],)).fetchone()
+        return row["id"] if row else None
     return None
 
 
@@ -405,71 +432,124 @@ def _stamp(epoch):
         return None
 
 
+_SUB_EVENTS = ("customer.subscription.created", "customer.subscription.updated",
+               "customer.subscription.deleted", "invoice.paid")
+
+
 def apply_webhook_event(event: dict) -> str:
-    """Apply one verified event. Idempotent by event id; unknown
-    types are recorded and ignored. Returns a short outcome."""
+    """Apply one verified event. The ledger row and the account
+    change commit together, so a crash leaves nothing recorded and
+    the provider's retry applies it. 'no-user' is not recorded."""
     event_id = str(event.get("id") or "")
     kind = str(event.get("type") or "")
     obj = (event.get("data") or {}).get("object") or {}
     conn = db.connect()
     try:
-        if event_id:
-            cur = conn.execute(
-                "INSERT OR IGNORE INTO billing_events (id, type) VALUES (?, ?)",
-                (event_id, kind))
-            conn.commit()
-            if cur.rowcount == 0:
-                return "duplicate"
+        conn.execute("BEGIN IMMEDIATE")
+        if event_id and conn.execute(
+                "SELECT 1 FROM billing_events WHERE id = ?",
+                (event_id,)).fetchone():
+            conn.rollback()
+            return "duplicate"
+        outcome = _apply(conn, kind, obj, int(event.get("created") or 0))
+        if event_id and outcome != "no-user":
+            conn.execute("INSERT INTO billing_events (id, type) VALUES (?, ?)",
+                         (event_id, kind))
+        conn.commit()
+        return outcome
     finally:
-        conn.close()
-    user_id = _user_id_for(obj)
+        conn.close()  # an exception before commit rolls back
+
+
+def _apply(conn, kind, obj, created) -> str:
+    checkout = kind in ("checkout.session.completed",
+                        "checkout.session.async_payment_succeeded")
+    if not checkout and kind not in _SUB_EVENTS:
+        return "ignored"
+    user_id = _user_id_for(conn, obj)
     if user_id is None:
-        return "no-user"
+        # A cancellation for a deleted account needs no retry.
+        return "ignored" if kind == "customer.subscription.deleted" else "no-user"
+    row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
     meta = obj.get("metadata") or {}
-    plan = meta.get("plan") if meta.get("plan") in ("plus", "legacy") else "plus"
-    interval = meta.get("interval") if meta.get("interval") in ("month", "year") else "month"
-    if kind == "checkout.session.completed":
+    current = row["plan"] if row["plan"] in ("plus", "legacy") else None
+    plan = meta.get("plan") if meta.get("plan") in ("plus", "legacy") else (current or "plus")
+    interval = meta.get("interval") if meta.get("interval") in ("month", "year") \
+        else (row["billing_interval"] or "month")
+    if checkout:
         if obj.get("payment_status") not in (None, "paid", "no_payment_required"):
             return "unpaid"
         if meta.get("plan") == "extra":
             _set_plan(user_id, customer_id=obj.get("customer"),
-                      add_extra_seconds=EXTRA_MINUTES * 60)
+                      add_extra_seconds=EXTRA_MINUTES * 60, conn=conn)
             return "extra"
-        days = 372 if interval == "year" else 32
-        expires = (datetime.now(timezone.utc) + timedelta(days=days)).strftime(
-            "%Y-%m-%d %H:%M:%S")
-        _set_plan(user_id, plan=plan, status="active", expires=expires,
+        sub_id = obj.get("subscription")
+        if sub_id and sub_id == row["stripe_ended_subscription_id"]:
+            return "stale"
+        if sub_id and sub_id == row["stripe_subscription_id"] and current:
+            return current  # the subscription event already set it
+        _set_plan(user_id, plan=plan, status="active",
+                  expires=_fallback_expiry(interval),
                   customer_id=obj.get("customer"),
-                  subscription_id=obj.get("subscription"),
-                  interval=interval)
+                  subscription_id=sub_id or "keep",
+                  interval=interval, conn=conn)
         return plan
-    if kind in ("customer.subscription.updated",
-                "customer.subscription.created"):
-        status = obj.get("status") or ""
-        if status in ("active", "trialing", "past_due"):
-            _set_plan(user_id, plan=plan,
-                      status="canceling" if obj.get("cancel_at_period_end") else "active",
-                      expires=_stamp(obj.get("current_period_end")),
-                      customer_id=obj.get("customer"),
-                      subscription_id=obj.get("id"), interval=interval)
-            return plan
-        _set_plan(user_id, plan="free", status="inactive", expires=None,
-                  interval=None)
-        return "free"
-    if kind == "customer.subscription.deleted":
-        _set_plan(user_id, plan="free", status="inactive", expires=None,
-                  subscription_id=None, interval=None)
-        return "free"
+    sub_id = _subscription_of(obj) if kind == "invoice.paid" else obj.get("id")
+    if sub_id and sub_id == row["stripe_ended_subscription_id"]:
+        return "stale"
+    same = not row["stripe_subscription_id"] or sub_id == row["stripe_subscription_id"]
     if kind == "invoice.paid":
-        expires = None
-        lines = ((obj.get("lines") or {}).get("data") or [])
-        if lines:
-            expires = _stamp(((lines[0].get("period") or {}).get("end")))
-        row = _row(user_id)
-        current = row["plan"] if row is not None and row["plan"] in ("plus", "legacy") else plan
-        _set_plan(user_id, plan=current, status="active",
-                  expires=expires or "keep",
-                  customer_id=obj.get("customer"),
-                  subscription_id=obj.get("subscription"))
-        return current
-    return "ignored"
+        if not sub_id or not same:
+            return "ignored"
+        _set_plan(user_id, plan=plan, status="active",
+                  expires=_period_end(obj) or _fallback_expiry(interval),
+                  customer_id=obj.get("customer"), subscription_id=sub_id,
+                  conn=conn)
+        return plan
+    if same and created and created < row["stripe_event_at"]:
+        return "stale"
+    live = (kind != "customer.subscription.deleted"
+            and obj.get("status") in ("active", "trialing", "past_due"))
+    if live:
+        _set_plan(user_id, plan=plan,
+                  status="canceling" if obj.get("cancel_at_period_end") else "active",
+                  expires=_period_end(obj) or _fallback_expiry(interval),
+                  customer_id=obj.get("customer"), subscription_id=sub_id,
+                  interval=interval, conn=conn)
+    else:
+        if not same or obj.get("status") == "incomplete":
+            return "ignored"  # another subscription's end
+        _set_plan(user_id, plan="free", status="inactive", expires=None,
+                  subscription_id=None, interval=None, conn=conn)
+        conn.execute("UPDATE users SET stripe_ended_subscription_id = ? "
+                     "WHERE id = ?", (sub_id, user_id))
+    conn.execute("UPDATE users SET stripe_event_at = ? WHERE id = ?",
+                 (created, user_id))
+    return plan if live else "free"
+
+
+def has_subscription(user: dict) -> bool:
+    row = _row(user["id"])
+    return bool(row is not None and row["stripe_subscription_id"])
+
+
+def end_subscription_now(user: dict) -> None:
+    """Before account deletion. Raises RuntimeError if the provider
+    cannot confirm: never delete an account that will keep billing."""
+    row = _row(user["id"])
+    sub_id = row["stripe_subscription_id"] if row is not None else None
+    if not sub_id:
+        return
+    key = os.environ.get("STRIPE_SECRET_KEY", "")
+    if not key:
+        raise RuntimeError("payment provider not configured")
+    req = urllib.request.Request(
+        "https://api.stripe.com/v1/subscriptions/" + urllib.parse.quote(sub_id),
+        method="DELETE", headers={"Authorization": "Bearer " + key})
+    try:
+        urllib.request.urlopen(req, timeout=20).close()
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            raise RuntimeError("cancel failed") from exc
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise RuntimeError("cancel failed") from exc

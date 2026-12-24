@@ -637,7 +637,7 @@ def answer(clone_name: str, memories: list[str], question: str,
             if out:
                 if reply_language and reply_language != "en-US":
                     from . import languages as _langs
-                    if _langs.detect(out) == "en-US":
+                    if _langs.looks_english(out):
                         # Brain answered English to a non-English
                         # turn: never ship that; caller falls back
                         # in the right language instead.

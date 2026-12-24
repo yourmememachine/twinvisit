@@ -10,7 +10,7 @@ Home on the web (not yet purchased): twinvisit.com — see DEPLOY.md.
 
 - **Accounts** — local sign-up / sign-in for adults (registration
   requires an 18+ confirmation). Sign-up is two steps: the form
-  creates a pending registration and emails a 6-digit code, and the
+  creates a pending registration and emails a 5-digit code, and the
   account — and its first session — only exists once that code is
   typed back in. A forgotten password is reset the same way: an
   emailed code plus a new password, and a successful reset signs
@@ -296,7 +296,7 @@ Home on the web (not yet purchased): twinvisit.com — see DEPLOY.md.
   so failed attempts also feed a cross-source counter per
   account (25 failures per hour across all sources). Past it, a
   correct password no longer issues a session directly: the
-  owner must type a 6-digit code emailed to the account address
+  owner must type a 5-digit code emailed to the account address
   (the sign-in step-up, `POST /api/auth/login/verify`). It is a
   challenge the owner can always pass — not a lockout an
   attacker can aim at them — and completing it clears the
@@ -372,7 +372,7 @@ Home on the web (not yet purchased): twinvisit.com — see DEPLOY.md.
   deleted data does not linger in the database file or its log, as
   far as SQLite allows.
 - **One-time codes (sign-up verification and password reset).**
-  Both flows use 6-digit codes with the same rules: only a keyed
+  Both flows use 5-digit codes with the same rules: only a keyed
   hash of the code is stored — HMAC-SHA256 under a server-side
   secret, tied to its request row, so a read of the database alone
   cannot be brute-forced back into a code — a code

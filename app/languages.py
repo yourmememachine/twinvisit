@@ -65,12 +65,12 @@ _LATIN_HINTS = {
     "es-ES": "hola gracias qué cómo estás quiero dónde cuándo por favor buenos días".split(),
     "fr-FR": "bonjour merci comment allez vous je tu où quand s'il vous plaît".split(),
     "de-DE": "hallo danke wie geht es ich und wo wann bitte guten".split(),
-    "it-IT": "ciao grazie come stai io dove quando per favore buongiorno".split(),
+    "it-IT": "ciao grazie stai io dove quando per favore buongiorno".split(),
     "pt-PT": "olá obrigado como você onde quando por favor bom dia".split(),
     "nl-NL": "hallo dank je hoe gaat het ik waar wanneer alsjeblieft".split(),
-    "tr-TR": "merhaba teşekkür nasılsın ben nerede ne zaman lütfen".split(),
+    "tr-TR": "merhaba teşekkür nasılsın nerede ne zaman lütfen".split(),
     "id-ID": "halo terima kasih apa kabar saya di mana kapan tolong".split(),
-    "hi-IN": "namaste namaskar kaise kaisa kaisi ho hai hain aap tum mera meri mujhe kya kahan kab kyun kaun dhanyavaad shukriya hindi mein baat karo aaj kal abhi nahi haan accha theek batao bolo suno naam ghar khana paani dost bhai behen maa papa".split(),
+    "hi-IN": "namaste namaskar kaise kaisa kaisi hai hain aap tum mera meri mujhe kya kahan kab kyun kaun dhanyavaad shukriya hindi mein baat karo aaj kal abhi nahi haan accha theek batao bolo suno naam ghar khana paani dost bhai behen maa papa".split(),
     "te-IN": "namaskaram namaste ela elaga etla unnaru unnavu unnava vunnav vunnava vunnaru meeru nuvvu nenu naaku naa nee enti evaru ekkada eppudu enduku dhanyavaadaalu dhanyavaadalu telugu matladu matladandi cheppu cheppandi bagunnanu bagunnava bagunnara ivvala repu ippudu kaadu avunu peru illu intiki amma nanna akka chelli tammudu snehitudu annam neellu".split(),
 }
 
@@ -85,6 +85,8 @@ def detect(text):
         if n > best_n:
             best, best_n = code, n
     if best and best_n >= 2:
+        if best == "ur-PK" and not _re.search("[\u0679\u0688\u0691\u06BA\u06BE\u06C1\u06D2]", text):
+            return "ar-SA"  # no Urdu-only letter
         return best
     words = set(_re.findall(r"[^\W\d_]+", text.lower(), flags=_re.UNICODE))
     best, best_n = None, 0
@@ -138,3 +140,12 @@ def resolve(text, spoken_language=None, clone_language=None):
         if is_allowed(cand) and cand != DEFAULT_LANGUAGE:
             return cand
     return detected
+
+
+_ENGLISH = frozenset("the and is are you i it of to that this what with for have "
+                     "your my me we not can how be am was do in on".split())
+
+
+def looks_english(text) -> bool:
+    words = _re.findall(r"[^\W\d_]+", (text or "").lower())
+    return bool(words) and sum(w in _ENGLISH for w in words) / len(words) >= 0.2

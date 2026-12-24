@@ -183,7 +183,7 @@ $59.99 yearly Plus nets roughly $58.55 before tax handling.
 ## Email delivery for account codes
 
 Sign-up verification and password reset both work by emailing a
-6-digit code. The mailer (`app/mailer.py`) has three modes, chosen
+5-digit code. The mailer (`app/mailer.py`) has three modes, chosen
 by environment — no paid email service and no third-party account
 is involved either way:
 

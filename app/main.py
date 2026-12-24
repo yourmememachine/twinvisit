@@ -43,7 +43,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
-from . import asr, auth, billing, brain, db, facebank, voice, languages, mailer, otp, passwords, phrases, ratelimit, segments
+from . import asr, auth, billing, brain, db, facebank, voice, languages, mailer, otp, passwords, phrases, ratelimit, segments, watermark, prefetch
 
 MAX_VOICE_SAMPLE_BYTES = 5 * 1024 * 1024  # 5 MB cap per sample, enforced while streaming
 
@@ -384,6 +384,8 @@ async def _lifespan(_app):
     # Retry any folder removals owed by deletions that could not
     # finish them (see _attempt_file_cleanups).
     _attempt_file_cleanups()
+    voice.purge_orphan_audio()  # also clears audio older deletes left
+    _purge_demo_memory()
     yield
 
 
@@ -2375,6 +2377,10 @@ def delete_account(
     # announce itself as done.
     email = user["email"]
     folder = db.data_dir() / "uploads" / f"user_{user['id']}"
+    try:
+        billing.end_subscription_now(user)
+    except RuntimeError:
+        raise HTTPException(status_code=502, detail="We could not cancel your subscription, so nothing was deleted. Please try again.")
     # The deletion itself runs under one lock, with the
     # account's existence re-checked inside it: two deletion
     # requests for the same account can both pass the password
@@ -2547,6 +2553,7 @@ def delete_account(
         # truncate the WAL so the deleted account's pages do not linger
         # in the write-ahead log either.
         db.checkpoint()
+    voice.purge_orphan_audio()
     # The deletion has committed, so the notice can go out now —
     # to the address captured before the account row went. It is
     # best-effort: a failed notice never undoes a deletion the
@@ -2698,7 +2705,6 @@ def delete_clone(
     user: dict = Depends(auth.current_user),
 ):
     _own_clone(clone_id, user)
-    voice.delete_clone_voice(clone_id)
     # Deleting a clone destroys its sample, memories and rooms:
     # same password step-up as account deletion.
     _require_account_password(user, body.password if body else "")
@@ -2759,6 +2765,7 @@ def delete_clone(
     finally:
         conn.close()
     db.checkpoint()  # keep deleted clone/talk pages out of the WAL
+    voice.delete_clone_voice(clone_id)
     _attempt_file_cleanups()
     return {"ok": True}
 
@@ -3100,6 +3107,15 @@ async def upload_clone_video(
                 status_code=422,
                 detail="That recording is not recognisable video. Next: tap Record my face again in Safari on Wi-Fi.")
         suffix, _media = sniffed
+        if watermark.enabled():
+            marked = folder / f".marked-{secrets.token_hex(6)}.tmp"
+            try:
+                if not await run_in_threadpool(watermark.burn, tmp, marked):
+                    raise HTTPException(status_code=422, detail="We could not watermark that recording, so it was not saved. Please record again.")
+                os.replace(marked, tmp)
+            finally:
+                marked.unlink(missing_ok=True)
+            suffix = ".mp4"
         target = folder / f"video{suffix}"
         os.replace(tmp, target)
         renamed = True
@@ -3130,7 +3146,7 @@ async def upload_clone_video(
                 windows = parsed
         except ValueError:
             windows = None
-        ensure_face_bank(target, folder, windows)
+        ensure_face_bank(target, folder, windows, force=True)
         return _clone_dict(row)
     finally:
         if not renamed:
@@ -3230,19 +3246,24 @@ def voice_audio(clone_id: int, key: str,
 
 _FACEBANK_INFLIGHT: set[str] = set()
 _FACEBANK_LOCK = threading.Lock()
+_FACEBANK_AGAIN: dict = {}
 
 
-def ensure_face_bank(video, folder, windows=None) -> bool:
+def ensure_face_bank(video, folder, windows=None, force=False) -> bool:
     """Build the face bank in one deduped background thread.
     Returns True if a build is running/started, False if the
     bank already exists or there is no video to cut from."""
-    if facebank.has_bank(folder):
+    if force:
+        shutil.rmtree(facebank.bank_dir(folder), ignore_errors=True)
+    elif facebank.has_bank(folder):
         return False
     if not video or not Path(video).exists():
         return False
     key = str(folder)
     with _FACEBANK_LOCK:
         if key in _FACEBANK_INFLIGHT:
+            if force:
+                _FACEBANK_AGAIN[key] = (video, windows)
             return True
         _FACEBANK_INFLIGHT.add(key)
 
@@ -3255,12 +3276,15 @@ def ensure_face_bank(video, folder, windows=None) -> bool:
         finally:
             with _FACEBANK_LOCK:
                 _FACEBANK_INFLIGHT.discard(key)
+                again = _FACEBANK_AGAIN.pop(key, None)
+            if again:  # re-recorded while building
+                ensure_face_bank(again[0], folder, again[1], force=True)
 
     threading.Thread(target=_build, daemon=True).start()
     return True
 
 
-SHELL_VERSION = 65
+SHELL_VERSION = 66
 
 
 @app.get("/api/build")
@@ -3351,6 +3375,18 @@ class DemoMemoryBody(BaseModel):
     fact: str = Field(default="", max_length=300)
     summary: str = Field(default="", max_length=2000)
     visit: bool = False
+
+
+def _purge_demo_memory() -> None:
+    """Drop stored transcripts and guest rows idle for 90 days."""
+    conn = db.connect()
+    try:
+        conn.execute("UPDATE demo_memory SET summary = '' WHERE summary != ''")
+        conn.execute("DELETE FROM demo_memory WHERE owner_key LIKE 'guest:%' "
+                     "AND updated_at < datetime('now', '-90 days')")
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def _demo_memory_key(request: Request) -> str:
@@ -3446,7 +3482,7 @@ def demo_memory_save(body: DemoMemoryBody, request: Request):
             " visits = excluded.visits, updated_at = datetime('now')",
             (key, body.name.strip() or cur["name"], lang,
              _json.dumps(facts),
-             body.summary.strip()[-2000:] or cur["summary"],
+             "",  # transcripts are not stored for the demo
              cur["visits"] + (1 if body.visit else 0)))
         conn.commit()
     finally:
@@ -3592,6 +3628,8 @@ def demo_chat(body: DemoChatBody, request: Request):
             "नमस्ते", "hola", "నమస్కారం", "bonjour", "你好"))
         if lang0 in _DEMO_WHO and (who or greet):
             answer = _DEMO_WHO[lang0]
+    if answer and base != "en" and languages.looks_english(answer):
+        answer = None  # never an English canned line in another voice
     source = "instant" if answer else "fallback"
     history = []
     for turn in (body.history or [])[-12:]:
@@ -3626,20 +3664,12 @@ def demo_chat(body: DemoChatBody, request: Request):
         answer = _DEMO_FALLBACK.get(lang.split("-")[0],
                                      _DEMO_FALLBACK["en"])
         source = "fallback"
-    if answer:
-        # Start Maya's first sentence now, in the background: by
-        # the time the page asks for voice it is ready or nearly,
-        # instead of generation starting after the text arrives.
-        import re as _re
-        import threading as _th
-        first = _re.split(r"(?<=[.!?])\s+", answer.strip())[0][:300]
-        if len(first) > 70:  # clause streaming, matches frontend
-            m = _re.match(r"^(.{25,}?[,;:])\s+(.+)$", first)
-            if m:
-                first = m.group(1)
-        _th.Thread(target=lambda: voice.request_demo_voice(
-            first, lang=reply_language),
-            daemon=True).start()
+    if answer:  # start the first clause now, under the page's cache key
+        first = prefetch.first_clause(answer)
+        emotion = prefetch.emotion_for(first)
+        threading.Thread(target=voice.request_demo_voice, args=(first,),
+                         kwargs={"lang": reply_language, "emotion": emotion},
+                         daemon=True).start()
     return {"answer": answer, "language": reply_language,
             "source": source, "brain_configured": brain.configured(),
             "guest": _demo_user(request) is None,
@@ -7320,6 +7350,8 @@ def billing_checkout(body: CheckoutBody, request: Request,
         raise HTTPException(
             status_code=409,
             detail=f"You already have {billing.PLANS[plan]['name']}.")
+    if plan != "extra" and billing.has_subscription(user):
+        raise HTTPException(status_code=409, detail="You already have a subscription. Cancel it before choosing another plan.")
     if not os.environ.get("STRIPE_SECRET_KEY") or not billing.price_id(plan, interval):
         # Honest until the owner connects payment keys for this
         # plan: no fake charge, no pretend upgrade.
@@ -7363,7 +7395,11 @@ async def billing_webhook(request: Request):
         event = json.loads(payload.decode())
     except (ValueError, UnicodeDecodeError):
         raise HTTPException(status_code=400, detail="Invalid event.")
-    return {"ok": True, "outcome": billing.apply_webhook_event(event)}
+    outcome = billing.apply_webhook_event(event)
+    if outcome == "no-user":
+        # Non-2xx so the provider retries (events can arrive early).
+        raise HTTPException(status_code=503, detail="Account not linked yet.")
+    return {"ok": True, "outcome": outcome}
 
 
 # ---------- frontend ----------

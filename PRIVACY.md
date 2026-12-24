@@ -226,7 +226,7 @@ would run.
 ## Account codes (sign-up and password reset)
 
 Creating an account is a two-step process: after the sign-up form,
-the app emails a 6-digit code, and the account only exists once
+the app emails a 5-digit code, and the account only exists once
 that code is typed back in. A forgotten password is reset the same
 way: ask for a code, then type the code together with a new
 password.
@@ -264,3 +264,10 @@ with the clone's saved memories, so personal answers stay
 grounded — is sent to that provider to form the reply, and
 headlines are read from public BBC/CBC RSS feeds. No key means
 none of that happens. Voice samples are never sent.
+
+## Maya demo
+
+The demo stores the name, language and facts you share, against your
+account or a random device id, until you tap Forget me (guest entries
+are removed after 90 idle days). Your question, recent turns and those
+details may be sent to an AI provider to write the reply.

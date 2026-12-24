@@ -136,7 +136,7 @@ def current_user(authorization: str = Header(default="")) -> dict:
             "JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?",
             (_hash_token(token),),
         ).fetchone()
-        if row is not None and row["expires_at"] is not None:
+        if row is not None:
             try:
                 expires = datetime.strptime(
                     row["expires_at"], "%Y-%m-%d %H:%M:%S").replace(

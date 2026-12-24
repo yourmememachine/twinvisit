@@ -36,7 +36,7 @@ def test_face_bank_reliably_used():
     assert "Promise.all" in JS  # parallel frame load
     assert "function drawStillTwin(ctx, w, h, level)" in JS
     assert "drawStillTwin(ctx, bw, bh, lvl)" in JS  # bank without video frames
-    assert "def ensure_face_bank(video, folder, windows=None)" in MAIN
+    assert "def ensure_face_bank(video, folder, windows=None, force=False)" in MAIN
     assert "_FACEBANK_INFLIGHT" in MAIN  # one deduped build thread
 
 def test_prime_and_speak_with_clone_no_regression():
@@ -58,5 +58,5 @@ def test_load_smoke_script():
     assert "ThreadPoolExecutor" in script and "p95" in script
 
 def test_shell_v60():
-    assert "SHELL_VERSION = 65" in MAIN and "SHELL_VERSION = 65" in JS
-    assert "twinvisit-shell-v65" in (ROOT / "static" / "sw.js").read_text()
+    assert "SHELL_VERSION = 66" in MAIN and "SHELL_VERSION = 66" in JS
+    assert "twinvisit-shell-v66" in (ROOT / "static" / "sw.js").read_text()

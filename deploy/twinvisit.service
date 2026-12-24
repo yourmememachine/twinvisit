@@ -7,6 +7,7 @@ StartLimitIntervalSec=0
 
 [Service]
 User=twinvisit
+UMask=0077
 WorkingDirectory=/opt/twinvisit
 # Secrets and TWINVISIT_* settings, chmod 600
 EnvironmentFile=/etc/twinvisit.env

@@ -115,7 +115,7 @@ def test_answer_voice_language_follows_asked(client, monkeypatch):
     monkeypatch.setattr(brain, "configured", lambda: True)
     monkeypatch.setattr(
         voice, "request_demo_voice",
-        lambda text, lang="en-US": voiced.append(lang))
+        lambda text, lang="en-US", **kw: voiced.append(lang))
     h = {"X-Demo-Token": "lang-token-1234567890"}
     answers = []
     for code, q in LANG_CASES:
@@ -143,8 +143,8 @@ def test_mic_language_follows_reply_in_shell():
     assert "spoken_language: lang" in js
     assert "demoMemory.language = answerLang" in js
     assert "history: demoHistory.slice(-12)" in js
-    assert "SHELL_VERSION = 65" in js
-    assert "twinvisit-shell-v65" in (ROOT / "static/sw.js").read_text()
+    assert "SHELL_VERSION = 66" in js
+    assert "twinvisit-shell-v66" in (ROOT / "static/sw.js").read_text()
 
 
 def test_composer_clears_after_send_all_layouts():

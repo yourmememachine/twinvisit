@@ -58,6 +58,7 @@ def make_backup(data_dir, target_dir) -> Path:
 
 
 def main(argv) -> int:
+    os.umask(0o077)  # backups hold the whole account database
     if len(argv) < 2:
         print(__doc__)
         return 2

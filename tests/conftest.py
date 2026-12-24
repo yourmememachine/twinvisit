@@ -6,6 +6,8 @@ other behaviour with several clones/connections/memories, so the
 test environment raises the free caps; tests/test_billing.py sets
 the production values explicitly and pins the defaults.
 """
+import os
+os.environ.setdefault("TWINVISIT_SERVER_WATERMARK", "0")  # fake video bytes in tests
 import pytest
 
 

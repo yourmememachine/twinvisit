@@ -2379,7 +2379,16 @@ function setDiag(msg) {
 }
 let audioUnlocked = false; // element really played inside a tap
 let audioUnlocking = false; // silent-clip play() already in flight
+let micCtx = null; // one context, resumed inside taps
+function micContext() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return null;
+  if (!micCtx || micCtx.state === "closed") micCtx = new Ctx();
+  if (micCtx.state !== "running") micCtx.resume().catch(() => {});
+  return micCtx;
+}
 function primeSpeech() {
+  try { micContext(); } catch (e) { /* tap-to-stop still works */ }
   if (!voiceOn) return false;
   /* Plain media-element playback is the iOS route: it uses media
      volume and ignores the silent switch. No WebAudio routing —
@@ -2427,6 +2436,9 @@ window.addEventListener("pageshow", () => { speechPrimed = false; audioUnlocked 
    Capture phase runs inside the gesture; primeSpeech() is a
    no-op once unlocked. */
 document.addEventListener("pointerdown", () => primeSpeech(), true);
+/* A touch pointerdown is not a user activation; these are. */
+for (const type of ["pointerup", "touchend", "click", "keydown"])
+  document.addEventListener(type, () => primeSpeech(), true);
 /* Mouth pulse: one pending removal timer per figure, ever. Word
    boundaries can arrive faster than the 110ms pulse; without this
    each boundary stacked its own timeout and an early one cut a
@@ -3952,10 +3964,10 @@ async function listenByRecording(opts) {
   const sentinel = { asrFallback: true };
   st.recognition = sentinel;
   let stream = null, rec = null, chunks = [], done = false;
-  let maxTimer = null, silenceTimer = null, audioCtx = null;
+  let maxTimer = null, silenceTimer = null, source = null;
   const cleanup = () => {
     clearTimeout(maxTimer); clearTimeout(silenceTimer);
-    if (audioCtx) { try { audioCtx.close(); } catch (e) {} audioCtx = null; }
+    if (source) { try { source.disconnect(); } catch (e) {} source = null; }
     stopStreamTracks(stream); stream = null;
     if (st.recognition === sentinel) st.recognition = null;
     opts.button.textContent = "🎤";
@@ -4000,7 +4012,11 @@ async function listenByRecording(opts) {
       opts.onText(text);
       const detected = out.language
         ? ({ te: "te-IN", hi: "hi-IN", es: "es-ES", fr: "fr-FR",
-             zh: "zh-CN", en: "en-US" }[out.language] || opts.lang)
+             zh: "zh-CN", en: "en-US", ta: "ta-IN", pa: "pa-IN", ur: "ur-PK",
+             mr: "mr-IN", gu: "gu-IN", kn: "kn-IN", ml: "ml-IN", bn: "bn-IN",
+             de: "de-DE", it: "it-IT", pt: "pt-PT", nl: "nl-NL", pl: "pl-PL",
+             tr: "tr-TR", id: "id-ID", ar: "ar-SA", ru: "ru-RU", ja: "ja-JP",
+             ko: "ko-KR" }[out.language] || opts.lang)
         : opts.lang;
       opts.onSend(text, detected);
     } catch (e) {
@@ -4012,9 +4028,10 @@ async function listenByRecording(opts) {
   maxTimer = setTimeout(() => st.finishListening(), 15000);
   // Stop on silence after speech, so nobody must tap again.
   try {
-    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    const analyser = audioCtx.createAnalyser();
-    audioCtx.createMediaStreamSource(stream).connect(analyser);
+    const ctx = micContext();
+    const analyser = ctx.createAnalyser();
+    source = ctx.createMediaStreamSource(stream);
+    source.connect(analyser);
     const data = new Uint8Array(analyser.fftSize);
     let spoke = false, quietSince = 0;
     const started = Date.now();
@@ -4315,7 +4332,10 @@ function demoToken() {
       localStorage.setItem("twinvisit-demo-token", t);
     }
     return t;
-  } catch (e) { return "guest-device-token-0001"; }
+  } catch (e) { // no storage: random per page, never shared
+    return (demoToken.memory = demoToken.memory ||
+      "mem-" + Date.now() + "-" + Math.random().toString(36).slice(2, 14));
+  }
 }
 function demoMemoryHeaders() {
   const h = { "Content-Type": "application/json", "X-Demo-Token": demoToken() };
@@ -4341,7 +4361,7 @@ async function saveDemoMemory(patch) {
 }
 function learnFromDemoText(text, lang) {
   const patch = { language: lang || "en-US",
-    summary: ((demoMemory.summary || "") + " Visitor: " + text).slice(-2000) };
+ };
   const name = text.match(/my name is ([A-Za-z][A-Za-z'-]{0,30}(?: [A-Za-z][A-Za-z'-]{0,30})?)(?: and |,|\.|$)/i);
   if (name) patch.name = name[1].trim().replace(/[.!?]+$/, "");
   if (/\b(i like|i love|i live|i work|i am from|i'm from|my favourite|my favorite|my job|my family|i have a|i have an)\b/i.test(text)) {
@@ -6280,7 +6300,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 65;
+const SHELL_VERSION = 66;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

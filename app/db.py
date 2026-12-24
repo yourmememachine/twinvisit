@@ -345,6 +345,8 @@ _MIGRATIONS = {
         "billing_exempt": "INTEGER NOT NULL DEFAULT 0",
         "billing_interval": "TEXT",
         "extra_talk_seconds": "INTEGER NOT NULL DEFAULT 0",
+        "stripe_event_at": "INTEGER NOT NULL DEFAULT 0",
+        "stripe_ended_subscription_id": "TEXT",
     },
     "sessions": {"expires_at": "TEXT"},
     # Talk lines gained a language (BCP-47 code from
@@ -382,7 +384,9 @@ _MIGRATIONS = {
 
 def data_dir() -> Path:
     root = Path(os.environ.get("TWINVISIT_DATA_DIR", "data"))
-    root.mkdir(parents=True, exist_ok=True)
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if root.stat().st_mode & 0o077:
+        os.chmod(root, 0o700)
     return root
 
 
@@ -391,7 +395,15 @@ def db_path() -> Path:
 
 
 def connect() -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path(), timeout=30)
+    path = db_path()
+    # Owner-only, without open/close on an existing file: on Linux
+    # closing any fd drops this process's SQLite locks on it.
+    try:
+        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    except FileExistsError:
+        if path.stat().st_mode & 0o077:
+            os.chmod(path, 0o600)
+    conn = sqlite3.connect(path, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")

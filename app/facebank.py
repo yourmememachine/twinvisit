@@ -22,6 +22,8 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -96,14 +98,35 @@ def _gray_features(video: Path, fps: int = 4) -> np.ndarray:
     return raw[: n * 64 * 64].reshape(n, 64, 64).astype(np.float32)
 
 
+_SLOTS = threading.Semaphore(1)  # one ffmpeg build at a time
+
+
 def build_bank(video: Path, clone_folder: Path,
                windows: dict | None = None) -> dict | None:
-    """Build (or rebuild) the bank. Returns manifest or None if the
-    video is too short / too dark to yield honest frames."""
-    video = Path(video)
+    """Build in a private staging folder, then swap it into place."""
+    video, clone_folder = Path(video), Path(clone_folder)
     if not video.exists() or shutil.which("ffmpeg") is None:
         return None
+    clone_folder.mkdir(parents=True, exist_ok=True)
+    with _SLOTS:
+        stage = Path(tempfile.mkdtemp(prefix=".bank-", dir=clone_folder))
+        try:
+            manifest = _build(video, stage, windows)
+            if manifest is None:
+                return None
+            shutil.rmtree(bank_dir(clone_folder), ignore_errors=True)
+            stage.rename(bank_dir(clone_folder))  # fails if clone deleted
+            return manifest
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
+
+
+def _build(video: Path, out: Path, windows: dict | None) -> dict | None:
+    """Build (or rebuild) the bank. Returns manifest or None if the
+    video is too short / too dark to yield honest frames."""
     duration = _probe_duration(video)
+    if not duration:  # MediaRecorder WebM has no duration header
+        duration = len(_gray_features(video)) / 4.0
     if duration < 6:
         return None
     win = dict(DEFAULT_WINDOWS)
@@ -125,10 +148,7 @@ def build_bank(video: Path, clone_folder: Path,
             "blink": (0.0, duration),
         }
 
-    out = bank_dir(clone_folder)
     work = out / ".work"
-    if work.exists():
-        shutil.rmtree(work)
     try:
         cands = _candidates(video, work)
         gray = _gray_features(video)
@@ -206,9 +226,6 @@ def build_bank(video: Path, clone_folder: Path,
     chosen = [chosen[i] for i in order]
     openness = [round(openness[i], 3) for i in order]
 
-    out.mkdir(parents=True, exist_ok=True)
-    for old in out.glob("*.jpg"):
-        old.unlink()
     frames = {}
     for name, idx in picked.items():
         shutil.copyfile(cands[idx], out / f"{name}.jpg")
