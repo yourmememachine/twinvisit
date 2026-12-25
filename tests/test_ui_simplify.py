@@ -45,6 +45,10 @@ def test_create_needs_recording_and_explicit_confirmation():
     # the "this recording is me" box is ticked.
     assert '["consent-confirm","consent-ack-circle","consent-ack-watermark"]' in JS
     assert "ready: !!(state.draft && state.sampleBlob && !ticks.length)" in JS
+    missing = JS.split("function createMissing")[1].split("\n}")[0]
+    assert "state.sampleBlob" in missing and ".checked" in missing
+    click = JS.split('$("create-finish").addEventListener("click"')[1][:900]
+    assert "createMissing()" in click and "return" in click
     assert "This recording is me, and this clone is mine." in HTML
 
 

@@ -4494,6 +4494,7 @@ async function fetchDemoSentence(sentence, lang) {
     if (!res.ok) return null;
     const job = await res.json();
     noteVoiceProvider(job.provider);
+    if (job.reason === "language") demoState.noVoice = true;
     if (job.status === "unavailable" || job.status === "failed") return null;
     const deadline = Date.now() + 30000; // cold voice worker >12s: never give up early
     while (Date.now() < deadline) {
@@ -4510,6 +4511,8 @@ async function demoSpeakReply(answer, startedAt, lang) {
   lastReply.demo = answer;
   setEmotion("demo", ["sad", "concerned"].includes(userEmotion.demo) ? userEmotion.demo : (emotionFor(answer) !== "neutral" ? emotionFor(answer) : userEmotion.demo));
   const token = ++demoState.speakToken;
+  demoState.noVoice = false;
+  $("demo-status").classList.remove("reading-reply");
   // Instant: no artificial pause and no Maya captions;
   // first clause is fetched/played first below.
   if (token !== demoState.speakToken) return;
@@ -4531,6 +4534,16 @@ async function demoSpeakReply(answer, startedAt, lang) {
     // No filler audio (owner order).
     try { bytes = current ? await current : null; } catch (e) { bytes = null; }
     if (token !== demoState.speakToken) return;
+    if (demoState.noVoice) {
+      // No Maya voice for this language: her words, on screen.
+      sentences.slice(i + 1).forEach((rest) => demoBubble(rest, false));
+      setDemoMode("idle");
+      $("demo-status").classList.add("reading-reply");
+      $("demo-status").textContent = answer;
+      await chatSleep(Math.min(12000, 2000 + answer.length * 60)); // reading time
+      if (token === demoState.speakToken) scheduleRelisten("demo");
+      return;
+    }
     if (bytes && voiceOn) {
       hideHearButton("demo");
       setDemoMode("speaking");
@@ -6309,7 +6322,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 68;
+const SHELL_VERSION = 69;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

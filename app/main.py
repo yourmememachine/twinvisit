@@ -19,6 +19,7 @@ Storage-minimal by design:
   code is only ever stored as a hash and only ever sent by email;
   it never appears in an API response.
 """
+import asyncio
 import hashlib
 import ipaddress
 import json
@@ -43,7 +44,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
-from . import asr, auth, billing, brain, db, facebank, voice, languages, mailer, otp, passwords, phrases, ratelimit, segments, watermark, prefetch, consent
+from . import asr, auth, billing, brain, db, facebank, voice, languages, mailer, otp, passwords, phrases, ratelimit, segments, watermark, prefetch, consent, audio_mark
+from . import routes_billing as billing_routes
+from .demo_replies import _DEMO_FALLBACK, _DEMO_WHO
 
 MAX_VOICE_SAMPLE_BYTES = 5 * 1024 * 1024  # 5 MB cap per sample, enforced while streaming
 
@@ -386,6 +389,9 @@ async def _lifespan(_app):
     _attempt_file_cleanups()
     voice.purge_orphan_audio()  # also clears audio older deletes left
     _purge_demo_memory()
+    consent.mode()  # a typo stops startup here
+    if audio_mark.enabled() and not audio_mark.self_test():
+        logging.getLogger("twinvisit").error("audio watermark self-test FAILED: cloned voices will be refused")
     mailer.purge_expired_codes()
     yield
 
@@ -2775,6 +2781,25 @@ def delete_clone(
     return {"ok": True}
 
 
+CONSENT_WAIT_SECONDS = 30
+
+
+def _record_phrase_check(clone: dict, user_id: int, data: bytes) -> None:
+    """Record mode: recognise after the response, then fill in the
+    'pending' result on that activation's ledger row."""
+    status, score = consent.check(data, clone["consent_phrase"])
+    conn = db.connect()
+    try:
+        conn.execute(
+            "UPDATE consent_events SET phrase_check = ?, phrase_score = ? "
+            "WHERE clone_id = ? AND user_id = ? AND sample_sha256 = ? "
+            "AND phrase_check = 'pending'",
+            (status, score, clone["id"], user_id, hashlib.sha256(data).hexdigest()))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def _store_voice_sample(clone: dict, user: dict, client_key: str, data: bytes, suffix: str, language: str = languages.DEFAULT_LANGUAGE, proof: tuple = ("unchecked", None)):
     """The locked half of a voice-sample upload: quota check,
     atomic file write and the database update, under one lock so
@@ -2916,6 +2941,7 @@ async def upload_voice_sample(
     recorded_in_browser: bool = Form(False),
     language: str = Form(languages.DEFAULT_LANGUAGE),
     user: dict = Depends(auth.current_user),
+    background: BackgroundTasks = None,
 ):
     """Save the consent-phrase voice sample for a clone.
 
@@ -2972,13 +2998,20 @@ async def upload_voice_sample(
     suffix, _media = sniffed
     if len(data) > MAX_VOICE_SAMPLE_BYTES:
         raise HTTPException(status_code=413, detail="Voice sample is too large (5 MB max). Next: record a shorter take, then tap Create again.")
-    proof = ("unchecked", None)
-    if consent.mode() != "off":
-        proof = await run_in_threadpool(consent.check, data, clone["consent_phrase"])
-    if consent.mode() == "enforce" and proof[0] != "matched":
+    policy = consent.mode()
+    proof = ("pending" if policy == "record" else "unchecked", None)
+    if policy == "enforce":
+        # Bounded wait: a stuck recognizer must not hang the upload.
+        work = asyncio.get_running_loop().run_in_executor(
+            None, consent.check, bytes(data), clone["consent_phrase"])
+        try:
+            proof = await asyncio.wait_for(work, CONSENT_WAIT_SECONDS)
+        except asyncio.TimeoutError:
+            proof = ("unchecked", None)
         if proof[0] == "unchecked":
             raise HTTPException(status_code=503, detail="We cannot check your consent recording right now. Please try again shortly.")
-        raise HTTPException(status_code=422, detail="We did not hear your consent phrase. Record again and read the phrase aloud.")
+        if proof[0] != "matched":
+            raise HTTPException(status_code=422, detail="We did not hear your consent phrase. Record again and read the phrase aloud.")
     voiced = await run_in_threadpool(_sample_voiced_ratio, bytes(data))
     if voiced is not None and voiced < 0.15:
         raise HTTPException(
@@ -2999,6 +3032,8 @@ async def upload_voice_sample(
     # already sent the notice.
     row, first_activation = await run_in_threadpool(
         _store_voice_sample, clone, user, _client_key(request), bytes(data), suffix, language, proof)
+    if policy == "record" and background is not None:
+        background.add_task(_record_phrase_check, clone, user["id"], bytes(data))
     if first_activation:
         # The moment a clone first goes live is worth an email:
         # it is the point the owner's twin starts answering their
@@ -3298,7 +3333,7 @@ def ensure_face_bank(video, folder, windows=None, force=False) -> bool:
     return True
 
 
-SHELL_VERSION = 68
+SHELL_VERSION = 69
 
 
 @app.get("/api/build")
@@ -3523,57 +3558,8 @@ class DemoChatBody(BaseModel):
     history: list[dict] = Field(default_factory=list, max_length=24)
 
 
-_DEMO_WHO = {
-    "hi": "नमस्ते! मैं माया हूँ, TwinVisit की डेमो क्लोन। मुझसे कुछ भी पूछिए — समाचार, कीमत, या कोई भी सवाल, किसी भी भाषा में।",
-    "es": "¡Hola! Soy Maya, la clon de demostración de TwinVisit. Pregúntame lo que quieras — noticias, precios o cualquier pregunta, en cualquier idioma.",
-    "te": "నమస్కారం! నేను మాయా, TwinVisit డెమో క్లోన్‌ని. నన్ను ఏదైనా అడగండి — వార్తలు, ధరలు, ఏ భాషలోనైనా.",
-    "fr": "Bonjour ! Je suis Maya, la clone de démonstration TwinVisit. Demande-moi ce que tu veux — nouvelles, prix, dans n'importe quelle langue.",
-    "zh": "你好！我是 Maya，TwinVisit 的演示克隆。问我任何问题都可以——新闻、价格，任何语言都行。",
-}
 
 
-_DEMO_FALLBACK = {
-    "en": "I'm Maya, the TwinVisit demo sample clone. I could not "
-          "finish that answer just now — ask me again, or ask me "
-          "about news, prices, or anything else.",
-    "hi": "मैं माया हूँ, TwinVisit की डेमो क्लोन। वह जवाब अभी पूरा "
-          "नहीं हो पाया — फिर से पूछिए, या समाचार, कीमत या कुछ और पूछिए।",
-    "es": "Soy Maya, la clon de demostración de TwinVisit. No pude "
-          "terminar esa respuesta ahora — pregúntame otra vez, o "
-          "pregúntame por noticias, precios o lo que quieras.",
-    "te": "నేను మాయా, TwinVisit డెమో క్లోన్‌ని. ఆ సమాధానం ఇప్పుడు "
-          "పూర్తి కాలేదు — మళ్ళీ అడగండి, లేదా వార్తలు, ధరలు లేదా "
-          "మరేదైనా అడగండి.",
-    "fr": "Je suis Maya, la clone de démonstration TwinVisit. Je "
-          "n'ai pas pu terminer cette réponse — repose-moi la "
-          "question, ou demande-moi les nouvelles ou les prix.",
-    "zh": "我是 Maya，TwinVisit 的演示克隆。刚才那个回答没能完成——"
-          "请再问一次，或者问我新闻、价格等任何问题。",
-    "ta": "நான் மாயா, TwinVisit டெமோ குளோன். அந்த பதில் இப்போது "
-          "முடியவில்லை — மீண்டும் கேளுங்கள்.",
-    "bn": "আমি মায়া, TwinVisit ডেমো ক্লোন। ওই উত্তরটি এখন শেষ হয়নি "
-          "— আবার জিজ্ঞাসা করুন।",
-    "ar": "أنا مايا، نسخة TwinVisit التجريبية. لم أستطع إكمال تلك "
-          "الإجابة الآن — اسألني مرة أخرى.",
-    "de": "Ich bin Maya, der TwinVisit-Demo-Klon. Diese Antwort "
-          "wurde gerade nicht fertig — frag mich noch einmal.",
-    "pt": "Sou a Maya, a clone de demonstração da TwinVisit. Não "
-          "consegui terminar essa resposta — pergunta outra vez.",
-    "pa": "ਮੈਂ ਮਾਇਆ ਹਾਂ, TwinVisit ਦੀ ਡੈਮੋ ਕਲੋਨ। ਮੈਂ ਹੁਣੇ ਉਹ ਜਵਾਬ ਪੂਰਾ ਨਹੀਂ ਕਰ ਸਕੀ — ਦੁਬਾਰਾ ਪੁੱਛੋ।",
-    "ur": "میں مایا ہوں، TwinVisit کی ڈیمو کلون۔ میں ابھی وہ جواب مکمل نہیں کر سکی — دوبارہ پوچھیں۔",
-    "mr": "मी माया आहे, TwinVisit ची डेमो क्लोन. मला आत्ता ते उत्तर पूर्ण करता आले नाही — पुन्हा विचारा.",
-    "gu": "હું માયા છું, TwinVisit ની ડેમો ક્લોન. હું હમણાં તે જવાબ પૂરો કરી શકી નહીં — ફરી પૂછો.",
-    "kn": "ನಾನು ಮಾಯಾ, TwinVisit ಡೆಮೊ ಕ್ಲೋನ್. ಆ ಉತ್ತರವನ್ನು ಈಗ ಪೂರ್ಣಗೊಳಿಸಲಾಗಲಿಲ್ಲ — ಮತ್ತೆ ಕೇಳಿ.",
-    "ml": "ഞാൻ മായ, TwinVisit ഡെമോ ക്ലോൺ. ആ ഉത്തരം ഇപ്പോൾ പൂർത്തിയാക്കാനായില്ല — വീണ്ടും ചോദിക്കൂ.",
-    "it": "Sono Maya, il clone dimostrativo di TwinVisit. Non sono riuscita a completare la risposta: chiedimelo di nuovo.",
-    "nl": "Ik ben Maya, de demokloon van TwinVisit. Dat antwoord lukte nu niet — vraag het me nog eens.",
-    "pl": "Jestem Maya, demonstracyjny klon TwinVisit. Nie udało mi się teraz dokończyć odpowiedzi — zapytaj jeszcze raz.",
-    "tr": "Ben Maya, TwinVisit'in demo klonuyum. O yanıtı şu anda tamamlayamadım — lütfen tekrar sor.",
-    "id": "Saya Maya, klon demo TwinVisit. Jawaban itu belum bisa saya selesaikan — silakan tanya lagi.",
-    "ru": "Я Майя, демонстрационный клон TwinVisit. Сейчас не получилось закончить ответ — спросите ещё раз.",
-    "ja": "TwinVisitのデモクローン、マヤです。今はうまく答えられませんでした。もう一度聞いてください。",
-    "ko": "저는 TwinVisit 데모 클론 마야예요. 지금은 답변을 마치지 못했어요. 다시 물어봐 주세요.",
-}
 
 
 @app.post("/api/demo/chat")
@@ -7362,89 +7348,7 @@ def _upgrade_detail(what: str) -> str:
             "Cancel anytime. See Plans to upgrade.")
 
 
-@app.get("/api/billing/plans")
-def billing_plans():
-    return billing.plans_view()
-
-
-@app.get("/api/billing/me")
-def billing_me(user: dict = Depends(auth.current_user)):
-    return billing.plan_view(user)
-
-
-class CheckoutBody(BaseModel):
-    plan: str = Field(default="plus", max_length=20)
-    interval: str = Field(default="year", max_length=10)
-
-
-@app.post("/api/billing/checkout")
-def billing_checkout(body: CheckoutBody, request: Request,
-                     user: dict = Depends(auth.current_user)):
-    _rate("billing_checkout_user", str(user["id"]), 10, 3600)
-    plan, interval = body.plan.strip().lower(), body.interval.strip().lower()
-    if plan == "extra":
-        interval = "once"
-    if (plan, interval) not in (("plus", "month"), ("plus", "year"),
-                                ("legacy", "month"), ("legacy", "year"),
-                                ("extra", "once")):
-        raise HTTPException(status_code=422, detail="Choose Plus, Legacy Family, or extra minutes.")
-    if billing.is_exempt(user):
-        raise HTTPException(status_code=409, detail="This account is unlimited and is never charged.")
-    current = billing.effective_plan(user)
-    if plan != "extra" and current == plan:
-        raise HTTPException(
-            status_code=409,
-            detail=f"You already have {billing.PLANS[plan]['name']}.")
-    if plan != "extra" and billing.has_subscription(user):
-        raise HTTPException(status_code=409, detail="You already have a subscription. Cancel it before choosing another plan.")
-    if not os.environ.get("STRIPE_SECRET_KEY") or not billing.price_id(plan, interval):
-        # Honest until the owner connects payment keys for this
-        # plan: no fake charge, no pretend upgrade.
-        raise HTTPException(
-            status_code=503,
-            detail="Payments opening soon — this plan will open here. "
-                   "Your minutes keep working meanwhile.")
-    try:
-        url = billing.create_checkout_session(user, plan, interval)
-    except RuntimeError:
-        raise HTTPException(
-            status_code=502,
-            detail="Payments could not be reached just now. Nothing was charged — please try again.")
-    return {"url": url}
-
-
-@app.post("/api/billing/cancel")
-def billing_cancel(request: Request, user: dict = Depends(auth.current_user)):
-    _rate("billing_cancel_user", str(user["id"]), 10, 3600)
-    if billing.is_exempt(user):
-        raise HTTPException(status_code=409, detail="This account is unlimited and is never charged.")
-    if not billing.is_plus(user):
-        raise HTTPException(status_code=409, detail="You are on the free plan — nothing to cancel.")
-    try:
-        outcome = billing.cancel_subscription(user)
-    except RuntimeError:
-        raise HTTPException(
-            status_code=502,
-            detail="Payments could not be reached just now. Your plan is unchanged — please try again.")
-    return {"ok": True, "outcome": outcome, **billing.plan_view(user)}
-
-
-@app.post("/api/billing/webhook")
-async def billing_webhook(request: Request):
-    payload = await request.body()
-    if not os.environ.get("STRIPE_WEBHOOK_SECRET"):
-        raise HTTPException(status_code=503, detail="Payments are not connected yet.")
-    if not billing.verify_webhook(payload, request.headers.get("stripe-signature", "")):
-        raise HTTPException(status_code=400, detail="Invalid signature.")
-    try:
-        event = json.loads(payload.decode())
-    except (ValueError, UnicodeDecodeError):
-        raise HTTPException(status_code=400, detail="Invalid event.")
-    outcome = billing.apply_webhook_event(event)
-    if outcome == "no-user":
-        # Non-2xx so the provider retries (events can arrive early).
-        raise HTTPException(status_code=503, detail="Account not linked yet.")
-    return {"ok": True, "outcome": outcome}
+app.include_router(billing_routes.build(_rate))
 
 
 # ---------- frontend ----------

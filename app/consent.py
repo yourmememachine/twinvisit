@@ -19,8 +19,12 @@ _TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
 
 
 def mode() -> str:
-    value = os.environ.get("TWINVISIT_CONSENT_CHECK", "record")
-    return value if value in ("record", "enforce", "off") else "record"  # typo must never enforce
+    value = os.environ.get("TWINVISIT_CONSENT_CHECK", "").strip().lower() or "record"
+    if value not in ("record", "enforce", "off"):
+        # Startup calls this: a typo stops the deploy instead of
+        # silently choosing a policy.
+        raise RuntimeError("TWINVISIT_CONSENT_CHECK must be record, enforce or off")
+    return value
 
 
 def _tokens(text: str) -> list:
@@ -41,9 +45,25 @@ def _tokens(text: str) -> list:
     return out
 
 
+def _join_digits(heard: list, want: list) -> list:
+    """"four two" is the same number as 42."""
+    numbers = {t for t in want if t.isdigit()}
+    out, i = [], 0
+    while i < len(heard):
+        pair = "".join(heard[i:i + 2])
+        if len(heard[i:i + 2]) == 2 and pair in numbers and all(x.isdigit() for x in heard[i:i + 2]):
+            out.append(pair)
+            i += 2
+        else:
+            out.append(heard[i])
+            i += 1
+    return out
+
+
 def match(phrase: str, transcript: str) -> tuple:
     """(matched, score). Needs every number and 3 of 4 words, in order."""
-    want, heard = _tokens(phrase), _tokens(transcript)
+    want = _tokens(phrase)
+    heard = _join_digits(_tokens(transcript), want)
     pos, hits, numbers_ok = 0, 0, True
     for token in want:
         found = None

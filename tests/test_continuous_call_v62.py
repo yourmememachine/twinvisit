@@ -12,11 +12,11 @@ MAIN = (ROOT / "app/main.py").read_text()
 
 
 def test_shell_v62_everywhere():
-    assert "SHELL_VERSION = 68" in MAIN and "SHELL_VERSION = 68" in JS
-    assert "twinvisit-shell-v68" in SW
-    assert "/app.js?v=68" in SW and "/style.css?v=68" in SW
-    assert "/app.js?v=68" in HTML and "/style.css?v=68" in HTML
-    assert "build v68" in HTML
+    assert "SHELL_VERSION = 69" in MAIN and "SHELL_VERSION = 69" in JS
+    assert "twinvisit-shell-v69" in SW
+    assert "/app.js?v=69" in SW and "/style.css?v=69" in SW
+    assert "/app.js?v=69" in HTML and "/style.css?v=69" in HTML
+    assert "build v69" in HTML
 
 
 def test_exact_grok_continuous_functions_both_screens():

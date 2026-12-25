@@ -13,6 +13,7 @@ import os
 import secrets
 import subprocess
 import sys
+import tempfile
 import wave
 from pathlib import Path
 
@@ -44,7 +45,10 @@ def _key() -> bytes:
             os.link(tmp, path)          # never overwrites a key
         except FileExistsError:
             pass
-        tmp.unlink()
+        except OSError:                 # no hard links here
+            if not path.exists():
+                os.replace(tmp, path)
+        tmp.unlink(missing_ok=True)
     os.chmod(path, 0o600)
     return path.read_bytes().strip()
 
@@ -107,6 +111,23 @@ def score(path: Path) -> float:
     peak = int(np.argmax(np.abs(corr)))
     rest = np.delete(corr, np.arange(peak - 32, peak + 33) % PERIOD)
     return float(abs(corr[peak]) / (rest.std() + 1e-12))
+
+
+def self_test() -> bool:
+    """One real embed and detect, so a broken ffmpeg shows at boot."""
+    try:
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "t.wav"
+            noise = np.random.default_rng(0).normal(0, 0.1, RATE * 2)
+            with wave.open(str(path), "wb") as out:
+                out.setnchannels(1)
+                out.setsampwidth(2)
+                out.setframerate(RATE)
+                out.writeframes((np.clip(noise, -1, 1) * 32767).astype("<i2").tobytes())
+            embed(path)
+            return score(path) >= THRESHOLD
+    except Exception:
+        return False
 
 
 if __name__ == "__main__":

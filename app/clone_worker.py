@@ -231,7 +231,7 @@ def female_se():
     global _female_se
     if _female_se is not None:
         return _female_se
-    cache = Path("data/voice-cache") / "maya-female-se.pth"
+    cache = _cache_dir() / "maya-female-se.pth"
     if cache.exists():
         try:
             _female_se = torch.load(cache, map_location="cpu",
@@ -240,8 +240,7 @@ def female_se():
         except Exception:
             cache.unlink(missing_ok=True)  # corrupt cache: regenerate
     _, voice = piper_voice("hi", demo=True)
-    ref = Path("data/voice-cache") / "maya-female-ref.wav"
-    ref.parent.mkdir(parents=True, exist_ok=True)
+    ref = _cache_dir() / "maya-female-ref.wav"
     _synth_wav(voice, "नमस्ते, मैं माया हूँ। मुझसे कुछ भी पूछिए।",
                str(ref))
     _female_se = converter().extract_se(

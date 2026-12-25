@@ -36,12 +36,17 @@ def test_mark_survives_aac_and_needs_the_key(data, monkeypatch):
 
 
 def test_unmarkable_speech_still_serves(data, monkeypatch):
-    # Marking failure must never silence Maya or the clone.
+    # v69: marking failure never silences Maya, but a real person's
+    # clone is never served unmarked.
     def fail(path):
         raise RuntimeError("no mark")
     monkeypatch.setattr(audio_mark, "embed", fail)
-    voice._marked_wav(1, "a" * 32, lambda p: p.write_bytes(b"x" * 100))
-    assert list(voice.cache_dir().glob("clone1-*"))
+    monkeypatch.setattr(voice, "_transcode_aac", lambda p: None)
+    voice._marked_wav(0, "a" * 32, lambda p: p.write_bytes(b"x" * 100))
+    assert list(voice.cache_dir().glob("clone0-*"))
+    with pytest.raises(RuntimeError):
+        voice._marked_wav(1, "b" * 32, lambda p: p.write_bytes(b"x" * 100))
+    assert not list(voice.cache_dir().glob("clone1-*"))
 
 
 @pytest.mark.parametrize("heard,ok", [
@@ -145,8 +150,10 @@ def test_server_prefetch_matches_the_page():
 
 
 def test_consent_mode_typo_never_enforces(monkeypatch):
+    # v69: a typo stops startup instead of silently choosing a policy.
     monkeypatch.setenv("TWINVISIT_CONSENT_CHECK", "enforc")
-    assert consent.mode() == "record"
+    with pytest.raises(RuntimeError):
+        consent.mode()
 
 
 def test_maya_voice_language_gate():
@@ -157,4 +164,4 @@ def test_maya_voice_language_gate():
 
 
 def test_shell_v68_pinned():
-    assert main.SHELL_VERSION == 68
+    assert main.SHELL_VERSION == 69

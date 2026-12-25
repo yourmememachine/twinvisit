@@ -7,7 +7,10 @@ from pathlib import Path
 _SLOTS = threading.Semaphore(1)
 _VF = ("scale='min(720,iw)':-2,"
        "drawtext=text='TwinVisit AI':fontcolor=white@0.85:fontsize=h/18:"
-       "box=1:boxcolor=black@0.5:x=w-tw-12:y=h-th-12")
+       "box=1:boxcolor=black@0.5:x=w-tw-12:y=h-th-12,"
+       # centre mark: cropping the corner no longer removes it
+       "drawtext=text='TwinVisit':fontcolor=white@0.22:fontsize=h/8:"
+       "x=(w-tw)/2:y=(h-th)/2")
 
 
 def enabled() -> bool:

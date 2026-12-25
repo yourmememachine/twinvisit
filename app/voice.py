@@ -454,16 +454,18 @@ def _transcode_aac(wav_path: Path) -> Path:
         return wav_path
 
 
-def _mark(path: Path) -> None:
-    """Watermark synthesized speech. A marking failure must never
-    silence Maya or the clone: log it and serve the speech."""
+def _mark(path: Path, required: bool = True) -> None:
+    """Watermark synthesized speech. A real person's clone is never
+    served unmarked; Maya (a sample voice, nobody's) still speaks."""
     if not audio_mark.enabled():
         return
     try:
         audio_mark.embed(path)
-    except Exception as exc:
-        logger.warning("audio mark failed, serving unmarked: %s",
-                       type(exc).__name__)
+    except Exception:
+        logger.error("audio watermark failed (required=%s)", required, exc_info=True)
+        if required:
+            path.unlink(missing_ok=True)
+            raise
 
 
 def _write_wav_as_aac(clone_id: int, key: str, audio: bytes) -> None:
@@ -486,7 +488,7 @@ def _marked_wav(clone_id: int, key: str, make) -> None:
     final = cache_dir() / f"clone{clone_id}-{key}.wav"
     try:
         make(part)
-        _mark(part)
+        _mark(part, required=clone_id != 0)
         part.replace(final)
     finally:
         part.unlink(missing_ok=True)
@@ -653,11 +655,10 @@ CLONE_FAST_LANGUAGES = frozenset({"en", "es", "fr", "hi", "te", "zh"})
 def request_demo_voice(text: str, lang: str = "en-US", emotion: str = "") -> dict:
     """Maya demo voice: Piper base only (clone_id 0), no sample,
     no conversion. Cached like clone audio; public demo lines."""
-    if lang.split("-")[0].lower() not in CLONE_FAST_LANGUAGES:
-        # No base voice for this language: an English voice reading
-        # it is garble. Client falls back to a device voice for the
-        # language when one exists.
-        return {"status": "unavailable", "provider": provider()}
+    if provider() == "clone-fast" and lang.split("-")[0].lower() not in CLONE_FAST_LANGUAGES:
+        # An English Piper voice must not read Tamil or Arabic.
+        # The page shows her words on screen instead.
+        return {"status": "unavailable", "reason": "language", "provider": "clone-fast"}
     # v3 fingerprint: Telugu Maya converted female (was male
     # venkatesh base) — old cached male clips must never serve.
     return request_voice(0, text, None, "demo-female-all-v3", lang=lang, emotion=emotion,

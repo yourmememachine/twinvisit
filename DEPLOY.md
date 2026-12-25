@@ -325,3 +325,10 @@ generate. Routes, in priority order, all env-configured:
 Brain: GEMINI_API_KEY or GROQ_API_KEY (free tiers) + free news
 RSS. No key anywhere = memory-only answers + device voice,
 stated honestly in the app.
+
+## Pre-deploy checks (v69)
+
+1. Voice venv: `python scripts/check_models.py $TWINVISIT_VOICE_MODELS data/voice-cache`
+2. `TWINVISIT_CONSENT_CHECK` is `record` (default), `enforce` or `off`; anything else stops startup.
+3. Before `enforce`: `python scripts/consent_eval.py sheet.csv` on real recordings.
+4. With the server running: `python scripts/probe_languages.py http://127.0.0.1:8000`

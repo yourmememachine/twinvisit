@@ -264,6 +264,8 @@ def test_frontend_renders_user_text_with_textcontent_only():
         assert re.match(literal, js[match.end():]), js[match.start():match.start() + 120]
     assert "insertAdjacentHTML" not in js and "outerHTML" not in js
     assert not re.search(r"innerHTML\s*\+?=\s*`", js)  # no interpolated markup
+    # the Safari camera help overlay is the only markup writer
+    assert len(re.findall(r"innerHTML\s*\+?=\s*[^\s;\"']|innerHTML\s*\+?=\s*['\"][^'\"]", js)) == 1
 
 
 # ----- headers, pinned library, honest copy -----
