@@ -160,7 +160,11 @@ def target_se(sample_path: str):
         return _tgt_se[key]
     cache = _cache_dir() / f"se-v3-{key}.pth"
     if cache.exists():
-        se = torch.load(cache, map_location="cpu", weights_only=False)
+        try:
+            se = torch.load(cache, map_location="cpu", weights_only=True)
+        except Exception:
+            cache.unlink(missing_ok=True)  # corrupt cache: regenerate
+            return target_se(sample_path)
     else:
         import librosa
         import soundfile as sf
@@ -229,9 +233,12 @@ def female_se():
         return _female_se
     cache = Path("data/voice-cache") / "maya-female-se.pth"
     if cache.exists():
-        _female_se = torch.load(cache, map_location="cpu",
-                                weights_only=False)
-        return _female_se
+        try:
+            _female_se = torch.load(cache, map_location="cpu",
+                                    weights_only=True)
+            return _female_se
+        except Exception:
+            cache.unlink(missing_ok=True)  # corrupt cache: regenerate
     _, voice = piper_voice("hi", demo=True)
     ref = Path("data/voice-cache") / "maya-female-ref.wav"
     ref.parent.mkdir(parents=True, exist_ok=True)

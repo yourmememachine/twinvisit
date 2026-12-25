@@ -257,11 +257,13 @@ def test_xss_payload_stored_and_returned_as_plain_data(client):
 
 
 def test_frontend_renders_user_text_with_textcontent_only():
-    js = (ROOT / "static" / "app.js").read_text()
-    # The only innerHTML assignments allowed are clearing a container.
-    for rhs in re.findall(r"innerHTML\s*=\s*([^;]+);", js):
-        assert rhs.strip() == '""', rhs
+    js = (Path(__file__).parent.parent / "static" / "app.js").read_text(encoding="utf8")
     assert "textContent" in js
+    literal = r"""\s*(?:(?:'[^'\n]*'|"[^"\n]*")\s*\+?\s*)+;"""
+    for match in re.finditer(r"innerHTML\s*\+?=", js):
+        assert re.match(literal, js[match.end():]), js[match.start():match.start() + 120]
+    assert "insertAdjacentHTML" not in js and "outerHTML" not in js
+    assert not re.search(r"innerHTML\s*\+?=\s*`", js)  # no interpolated markup
 
 
 # ----- headers, pinned library, honest copy -----

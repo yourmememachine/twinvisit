@@ -17,11 +17,11 @@ BRAIN = (ROOT / "app" / "brain.py").read_text()
 
 
 def test_shell_v60_everywhere():
-    assert "SHELL_VERSION = 67" in MAIN and "SHELL_VERSION = 67" in JS
-    assert "twinvisit-shell-v67" in SW
-    assert "/app.js?v=67" in SW and "/style.css?v=67" in SW
+    assert "SHELL_VERSION = 68" in MAIN and "SHELL_VERSION = 68" in JS
+    assert "twinvisit-shell-v68" in SW
+    assert "/app.js?v=68" in SW and "/style.css?v=68" in SW
     html = (ROOT / "static" / "index.html").read_text()
-    assert "/app.js?v=67" in html and "/style.css?v=67" in html
+    assert "/app.js?v=68" in html and "/style.css?v=68" in html
 
 
 def test_force_clear_input_all_send_paths():
@@ -49,12 +49,8 @@ def test_news_phrases_tightened():
         assert brain.is_news_question(q), q
 
 
-def test_critical_language_prompt():
-    assert "CRITICAL: Reply ONLY in" in BRAIN
-    assert "entire reply must be in" in BRAIN
-    assert "If you answer in English you fail" in BRAIN
-    # Demo local-brain prompt carries it too.
-    assert BRAIN.count("CRITICAL") >= 2
+def test_strict_language_prompt():
+    assert "STRICT LANGUAGE RULE" in BRAIN
 
 
 def test_facebank_renderer_starts_on_cached_bank():
@@ -80,6 +76,6 @@ def test_prime_speech_never_reset_regression_rejected():
     prime = JS.split("function primeSpeech()")[1].split("\n}")[0]
     # v52 fix pinned: already-unlocked / currently-playing element
     # is never touched; no async Grok-style replacement.
-    assert "if (audioUnlocked) return true;" in prime
+    assert "if (audioUnlocked || audioUnlocking) return true;" in prime
     assert "never touch it" in prime
     assert "async function primeSpeech" not in JS

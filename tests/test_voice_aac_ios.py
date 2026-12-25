@@ -45,12 +45,13 @@ def test_voice_audio_mime_and_ui():
     assert '".m4a": "audio/mp4"' in main
     html = (ROOT / "static/index.html").read_text()
     assert 'id="chat-test-sound"' in html and "Test sound" in html
-    assert 'id="chat-diag"' in html and "v=34" in html
+    from app.main import SHELL_VERSION
+    assert 'id="chat-diag"' in html and f"v={SHELL_VERSION}" in html
     js = (ROOT / "static/app.js").read_text()
-    assert "setDiag" in js and "play error:" in js
+    assert "setDiag" in js and "voice blocked" in js
     assert "/test-tone.m4a" in js
     assert (ROOT / "static/test-tone.m4a").stat().st_size > 1000
-    assert "aac-44k-v3-loudnorm" in (ROOT / "app/voice.py").read_text()
+    assert "aac-44k-v5-loud14" in (ROOT / "app/voice.py").read_text()
 
 
 def test_webaudio_decode_playback_path():
@@ -59,9 +60,10 @@ def test_webaudio_decode_playback_path():
     iPhone); blob element is fallback only; no data: unlock
     (CSP media-src blocks it — proven on device)."""
     js = (ROOT / "static/app.js").read_text()
-    assert "decodeAudioData" in js and "createBufferSource" in js
-    assert "arrayBuffer()" in js
-    assert "audio: playing (webaudio)" in js
+    assert "function playCloneAudio" in js  # element playback, not WebAudio
+    assert "decodeAudioData" not in js.split("function playCloneAudio")[1].split("\n}")[0]
+    assert "· playing" in js and "audio finished" in js
+    assert "createBufferSource" not in js
     assert "data:audio" not in js
     assert "Accept-Ranges" in (ROOT / "app/main.py").read_text()
     assert "+faststart" in (ROOT / "app/voice.py").read_text()

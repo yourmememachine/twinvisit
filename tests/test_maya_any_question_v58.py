@@ -10,10 +10,10 @@ HTML = (ROOT / "static/index.html").read_text()
 
 
 def test_shell_v60_everywhere():
-    assert "SHELL_VERSION = 67" in MAIN and "SHELL_VERSION = 67" in JS
-    assert "twinvisit-shell-v67" in SW
-    assert "/app.js?v=67" in SW and "/style.css?v=67" in SW
-    assert "/app.js?v=67" in HTML and "/style.css?v=67" in HTML
+    assert "SHELL_VERSION = 68" in MAIN and "SHELL_VERSION = 68" in JS
+    assert "twinvisit-shell-v68" in SW
+    assert "/app.js?v=68" in SW and "/style.css?v=68" in SW
+    assert "/app.js?v=68" in HTML and "/style.css?v=68" in HTML
 
 
 def test_maya_prompt_any_topic_in_asked_language():

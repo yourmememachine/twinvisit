@@ -286,6 +286,6 @@ def test_replay_speaks_saved_line_in_its_language():
 def test_talk_fine_print_is_honest():
     talk = HTML[HTML.index('id="view-talk"'):HTML.index('id="view-clones"')]
     assert "device's voice for that language" in talk
-    assert "not your own cloned voice yet" in talk
-    assert "depends on your device" in talk
-    assert "arrives with the voice-cloning step" in talk
+    assert "labelled backup voice" in talk
+    assert "English, Spanish, French, Hindi, Telugu and Chinese" in talk
+    assert "not your own cloned voice yet" not in talk

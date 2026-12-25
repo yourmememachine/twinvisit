@@ -30,7 +30,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import db
+from . import audio_mark, db
 
 logger = logging.getLogger(__name__)
 
@@ -127,7 +127,8 @@ def cache_key(clone_id: int, text: str,
     # words in Hindi and English are different audio.
     fingerprint = _provider_fingerprint(sample_path, ref_text)
     return hashlib.sha256(
-        f"{clone_id}\n{fingerprint}\n{lang}\n{emotion}\n{text.strip()}".encode()
+        (f"{clone_id}\n{fingerprint}\n{lang}\n{emotion}\n{text.strip()}"
+         + ("\nwm1" if audio_mark.enabled() else "")).encode()
     ).hexdigest()[:32]
 
 
@@ -453,10 +454,20 @@ def _transcode_aac(wav_path: Path) -> Path:
         return wav_path
 
 
+def _mark(path: Path) -> None:
+    """Watermark synthesized speech. A marking failure must never
+    silence Maya or the clone: log it and serve the speech."""
+    if not audio_mark.enabled():
+        return
+    try:
+        audio_mark.embed(path)
+    except Exception as exc:
+        logger.warning("audio mark failed, serving unmarked: %s",
+                       type(exc).__name__)
+
+
 def _write_wav_as_aac(clone_id: int, key: str, audio: bytes) -> None:
-    wav = cache_dir() / f"clone{clone_id}-{key}.wav"
-    wav.write_bytes(audio)
-    _transcode_aac(wav)
+    _marked_wav(clone_id, key, lambda p: p.write_bytes(audio))
 
 
 def _run_job(clone_id: int, key: str, text: str,
@@ -468,6 +479,20 @@ def _run_job(clone_id: int, key: str, text: str,
         _run_job_inner(clone_id, key, text, sample_path, ref_text, lang, emotion)
 
 
+def _marked_wav(clone_id: int, key: str, make) -> None:
+    """make(path) writes speech to a private name; it is marked
+    before it takes a name voice_file() can serve."""
+    part = cache_dir() / f"clone{clone_id}-{key}.part.wav"
+    final = cache_dir() / f"clone{clone_id}-{key}.wav"
+    try:
+        make(part)
+        _mark(part)
+        part.replace(final)
+    finally:
+        part.unlink(missing_ok=True)
+    _transcode_aac(final)
+
+
 def _run_job_inner(clone_id: int, key: str, text: str,
                    sample_path: str | None, ref_text: str,
                    lang: str = "en-US", emotion: str = "") -> None:
@@ -476,7 +501,10 @@ def _run_job_inner(clone_id: int, key: str, text: str,
         which = provider()
         if which == "elevenlabs":
             audio = _synth_elevenlabs(text)
-            (cache_dir() / f"clone{clone_id}-{key}.mp3").write_bytes(audio)
+            if audio_mark.enabled():
+                _marked_wav(clone_id, key, lambda p: p.write_bytes(audio))
+            else:
+                (cache_dir() / f"clone{clone_id}-{key}.mp3").write_bytes(audio)
         elif which == "cartesia":
             audio = _synth_cartesia(text)
             _write_wav_as_aac(clone_id, key, audio)
@@ -487,14 +515,12 @@ def _run_job_inner(clone_id: int, key: str, text: str,
             audio = _synth_groq_tts(text)
             _write_wav_as_aac(clone_id, key, audio)
         elif which == "clone-fast" and (sample_path or clone_id == 0):
-            out = cache_dir() / f"clone{clone_id}-{key}.wav"
-            _synth_clone_fast(sample_path or "", text, lang, out, emotion)
-            _transcode_aac(out)
+            _marked_wav(clone_id, key, lambda p: _synth_clone_fast(
+                sample_path or "", text, lang, p, emotion))
         elif which == "f5-local" and sample_path:
-            out = cache_dir() / f"clone{clone_id}-{key}.wav"
             with _F5_SEMAPHORE:
-                _synth_f5(sample_path, ref_text, text, out)
-            _transcode_aac(out)
+                _marked_wav(clone_id, key, lambda p: _synth_f5(
+                    sample_path, ref_text, text, p))
         else:
             raise RuntimeError("no voice provider")
         with _LOCK:
@@ -622,9 +648,16 @@ def purge_orphan_audio() -> None:
 
 
 
+CLONE_FAST_LANGUAGES = frozenset({"en", "es", "fr", "hi", "te", "zh"})
+
 def request_demo_voice(text: str, lang: str = "en-US", emotion: str = "") -> dict:
     """Maya demo voice: Piper base only (clone_id 0), no sample,
     no conversion. Cached like clone audio; public demo lines."""
+    if lang.split("-")[0].lower() not in CLONE_FAST_LANGUAGES:
+        # No base voice for this language: an English voice reading
+        # it is garble. Client falls back to a device voice for the
+        # language when one exists.
+        return {"status": "unavailable", "provider": provider()}
     # v3 fingerprint: Telugu Maya converted female (was male
     # venkatesh base) — old cached male clips must never serve.
     return request_voice(0, text, None, "demo-female-all-v3", lang=lang, emotion=emotion,

@@ -597,6 +597,5 @@ def test_connection_mode_preference_is_the_only_localstorage_use():
     calls = re.findall(r"localStorage\.\w+\([^)]*\)", JS)
     assert calls
     for call in calls:
-        assert ("CONN_MODE_KEY" in call or "GUIDE_LANG_KEY" in call
-                or "twinvisit-talk-" in call), call
+        assert any(k in call for k in ("CONN_MODE_KEY", "GUIDE_LANG_KEY", "twinvisit-talk-", "twinvisit-asr-fallback", "twinvisit-demo-token")), call
     assert "twinvisit_token" not in "".join(calls)

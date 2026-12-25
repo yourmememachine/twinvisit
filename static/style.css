@@ -1394,3 +1394,8 @@ body.clone-fullscreen #chat-stage .call-timer { right: 92px; }
 body.demo-fullscreen #demo-talk.continuous-on, body.clone-fullscreen #chat-talk.continuous-on, #demo-talk.continuous-on, #chat-talk.continuous-on {
   background: #C84B3C; border-color: #C84B3C; color: #fff;
 }
+
+/* "Ask my clone" shares the caption style: never clip the answer. */
+#ask-answer { height: auto; max-height: none; overflow: visible; }
+.demo-topbar select { max-width: 120px; }
+body.demo-fullscreen .demo-topbar select { max-width: 120px; }

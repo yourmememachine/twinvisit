@@ -43,7 +43,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
-from . import asr, auth, billing, brain, db, facebank, voice, languages, mailer, otp, passwords, phrases, ratelimit, segments, watermark, prefetch
+from . import asr, auth, billing, brain, db, facebank, voice, languages, mailer, otp, passwords, phrases, ratelimit, segments, watermark, prefetch, consent
 
 MAX_VOICE_SAMPLE_BYTES = 5 * 1024 * 1024  # 5 MB cap per sample, enforced while streaming
 
@@ -2775,7 +2775,7 @@ def delete_clone(
     return {"ok": True}
 
 
-def _store_voice_sample(clone: dict, user: dict, client_key: str, data: bytes, suffix: str, language: str = languages.DEFAULT_LANGUAGE):
+def _store_voice_sample(clone: dict, user: dict, client_key: str, data: bytes, suffix: str, language: str = languages.DEFAULT_LANGUAGE, proof: tuple = ("unchecked", None)):
     """The locked half of a voice-sample upload: quota check,
     atomic file write and the database update, under one lock so
     parallel uploads cannot each pass the quota check against
@@ -2843,10 +2843,11 @@ def _store_voice_sample(clone: dict, user: dict, client_key: str, data: bytes, s
             # The activation joins the consent ledger (append-only;
             # the phrase is recorded as its keyed hash only).
             conn.execute(
-                "INSERT INTO consent_events (clone_id, user_id, kind, phrase_hash, client_ip) "
-                "VALUES (?, ?, 'activated', ?, ?)",
+                "INSERT INTO consent_events (clone_id, user_id, kind, phrase_hash, client_ip, "
+                "phrase_check, phrase_score, sample_sha256) "
+                "VALUES (?, ?, 'activated', ?, ?, ?, ?, ?)",
                 (clone_id, user["id"], otp.phrase_hash(clone_id, fresh["consent_phrase"]),
-                 client_key),
+                 client_key, proof[0], proof[1], hashlib.sha256(data).hexdigest()),
             )
             row = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
             conn.commit()
@@ -2971,6 +2972,13 @@ async def upload_voice_sample(
     suffix, _media = sniffed
     if len(data) > MAX_VOICE_SAMPLE_BYTES:
         raise HTTPException(status_code=413, detail="Voice sample is too large (5 MB max). Next: record a shorter take, then tap Create again.")
+    proof = ("unchecked", None)
+    if consent.mode() != "off":
+        proof = await run_in_threadpool(consent.check, data, clone["consent_phrase"])
+    if consent.mode() == "enforce" and proof[0] != "matched":
+        if proof[0] == "unchecked":
+            raise HTTPException(status_code=503, detail="We cannot check your consent recording right now. Please try again shortly.")
+        raise HTTPException(status_code=422, detail="We did not hear your consent phrase. Record again and read the phrase aloud.")
     voiced = await run_in_threadpool(_sample_voiced_ratio, bytes(data))
     if voiced is not None and voiced < 0.15:
         raise HTTPException(
@@ -2990,8 +2998,7 @@ async def upload_voice_sample(
     # snapshot: a parallel first upload that landed meanwhile
     # already sent the notice.
     row, first_activation = await run_in_threadpool(
-        _store_voice_sample, clone, user, _client_key(request), bytes(data), suffix, language
-    )
+        _store_voice_sample, clone, user, _client_key(request), bytes(data), suffix, language, proof)
     if first_activation:
         # The moment a clone first goes live is worth an email:
         # it is the point the owner's twin starts answering their
@@ -3227,6 +3234,8 @@ def voice_reply(clone_id: int, body: VoiceReplyBody, request: Request,
     # enrollment sample recolours any supported base voice.
     lang = body.language if languages.is_allowed(body.language) \
         else (clone.get("language") or languages.DEFAULT_LANGUAGE)
+    if voice.provider() == "clone-fast" and lang.split("-")[0] not in voice.CLONE_FAST_LANGUAGES:
+        return {"status": "unavailable"}  # device voice beats an English voice reading it
     return voice.request_voice(
         clone_id, body.text, clone.get("voice_sample_path"),
         clone["consent_phrase"], lang=lang, emotion=body.emotion,
@@ -3289,7 +3298,7 @@ def ensure_face_bank(video, folder, windows=None, force=False) -> bool:
     return True
 
 
-SHELL_VERSION = 67
+SHELL_VERSION = 68
 
 
 @app.get("/api/build")
@@ -3550,6 +3559,20 @@ _DEMO_FALLBACK = {
           "wurde gerade nicht fertig — frag mich noch einmal.",
     "pt": "Sou a Maya, a clone de demonstração da TwinVisit. Não "
           "consegui terminar essa resposta — pergunta outra vez.",
+    "pa": "ਮੈਂ ਮਾਇਆ ਹਾਂ, TwinVisit ਦੀ ਡੈਮੋ ਕਲੋਨ। ਮੈਂ ਹੁਣੇ ਉਹ ਜਵਾਬ ਪੂਰਾ ਨਹੀਂ ਕਰ ਸਕੀ — ਦੁਬਾਰਾ ਪੁੱਛੋ।",
+    "ur": "میں مایا ہوں، TwinVisit کی ڈیمو کلون۔ میں ابھی وہ جواب مکمل نہیں کر سکی — دوبارہ پوچھیں۔",
+    "mr": "मी माया आहे, TwinVisit ची डेमो क्लोन. मला आत्ता ते उत्तर पूर्ण करता आले नाही — पुन्हा विचारा.",
+    "gu": "હું માયા છું, TwinVisit ની ડેમો ક્લોન. હું હમણાં તે જવાબ પૂરો કરી શકી નહીં — ફરી પૂછો.",
+    "kn": "ನಾನು ಮಾಯಾ, TwinVisit ಡೆಮೊ ಕ್ಲೋನ್. ಆ ಉತ್ತರವನ್ನು ಈಗ ಪೂರ್ಣಗೊಳಿಸಲಾಗಲಿಲ್ಲ — ಮತ್ತೆ ಕೇಳಿ.",
+    "ml": "ഞാൻ മായ, TwinVisit ഡെമോ ക്ലോൺ. ആ ഉത്തരം ഇപ്പോൾ പൂർത്തിയാക്കാനായില്ല — വീണ്ടും ചോദിക്കൂ.",
+    "it": "Sono Maya, il clone dimostrativo di TwinVisit. Non sono riuscita a completare la risposta: chiedimelo di nuovo.",
+    "nl": "Ik ben Maya, de demokloon van TwinVisit. Dat antwoord lukte nu niet — vraag het me nog eens.",
+    "pl": "Jestem Maya, demonstracyjny klon TwinVisit. Nie udało mi się teraz dokończyć odpowiedzi — zapytaj jeszcze raz.",
+    "tr": "Ben Maya, TwinVisit'in demo klonuyum. O yanıtı şu anda tamamlayamadım — lütfen tekrar sor.",
+    "id": "Saya Maya, klon demo TwinVisit. Jawaban itu belum bisa saya selesaikan — silakan tanya lagi.",
+    "ru": "Я Майя, демонстрационный клон TwinVisit. Сейчас не получилось закончить ответ — спросите ещё раз.",
+    "ja": "TwinVisitのデモクローン、マヤです。今はうまく答えられませんでした。もう一度聞いてください。",
+    "ko": "저는 TwinVisit 데모 클론 마야예요. 지금은 답변을 마치지 못했어요. 다시 물어봐 주세요.",
 }
 
 
@@ -5422,7 +5445,7 @@ def vault_export(body: PasswordConfirmBody, user: dict = Depends(auth.current_us
                 "SELECT room_id, seq, kind, text, language, created_at "
                 "FROM room_events WHERE sender_id = ?", (user["id"],))],
             "consent_records": [dict(r) for r in conn.execute(
-                "SELECT clone_id, kind, client_ip, created_at "
+                "SELECT clone_id, kind, client_ip, created_at, phrase_check, phrase_score "
                 "FROM consent_events WHERE user_id = ?", (user["id"],))],
             "maya_demo_memory": [dict(r) for r in conn.execute(
                 "SELECT name, language, facts, updated_at FROM demo_memory "

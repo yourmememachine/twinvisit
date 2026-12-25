@@ -45,8 +45,8 @@ def test_manifest_is_installable_and_icons_exist():
     manifest = json.loads((ROOT / "static" / "manifest.webmanifest").read_text())
     assert manifest["name"] == "TwinVisit"
     assert manifest["display"] == "standalone"
-    assert manifest["theme_color"] == "#102F30"
-    assert manifest["background_color"] == "#102F30"
+    assert manifest["theme_color"] == "#0D2526"
+    assert manifest["background_color"] == "#0D2526"
     sizes = {(i["sizes"], i["purpose"]) for i in manifest["icons"]}
     assert ("192x192", "any") in sizes
     assert ("512x512", "any") in sizes
@@ -55,7 +55,7 @@ def test_manifest_is_installable_and_icons_exist():
         assert (ROOT / "static" / icon["src"].lstrip("/")).is_file(), icon
     assert (ROOT / "static" / "icons" / "apple-touch-icon.png").is_file()
     assert 'rel="manifest"' in HTML
-    assert 'name="theme-color" content="#102F30"' in HTML
+    assert 'name="theme-color" content="#0D2526"' in HTML
     assert "apple-mobile-web-app-capable" in HTML
 
 
@@ -80,7 +80,7 @@ def test_fonts_self_hosted_no_external_requests():
 
 
 def test_design_tokens_present():
-    for token in ("#102F30", "#194344", "#245657", "#D9B875", "#F4EFE5",
+    for token in ("#0D2526", "#245657", "#D9B875", "#F4EFE5",
                   "DM Sans", "DM Serif Display", "prefers-reduced-motion",
                   "safe-area-inset-bottom"):
         assert token in CSS, token

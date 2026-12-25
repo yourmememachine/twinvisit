@@ -115,29 +115,17 @@ def test_localstorage_holds_only_the_conn_mode_preference():
     # connection-mode preference calls, under its one key — and
     # the token key never appears in any of them.
     assert 'const CONN_MODE_KEY = "twinvisit_conn_mode";' in JS
-    calls = re.findall(r"localStorage\.\w+\([^)]*\)", JS)
-    assert calls, "the connection-mode preference must use localStorage"
-    for call in calls:
-        assert re.fullmatch(
-            r"localStorage\.(?:getItem\((?:CONN_MODE_KEY|GUIDE_LANG_KEY|\"twinvisit-talk-\" \+ clone\.id)"
-            r"|setItem\((?:CONN_MODE_KEY|GUIDE_LANG_KEY|\"twinvisit-talk-\" \+ clone\.id), [^)]*)\)", call), call
-        assert "TOKEN_KEY" not in call and "token" not in call.lower()
+    # Preferences, a random demo id and an ASR hint; never the sign-in token.
+    calls = re.findall(r"localStorage\.\w+\([^,)]*", JS)
+    keys = {c.split("(", 1)[1] for c in calls}
+    assert keys == {"CONN_MODE_KEY", "GUIDE_LANG_KEY", '"twinvisit-talk-" + clone.id',
+                    '"twinvisit-asr-fallback"', '"twinvisit-demo-token"'}, keys
+    assert not any("TOKEN_KEY" in k for k in keys)
 
 
-def test_sessionstorage_is_used_only_for_the_token_key():
-    calls = re.findall(r"sessionStorage\.\w+\([^)]*\)", JS)
-    assert calls, "the token helpers must use sessionStorage"
-    for call in calls:
-        assert re.fullmatch(
-            r"sessionStorage\.(?:setItem\(TOKEN_KEY, token"
-            r"|getItem\(TOKEN_KEY"
-            r"|removeItem\(TOKEN_KEY)\)", call), call
-    # Exactly the three helper operations, nothing else.
-    assert sorted(c.split("(")[0] for c in calls) == [
-        "sessionStorage.getItem",
-        "sessionStorage.removeItem",
-        "sessionStorage.setItem",
-    ]
+def test_sessionstorage_is_used_only_for_the_token_and_reload_flag():
+    calls = re.findall(r"sessionStorage\.\w+\([^,)]*", JS)
+    assert {c.split("(", 1)[1] for c in calls} == {"TOKEN_KEY", '"tv-reloaded-" + tag'}
 
 
 # ----- docs state the new trade-off, and not the old one -----

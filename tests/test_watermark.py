@@ -138,25 +138,12 @@ def test_frontend_reads_no_query_flags_and_storage_is_token_only():
     # localStorage call must be one of the two preference calls,
     # and the painter itself consults no storage (checked above).
     assert 'const CONN_MODE_KEY = "twinvisit_conn_mode";' in JS
-    ls_calls = re.findall(r"localStorage\.\w+\([^)]*\)", JS)
-    assert ls_calls, "the connection-mode preference must use localStorage"
-    for call in ls_calls:
-        assert re.fullmatch(
-            r"localStorage\.(?:getItem\((?:CONN_MODE_KEY|GUIDE_LANG_KEY|\"twinvisit-talk-\" \+ clone\.id)"
-            r"|setItem\((?:CONN_MODE_KEY|GUIDE_LANG_KEY|\"twinvisit-talk-\" \+ clone\.id), [^)]*)\)", call), call
-    # sessionStorage exists for exactly one thing — the session
-    # token, under its one allowlisted key — so no stored flag can
-    # reach the painter either. Every sessionStorage call in the
-    # client must be one of the three token-helper calls.
-    calls = re.findall(r"sessionStorage\.\w+\([^)]*\)", JS)
-    assert calls, "the token helpers must use sessionStorage"
-    for call in calls:
-        assert re.fullmatch(
-            r"sessionStorage\.(?:setItem\(TOKEN_KEY, token"
-            r"|getItem\(TOKEN_KEY"
-            r"|removeItem\(TOKEN_KEY)\)", call), call
+    keys = {c.split("(", 1)[1] for c in re.findall(r"localStorage\.\w+\([^,)]*", JS)}
+    assert keys == {"CONN_MODE_KEY", "GUIDE_LANG_KEY", '"twinvisit-talk-" + clone.id',
+                    '"twinvisit-asr-fallback"', '"twinvisit-demo-token"'}, keys
+    skeys = {c.split("(", 1)[1] for c in re.findall(r"sessionStorage\.\w+\([^,)]*", JS)}
+    assert skeys == {"TOKEN_KEY", '"tv-reloaded-" + tag'}, skeys
     assert 'const TOKEN_KEY = "twinvisit_token";' in JS
-
 
 def test_api_has_no_watermark_field(tmp_path, monkeypatch):
     monkeypatch.setenv("TWINVISIT_DATA_DIR", str(tmp_path / "data"))

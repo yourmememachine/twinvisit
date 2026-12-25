@@ -31,12 +31,12 @@ def model():
     return _model
 
 
-def transcribe(path: str, lang: str = "") -> dict:
+def transcribe(path: str, lang: str = "", force: bool = False) -> dict:
     base = (lang or "").split("-")[0].lower() or None
     # Detect first: the picker is a hint, not proof of what was said.
     opts = dict(vad_filter=True, beam_size=1, condition_on_previous_text=False)
-    segments, info = model().transcribe(path, language=None, **opts)
-    if base and getattr(info, "language_probability", 1.0) < 0.6:
+    segments, info = model().transcribe(path, language=base if force else None, **opts)
+    if not force and base and getattr(info, "language_probability", 1.0) < 0.6:
         segments, info = model().transcribe(path, language=base, **opts)
     text = " ".join(s.text.strip() for s in segments).strip()
     return {"ok": True, "text": text,
@@ -56,7 +56,7 @@ def main() -> None:
             continue
         try:
             req = json.loads(line)
-            out = transcribe(req["path"], req.get("lang") or "")
+            out = transcribe(req["path"], req.get("lang") or "", bool(req.get("force")))
         except Exception as exc:
             out = {"ok": False, "error": type(exc).__name__}
         print(json.dumps(out, ensure_ascii=False), flush=True)

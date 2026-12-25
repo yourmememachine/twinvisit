@@ -148,11 +148,7 @@ automatically: no push, no email. Your in-app "due today" list
 is the whole delivery, and what happens next (a capsule, a room)
 is your tap.
 
-**One small device preference.** Your connection-mode choice
-(Full / Light / Voice only) is remembered in this browser's
-local storage under one key, so the picture setting survives a
-reload. It holds nothing but that choice — your sign-in token is
-never in local storage (see Sessions below).
+**What your browser stores.** Your browser keeps the sign-in token in session storage. Local storage keeps your connection mode, guide language, per-clone talk session, speech-recognition preference and a random Maya demo id; session storage also holds a one-time reload flag. The sign-in token is never in local storage.
 
 ## Family vault and safe-words
 
@@ -185,15 +181,7 @@ word passes it, so share it the way you would a house key.
 ## Consent and age
 
 Consent here is a **recorded attestation, not a voice
-verification.** Making a clone works like this: you record yourself
-in the browser speaking that clone's consent phrase, and you
-confirm that the recording is you speaking it. The server checks
-that an in-browser recording was submitted together with the exact
-phrase text, and that the recording's bytes are real audio. The
-server **cannot listen to the recording**: it does not verify that
-the voice in it is yours, or that the words spoken match the
-phrase. A clone activates on that attestation, and this notice does
-not claim more for it than that.
+verification.** You record yourself reading that clone's consent phrase and confirm the recording is you. The server checks that the phrase text and real audio arrived. On-server speech recognition may check whether the words of your phrase are heard and records the result. It cannot tell who is speaking, so this is a recorded attestation, not a voice verification. Real voice verification is a hard gate we would need before treating it as proof of identity.
 
 Your sample is used only to build your own clone's voice on our
 server. It is never sold, never used to train public models, and
@@ -271,3 +259,9 @@ The demo stores the name, language and facts you share, against your
 account or a random device id, until you tap Forget me (guest entries
 are removed after 90 idle days). Your question, recent turns and those
 details may be sent to an AI provider to write the reply.
+
+## Audio watermark
+
+Speech this server synthesizes carries an inaudible-by-design keyed
+mark. It can be removed by determined editing, and speech produced by
+your own device's voice does not carry it.

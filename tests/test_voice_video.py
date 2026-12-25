@@ -91,6 +91,7 @@ def test_clone_video_rejects_file_upload_and_junk(client, auth):
 
 
 def test_voice_reply_unavailable_without_provider(client, auth, monkeypatch):
+    monkeypatch.setenv("TWINVISIT_CLONE_FAST", "0")
     for var in ("ELEVENLABS_API_KEY", "TWINVISIT_ELEVENLABS_VOICE_ID",
                 "CARTESIA_API_KEY", "TWINVISIT_CARTESIA_VOICE_ID",
                 "TWINVISIT_F5_TTS"):

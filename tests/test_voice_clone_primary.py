@@ -82,8 +82,7 @@ def test_ios_unlock_clip_is_csp_safe_blob():
 def test_voice_request_fires_before_thinking_pause():
     speak = APP_JS.split("async function chatSpeakReply")[1] \
         .split("function interruptChat")[0]
-    assert speak.index("fetchClonedSentence(sentences[0]") < \
-        speak.index("await chatSleep(pause - elapsed)")
+    assert "fetchClonedSentence(sentences[0]" in speak and "chatSleep(pause" not in speak
 
 
 def test_stage_tap_while_thinking_cannot_kill_reply():

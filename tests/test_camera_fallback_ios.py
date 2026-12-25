@@ -34,12 +34,13 @@ def test_permission_refusal_breaks_chain():
 
 def test_fullscreen_safari_overlay_on_invalidstate():
     assert "showSafariCameraOverlay" in JS
-    assert 'if (name === "InvalidStateError") showSafariCameraOverlay();' in JS
+    assert "showSafariCameraOverlay();" in JS and "inAppBrowser()" in JS
     assert "safari-camera-overlay" in JS
     assert "Open the <strong>Safari</strong> app" in JS
     assert "Copy twinvisit.com" in JS
     assert "navigator.clipboard.writeText" in JS
 
 
-def test_inapp_predetect_shows_overlay():
-    assert "in-app browser camera blocked" in JS
+def test_inapp_browser_is_detected_but_camera_is_still_tried():
+    assert "function inAppBrowser" in JS
+    assert "Always try getUserMedia first" in JS

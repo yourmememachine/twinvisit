@@ -72,5 +72,6 @@ def test_clone_language_backend():
 
 
 def test_shell_v29():
-    assert "twinvisit-shell-v34" in (ROOT / "static/sw.js").read_text()
-    assert "/app.js?v=34" in HTML
+    from app.main import SHELL_VERSION as v
+    assert f"twinvisit-shell-v{v}" in (ROOT / "static/sw.js").read_text()
+    assert f"/app.js?v={v}" in HTML

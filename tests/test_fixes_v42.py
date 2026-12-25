@@ -10,15 +10,15 @@ CSS = (ROOT / "static" / "style.css").read_text(encoding="utf8")
 
 
 def test_demo_routes_use_the_proxy_aware_client_key():
-    for fn in (main.demo_voice, main.demo_chat, main._demo_allowance,
+    for fn in (main.demo_voice, main.demo_chat,
                main.demo_memory_save):
         source = inspect.getsource(fn)
         assert "_client_key(request)" in source, fn.__name__
         assert "request.client.host" not in source, fn.__name__
 
 
-def test_demo_address_cap_resets_daily():
-    assert "_client_key(request) + day" in inspect.getsource(main._demo_allowance)
+def test_maya_has_no_talk_allowance():
+    assert not hasattr(main, "_demo_allowance")
 
 
 def test_demo_voice_never_holds_a_request_thread():

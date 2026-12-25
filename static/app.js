@@ -1826,6 +1826,9 @@ $("consent-rec-btn").addEventListener("click", async () => {
   }
   const steps = [
     { name: "neutral", text: gt.neutral, secs: 2.5, detect: false },
+    // Consent: the person says this account's own phrase, first.
+    ...(state.draft && state.draft.consent_phrase ? [{ name: "read", secs: 6,
+      text: gt.read[0].split(/[“«„「]/)[0] + "“" + state.draft.consent_phrase + "”" }] : []),
     ...gt.read.map((text) => ({ name: "read", text, secs: 6, detect: false })),
     ...(quick ? [] : exprPrompts.map(([name, text]) =>
       ({ name, text, secs: 4, detect: true }))),
@@ -2674,7 +2677,7 @@ function voiceForLanguage(lang) {
   return deviceVoices.find((v) => (v.lang || "").toLowerCase().split("-")[0] === base) || null;
 }
 
-function speak(text, clone, lang) {
+function speak(text, clone, lang, noCaption) {
   return new Promise((resolve) => {
     if (!("speechSynthesis" in window) || !voiceOn) { resolve(); return; }
     if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
@@ -2686,7 +2689,7 @@ function speak(text, clone, lang) {
     if (voice) utter.voice = voice;
     if (clone) { utter.pitch = clone.pitch; utter.rate = clone.speed; }
     $("talk-stage").classList.add("speaking");
-    $("talk-caption").textContent = text;
+    if (!noCaption) $("talk-caption").textContent = text;
     utter.onend = utter.onerror = () => { $("talk-stage").classList.remove("speaking"); resolve(); };
     speechSynthesis.speak(utter);
   });
@@ -4543,6 +4546,12 @@ async function demoSpeakReply(answer, startedAt, lang) {
       if (retry && token === demoState.speakToken) {
         setDemoMode("speaking");
         await playCloneAudio(retry, "demo");
+      } else if (token === demoState.speakToken && lang &&
+                 !["en","es","fr","hi","te","zh"].includes(lang.split("-")[0]) &&
+                 voiceForLanguage(lang)) {
+        // No server base voice for this language: labelled device
+        // backup in that language beats garble or silence.
+        await speak(sentence, null, lang, true); // Maya: no captions
       } else if (token === demoState.speakToken) {
         // Never fail silently: hear button holds the exact
         // bytes; no caption text is shown for Maya.
@@ -4699,7 +4708,7 @@ $("welcome-demo").addEventListener("click", async () => {
     ? "Welcome back" + (mem.name ? ", " + mem.name : "") + "! It's Maya." +
       (fact ? " Last time you told me: " + fact + "." : "") + " Ask me something."
     : "Hello! I'm Maya, a sample clone. Ask me something.");
-  demoSpeakReply(greet, Date.now(), mem.language || "en-US");
+  demoSpeakReply(greet, Date.now(), greetByLang[mem.language] ? mem.language : "en-US");
 });
 $("demo-type").addEventListener("click", () => {
   stopHandsFree("demo"); // choosing to type ends the voice loop
@@ -6300,7 +6309,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 67;
+const SHELL_VERSION = 68;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

@@ -14,13 +14,13 @@ Going live does **not** mean paying for data storage for user videos,
 because the app is storage-minimal by design:
 
 - **Recordings stay on the user's device.** Mirror sessions and
-  consent recordings are captured in the browser and downloaded by
-  the user. The server has no video upload endpoint, so no bulk video
-  ever reaches the server.
+  consent recordings are captured in the browser. One watermarked
+  video per clone (up to 40 MB) is uploaded when a clone is created;
+  Mirror sessions are not uploaded.
 - **The server only stores small things:** clone profiles and talk
   lines (rows in a database) and one voice sample per clone, capped
-  at 5 MB of audio. A thousand users with one clone each is, at most,
-  about 5 GB of samples — and most users will store far less.
+  at 5 MB of audio, plus that video and its face frames. A thousand
+  users with one clone each can need about 45 GB.
 - **Free-tier path (the launch plan, $0/month):**
   - Static frontend on **Cloudflare Pages** (free tier).
   - The API as a **Cloudflare Worker** (free tier), or the FastAPI

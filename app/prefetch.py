@@ -28,8 +28,12 @@ def emotion_for(text: str) -> str:
     return "neutral"
 
 
+_SENTENCE = re.compile(r"""[^.!?…]+[.!?…]+["')\]]*\s*|[^.!?…]+$""")
+
+
 def first_clause(answer: str) -> str:
-    first = re.split(r"(?<=[.!?])\s+", answer.strip())[0]
+    parts = _SENTENCE.findall(str(answer or "")) or [str(answer or "")]
+    first = next((p.strip() for p in parts if p.strip()), "")
     if len(first) > 45:
         m = re.match(r"^(.{15,}?[,;:])\s+(.+)$", first)
         if m:

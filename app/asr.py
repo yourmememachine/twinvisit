@@ -70,7 +70,7 @@ def _warm() -> None:
                        type(exc).__name__)
 
 
-def transcribe(audio: bytes, lang: str = "") -> dict:
+def transcribe(audio: bytes, lang: str = "", force: bool = False) -> dict:
     """Bytes (Safari mp4/aac, webm/opus, wav) -> {text, language}.
 
     ffmpeg decodes to 16kHz wav first; whisper never sees the
@@ -93,7 +93,7 @@ def transcribe(audio: bytes, lang: str = "") -> dict:
         with _LOCK:  # one resident model, one question at a time
             worker = _worker()
             worker.stdin.write(json.dumps(
-                {"path": str(wav), "lang": lang or ""}) + "\n")
+                {"path": str(wav), "lang": lang or "", "force": force}) + "\n")
             worker.stdin.flush()
             reply = _read_line(worker, 90)
         result = json.loads(reply) if reply else {"ok": False}

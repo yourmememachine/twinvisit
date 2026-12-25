@@ -45,12 +45,7 @@ Home on the web (not yet purchased): twinvisit.com — see DEPLOY.md.
   save. A clone starts as a draft and activates when a sample is
   submitted in the browser together with its exact consent phrase.
   That consent step is a **recorded attestation, not a voice
-  verification**: the user records themselves speaking the phrase
-  and confirms the recording is them, and the server checks the
-  submitted phrase text and the sample's actual audio bytes (never
-  the client's claimed file type) — but the server cannot listen to
-  the recording and does not verify that the voice in it is the
-  user's, or that the words spoken match the phrase. The server
+  verification**: the server checks the phrase text and the sample's real audio bytes. On-server speech recognition may check whether the words of your phrase are heard and records the result. It cannot tell who is speaking, so this is a recorded attestation, not a voice verification. Real voice verification is a hard gate we would need before treating it as proof of identity.  The server
   enforces the 5 MB cap while the upload streams in, and stores the
   sample under a server-generated filename.
 - **Mirror Mode** — live split screen, You | Your Clone, using the
@@ -201,26 +196,16 @@ Home on the web (not yet purchased): twinvisit.com — see DEPLOY.md.
   animated figure, no camera picture), Voice only (no picture,
   speech only). A slow reported connection
   (`navigator.connection.effectiveType`, when the browser offers
-  it) suggests Light. The last choice is kept per device in local
-  storage under one key holding only that word — the single
-  local-storage entry in the app; the sign-in token is never in
-  local storage.
+  it) suggests Light. Your browser keeps the sign-in token in session storage. Local storage keeps your connection mode, guide language, per-clone talk session, speech-recognition preference and a random Maya demo id; session storage also holds a one-time reload flag. The sign-in token is never in local storage.
 
 ## Honest scope
 
 - The clone speaks in the **owner's own cloned voice**, generated
   server-side from their sample (resident Piper + OpenVoice worker).
   A labelled device voice is only a backup when that route fails.
-- **Consent is a recorded attestation:** the server checks the
-  phrase text and that the recording is real audio; it does not
-  verify the voice is the owner's. The sample is used only for
-  that owner's clone.
-- **Storage is minimal by design.** Mirror and Talk recordings are
-  made in the browser and stay on the user's device — the server has
-  no video upload endpoint at all. The only server-stored files are
-  voice samples, capped at 5 MB of audio per clone, plus small profile
-  and talk-line rows in a SQLite database. Going live does not mean
-  paying for bulk video storage; see the cost model in DEPLOY.md.
+- **Consent is a recorded attestation:** On-server speech recognition may check whether the words of your phrase are heard and records the result. It cannot tell who is speaking, so this is a recorded attestation, not a voice verification. Real voice verification is a hard gate we would need before treating it as proof of identity.
+- **What the server stores:** your voice sample, the watermarked video recorded when you create a clone,
+  face frames derived from it, and cached replies. Mirror recordings stay on your device.
 - **Time capsules are delivered in-app only.** Nothing is emailed,
   pushed or sent anywhere else in this round; the recipient sees a
   capsule when they open their inbox after its time arrives.

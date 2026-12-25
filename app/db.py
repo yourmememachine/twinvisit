@@ -329,6 +329,11 @@ CREATE TABLE IF NOT EXISTS billing_events (
 
 # Columns added after the first release; applied to older databases.
 _MIGRATIONS = {
+    "consent_events": {
+        "phrase_check": "TEXT",
+        "phrase_score": "REAL",
+        "sample_sha256": "TEXT",
+    },
     "users": {
         "age_confirmed": "INTEGER NOT NULL DEFAULT 0",
         # Timestamp of the owner's vault attestation that their

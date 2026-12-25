@@ -153,4 +153,5 @@ def test_frontend_room_guards_pinned():
     assert "freshShow.getTracks().forEach" in JS
     assert "roomState.cameraSeq++; // a getUserMedia" in JS
     sw = (ROOT / "static" / "sw.js").read_text()
-    assert "v29" in sw
+    from app.main import SHELL_VERSION
+    assert f"v{SHELL_VERSION}" in sw

@@ -202,7 +202,7 @@ def test_stage_is_alive_interruptible_and_camera_optional():
                     "getUserMedia"):
         assert present in JS, present
     # Human timing: a 400–700ms pause before answering.
-    assert "400 + Math.random() * 300" in JS
+    assert "400 + Math.random() * 300" not in JS  # replies are not delayed on purpose
     # Idle life: breathing + blinking, nodding while listening.
     for present in ("@keyframes breathe", "@keyframes blink",
                     "#chat-stage.listening .talk-avatar",

@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TwinVisit">
-<link rel="stylesheet" href="/style.css?v=67">
+<link rel="stylesheet" href="/style.css?v=68">
 <link rel="preload" as="image" href="/avatar/maya.webp">
 <link rel="preload" as="image" href="/avatar/clone.webp">
 </head>
@@ -61,7 +61,7 @@
               <li>1 Twin</li>
               <li>1 family member</li>
               <li>10 memories</li>
-              <li>All 14 languages</li>
+              <li>26 languages (cloned voice in 6)</li>
             </ul>
             <button class="btn wide" id="pricing-start-free">Start free</button>
           </article>
@@ -74,7 +74,7 @@
               <li>1 Twin</li>
               <li>Family access for 2</li>
               <li>Unlimited memories*</li>
-              <li>All 14 languages</li>
+              <li>26 languages (cloned voice in 6)</li>
             </ul>
             <button class="btn primary wide" id="pricing-get-plus">Get Plus</button>
           </article>
@@ -87,7 +87,7 @@
               <li>Up to 3 Twins</li>
               <li>Family access for 6</li>
               <li>Unlimited memories*</li>
-              <li>All 14 languages</li>
+              <li>26 languages (cloned voice in 6)</li>
             </ul>
             <button class="btn wide" id="pricing-get-legacy">Get Legacy Family</button>
           </article>
@@ -186,7 +186,7 @@
       <p id="demo-hint" class="chat-hint hidden">Tap to interrupt</p>
       <p class="demo-helper">Ask anything — news, advice, any language. Demo clone, not a real person.</p>
       <p id="demo-status" class="chat-status" aria-live="polite">Here with you</p>
-      <p id="demo-diag" class="chat-diag" aria-hidden="true"></p><span id="build-stamp" class="build-stamp">build v67</span>
+      <p id="demo-diag" class="chat-diag" aria-hidden="true"></p><span id="build-stamp" class="build-stamp">build v68</span>
       <span class="watermark">TwinVisit</span>
     </div>
     <div class="chat-scroll" id="demo-scroll">
@@ -242,7 +242,7 @@
     </div>
     <details class="card">
       <summary>Trust &amp; privacy</summary>
-      <p><strong>Consent is a recorded attestation.</strong> A clone activates when you record yourself in the browser reading that clone's consent phrase and confirm the recording is you. The server checks the submitted phrase and that the recording is real audio — it cannot listen to it, and does not verify the voice is yours. Your sample is used only to make your own clone's voice.</p>
+      <p><strong>Consent is a recorded attestation.</strong> A clone activates when you record yourself in the browser reading that clone's consent phrase and confirm the recording is you. The server checks the submitted phrase and that the recording is real audio. On-server speech recognition may check whether the words of your phrase are heard and records the result. It cannot tell who is speaking, so this is a recorded attestation, not a voice verification. Real voice verification is a hard gate we would need before treating it as proof of identity. Your sample is used only to make your own clone's voice.</p>
       <p><strong>Your recordings stay yours.</strong> Mirror sessions stay on your device. Your 30-second clone recording is saved in your account only — it is what lets your twin answer in your own voice and video — and deleting your clone or account deletes it.</p>
       <p><strong>Voice samples are private.</strong> The one short sample per clone is stored only in your account, capped at 5 MB, and no other account can open it.</p>
       <p><strong>Delete means delete.</strong> Deleting a clone wipes its sample and talk lines; deleting your account wipes everything — every row and every file.</p>
@@ -270,7 +270,7 @@
 
     <div class="card">
       <h2>Say this on camera</h2>
-      <p>Before you record, read this plainly: this one recording creates a representation of your appearance and voice. It is your consent and your voice sample in a single take. The recording — face and voice, watermark burned in — is saved in your account only, so your twin can talk back with your own voice and video. Only you can access it, and deleting your clone deletes it. The server checks the phrase and that the recording is real audio — it cannot listen to it or verify your voice.</p>
+      <p>Before you record, read this plainly: this one recording creates a representation of your appearance and voice. It is your consent and your voice sample in a single take. The recording — face and voice, watermark burned in — is saved in your account only, so your twin can talk back with your own voice and video. Only you can access it, and deleting your clone deletes it. The server checks the phrase text and that the recording is real audio, and may use speech recognition to check for the phrase words — it does not verify that the voice is yours.</p>
       <div id="record-language-row" class="record-language-row">
         <label class="flush"><span id="record-language-label">Your language</span>
           <select id="record-language" aria-label="Recording language"></select>
@@ -437,7 +437,7 @@
       <p class="chat-status">Here with you</p>
       <span class="watermark">TwinVisit</span>
     </div>
-    <p class="fine">Voice is your timbre from your sample; emotion and accent come from the base voice. Face is your real still frame with a moving mouth. A labelled backup voice is used only if that route ever fails.</p>
+    <p class="fine">Voice is your timbre from your sample; emotion and accent come from the base voice. Face is your real still frame with a moving mouth. Your cloned voice covers English, Spanish, French, Hindi, Telugu and Chinese; other languages use your device's voice for that language. A labelled backup voice is used only if that route ever fails.</p>
     <label>Language
       <select id="talk-language"></select>
     </label>
@@ -577,7 +577,7 @@
   <!-- Live Talk -->
   <section id="view-live" class="view hidden">
     <h1>Live Talk</h1>
-    <p class="lede">Your clone, live with one person from your family. It speaks in your cloned voice, and camera pictures stay on each device, never uploaded. This is not a streamed video call.</p>
+    <p class="lede">Your clone, live with one person from your family. Rooms use each device's built-in voice, not your own cloned voice, and camera pictures stay on each device, never uploaded. This is not a streamed video call.</p>
 
     <div id="live-setup" class="card">
       <h2>Start a room</h2>
@@ -820,7 +820,7 @@
           <li>1 Twin</li>
           <li>1 family member</li>
           <li>10 memories</li>
-          <li>All 14 languages</li>
+          <li>26 languages (cloned voice in 6)</li>
         </ul>
         <p class="fine" id="plan-free-remaining"></p>
       </article>
@@ -833,7 +833,7 @@
           <li>1 Twin</li>
           <li>Family access for 2</li>
           <li>Unlimited memories*</li>
-          <li>All 14 languages</li>
+          <li>26 languages (cloned voice in 6)</li>
         </ul>
         <button class="btn primary wide big plan-buy" data-plan="plus" data-interval="year">Plus yearly — $59.99/year</button>
         <button class="btn wide plan-buy" data-plan="plus" data-interval="month">Plus monthly — $7.99/month</button>
@@ -847,7 +847,7 @@
           <li>Up to 3 Twins</li>
           <li>Family access for 6</li>
           <li>Unlimited memories*</li>
-          <li>All 14 languages</li>
+          <li>26 languages (cloned voice in 6)</li>
         </ul>
         <button class="btn primary wide big plan-buy" data-plan="legacy" data-interval="year">Legacy yearly — $119.99/year</button>
         <button class="btn wide plan-buy" data-plan="legacy" data-interval="month">Legacy monthly — $14.99/month</button>
@@ -880,7 +880,7 @@
       <h2>World answers (only if a free AI key is connected)</h2>
       <p>By default your clone answers only from memories saved in your account, and nothing you ask leaves this server. If the owner of this TwinVisit connects a free AI key (Google Gemini or Groq) so the clone can answer questions about the world and today's news, then each question — together with the clone's saved memories, so personal answers stay grounded — is sent to that provider to form the reply, and today's headlines are read from public news feeds. No key connected means none of that happens. Your voice sample is never sent.</p>
       <h2>Consent and age</h2>
-      <p>Consent is a recorded attestation, not a voice verification. You record yourself in the browser speaking the clone's consent phrase and confirm that recording is you; the server checks that an in-browser recording arrived with the exact phrase text and that its bytes are real audio. The server cannot listen to the recording: it does not verify that the voice is yours or that the words spoken match the phrase, and a clone activates on that attestation. Your sample is used only to build your own clone's voice, never sold, never used to train public models, and deleted with your clone. Accounts are for adults — you must confirm you are 18 or older to register. One trade-off, stated plainly: registering with an email that already has an account says so (HTTP 409), so sign-up can reveal whether an email is registered; that is accepted for this version, while sign-in returns one generic message and spends the same checking time either way.</p>
+      <p>Consent is a recorded attestation, not a voice verification. You record yourself in the browser speaking the clone's consent phrase and confirm that recording is you; the server checks that an in-browser recording arrived with the exact phrase text and that its bytes are real audio. On-server speech recognition may check whether the words of your phrase are heard and records the result. It cannot tell who is speaking, so this is a recorded attestation, not a voice verification. Real voice verification is a hard gate we would need before treating it as proof of identity. A clone activates on that attestation. Your sample is used only to build your own clone's voice, never sold, never used to train public models, and deleted with your clone. Accounts are for adults — you must confirm you are 18 or older to register. One trade-off, stated plainly: registering with an email that already has an account says so (HTTP 409), so sign-up can reveal whether an email is registered; that is accepted for this version, while sign-in returns one generic message and spends the same checking time either way.</p>
       <h2>Sessions</h2>
       <p>Your sign-in token is kept in your tab's session storage — never in local storage — so a page reload (common on phones while the camera is recording) restores your session instead of signing you out, and it is cleared when you close the tab. While it is stored, what protects it is the app's defence against cross-site scripting: a strict Content Security Policy, and all user text shown only as plain text, never as markup.</p>
       <h2>Your family, memories and capsules</h2>
@@ -894,7 +894,7 @@
       <p><strong>Rooms.</strong> A Live Talk room is only ever between a clone's owner and one person in their family, and before the first room between a guest and a clone, both sides record a one-time lobby confirmation — the owner confirming the clone is theirs, the guest confirming they understand they are talking with an AI twin — each with its timestamp. The room's panel always carries an "AI Twin" badge. What the server stores for a room is its text channel: the lines, moods, reactions and captions the two of you send, in order, so both sides see the same conversation — plus who opened and ended it. Camera pictures are never part of it: your mirror view and your guest's own camera preview are shown on each person's own device and never uploaded, and the room is not a streamed video call. Each device speaks the clone's lines with its own device speech. If a clone has a family safe-word, the guest must hold a live conversation pass (see above) to join. Ending a room keeps a short summary for the owner — duration, number of lines, number of reactions, who ended it — and the room's text stays with the owner's and guest's accounts until the clone or an account is deleted.</p>
       <p><strong>Translation.</strong> "Say it in another language" runs on your own device, using the browser's built-in on-device translator when it offers one. Your line is never sent to a translation service. When the browser has no on-device translator, the line is spoken exactly as typed, and the app says so instead of pretending it translated.</p>
       <p><strong>Check-ins.</strong> A check-in is a plan you save — a person in your family, a weekday, a local time, a message. Nothing is sent automatically: no push, no email. Your in-app "due today" list is the whole delivery, and what happens next (a capsule, a room) is your tap.</p>
-      <p><strong>One small device preference.</strong> Your connection-mode choice (Full / Light / Voice only) is remembered in this browser's local storage under one key, so the picture setting survives a reload. It holds nothing but that choice — your sign-in token is never in local storage (see Sessions above).</p>
+      <p><strong>What your browser stores.</strong> Your browser keeps the sign-in token in session storage. Local storage keeps your connection mode, guide language, per-clone talk session, speech-recognition preference and a random Maya demo id; session storage also holds a one-time reload flag. The sign-in token is never in local storage.</p>
       <h2>Account codes</h2>
       <p>Sign-up is finished with a 5-digit code emailed to you, and a forgotten password is reset the same way. Only a hash of each code is stored, each code expires in 10 minutes and allows only a few tries, and a code is never shown inside the app — it only ever travels by email. Asking for a reset code always gets the same answer whether or not the email has an account, so that form cannot be used to check who is registered. A successful password reset replaces your password and signs your account out on every device.</p>
       <button class="btn" data-go="home">Back</button>
@@ -933,6 +933,6 @@
 </nav>
 
 <script src="/vendor/mediapipe-pose/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk"></script>
-<script src="/app.js?v=67"></script>
+<script src="/app.js?v=68"></script>
 </body>
 </html>

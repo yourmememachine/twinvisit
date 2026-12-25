@@ -41,7 +41,7 @@ class ToneColorConverter:
     def load_ckpt(self, ckpt_path: str) -> None:
         checkpoint = torch.load(
             ckpt_path, map_location=torch.device(self.device),
-            weights_only=False)
+            weights_only=True)
         self.model.load_state_dict(checkpoint["model"], strict=False)
 
     def extract_se(self, ref_wav_list, se_save_path=None):

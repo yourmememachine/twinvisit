@@ -43,7 +43,8 @@ def test_create_is_one_screen_no_wizard():
 def test_create_needs_recording_and_explicit_confirmation():
     # The finish button stays disabled until a sample exists AND
     # the "this recording is me" box is ticked.
-    assert "state.sampleBlob && $(\"consent-confirm\").checked" in JS
+    assert '["consent-confirm","consent-ack-circle","consent-ack-watermark"]' in JS
+    assert "ready: !!(state.draft && state.sampleBlob && !ticks.length)" in JS
     assert "This recording is me, and this clone is mine." in HTML
 
 
