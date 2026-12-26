@@ -660,7 +660,8 @@ def _search_one(kind:str,query:str)->list[str]:
             snippet=clean(snips[i]) if i<len(snips) else ""
             out.append(f"[{day} · DuckDuckGo] {title}"+(f" — {snippet}" if snippet else ""))
         return [x[:360] for x in out]
-    except Exception:
+    except Exception as exc:
+        logger.warning("search %s failed: %s", kind, type(exc).__name__)
         return []
 
 def web_search(query:str,limit:int=8)->list[str]:
