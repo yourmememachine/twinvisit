@@ -2547,6 +2547,7 @@ def delete_account(
             conn.execute("DELETE FROM talk_usage WHERE user_id = ?", (uid,))
             conn.execute("DELETE FROM demo_memory WHERE owner_key = ?", (f"user:{uid}",))
             conn.execute("DELETE FROM clones WHERE user_id = ?", (uid,))
+            conn.execute("DELETE FROM brain_api_keys WHERE user_id = ?", (uid,))
             conn.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
             conn.execute("DELETE FROM password_resets WHERE user_id = ?", (uid,))
             conn.execute("DELETE FROM pending_registrations WHERE email = ?", (user["email"],))
@@ -3333,7 +3334,7 @@ def ensure_face_bank(video, folder, windows=None, force=False) -> bool:
     return True
 
 
-SHELL_VERSION = 77
+SHELL_VERSION = 78
 
 
 @app.get("/api/build")
@@ -6616,6 +6617,10 @@ app.include_router(routes_checkins.build(sys.modules[__name__]))
 
 from . import routes_safeword  # noqa: E402
 app.include_router(routes_safeword.build(sys.modules[__name__]))
+
+
+from . import routes_brain_api  # noqa: E402
+app.include_router(routes_brain_api.build())
 
 
 # ---------- frontend ----------

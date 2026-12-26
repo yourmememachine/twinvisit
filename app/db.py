@@ -320,6 +320,16 @@ CREATE TABLE IF NOT EXISTS demo_memory (
     talk_seconds INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS brain_api_keys (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    name TEXT NOT NULL DEFAULT '',
+    key_hash TEXT UNIQUE NOT NULL,
+    prefix TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    last_used_at TEXT,
+    revoked_at TEXT
+);
 CREATE TABLE IF NOT EXISTS billing_events (
     id TEXT PRIMARY KEY,
     type TEXT NOT NULL DEFAULT '',
