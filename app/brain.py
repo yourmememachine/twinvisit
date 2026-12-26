@@ -528,7 +528,15 @@ def _fetch_url(url: str, timeout: float = 8) -> bytes:
     if not url.lower().startswith("https://"):
         raise ValueError("feeds must be https")
     req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0 TwinVisit/1.0"})
-    with _open(req,timeout) as res: body=res.read(_MAX_FEED_BYTES+1)
+    try:
+        with _open(req,timeout) as res: body=res.read(_MAX_FEED_BYTES+1)
+    except Exception as exc:
+        # Truncated stream (image provider/proxy): salvage the
+        # partial bytes — a large partial JPEG still renders.
+        partial = getattr(exc, "partial", None)
+        if partial and len(partial) >= 8000:
+            return partial
+        raise
     if len(body)>_MAX_FEED_BYTES: raise ValueError("feed response too large")
     return body
 
@@ -707,11 +715,15 @@ def generate_image(prompt: str):
     q = urllib.parse.quote(clean)
     attempts = [
         f"https://image.pollinations.ai/prompt/{q}?width=512&height=512&nologo=true",
+        f"https://image.pollinations.ai/prompt/{q}?width=512&height=512",
         f"https://image.pollinations.ai/prompt/{q}?width=512&height=512&nologo=true&model=turbo&seed=11",
-        f"https://image.pollinations.ai/prompt/{q}?width=512&height=512&nologo=true&model=flux&seed=7",
         f"https://image.pollinations.ai/prompt/{q}?width=512&height=512&nologo=true&seed=42",
+        f"https://image.pollinations.ai/prompt/{q}?width=384&height=384&nologo=true&seed=99",
+        f"https://image.pollinations.ai/prompt/{q}?width=512&height=512&nologo=true&model=flux&seed=7",
     ]
-    for url in attempts:
+    for i, url in enumerate(attempts):
+        if i:
+            time.sleep(1.5)  # provider rate-limits bursts
         try:
             raw = _fetch_url(url, timeout=90)
         except Exception:
