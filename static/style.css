@@ -1715,3 +1715,10 @@ body.demo-fullscreen #demo-messages li.me { background: var(--gold); }
 
 .chat-list .upload-preview { max-height: 220px; object-fit: cover; }
 .chat-list .img-note { opacity: .75; font-style: italic; }
+
+/* v115 Maya polish: clean composer + bubbles */
+.chat-input-row input { flex: 1 1 auto; min-width: 0; }
+.chat-input-row .btn { flex: none; padding: 0 14px; }
+#demo-upload, #demo-mic, #demo-type-close { width: 52px; padding: 0; font-size: 19px; }
+.chat-list .maya-img { width: 100%; max-width: 300px; max-height: 300px; object-fit: cover; }
+.chat-list li { max-width: 86%; }
