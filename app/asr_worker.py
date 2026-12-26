@@ -33,11 +33,14 @@ def model():
 
 def transcribe(path: str, lang: str = "", force: bool = False) -> dict:
     base = (lang or "").split("-")[0].lower() or None
-    # Detect first: the picker is a hint, not proof of what was said.
-    opts = dict(vad_filter=True, beam_size=1, condition_on_previous_text=False)
-    segments, info = model().transcribe(path, language=base if force else None, **opts)
-    if not force and base and getattr(info, "language_probability", 1.0) < 0.6:
-        segments, info = model().transcribe(path, language=base, **opts)
+    # Fast single pass: picker/forced language is authoritative for
+    # the reply (v86 picker-wins), so skip detection + possible second
+    # full decode. No language given -> detect once. Greedy decode.
+    opts = dict(vad_filter=True, beam_size=1, best_of=1, temperature=0.0,
+                condition_on_previous_text=False,
+                vad_parameters=dict(min_silence_duration_ms=300,
+                                    speech_pad_ms=100))
+    segments, info = model().transcribe(path, language=base, **opts)
     text = " ".join(s.text.strip() for s in segments).strip()
     return {"ok": True, "text": text,
             "language": getattr(info, "language", base or "") or ""}

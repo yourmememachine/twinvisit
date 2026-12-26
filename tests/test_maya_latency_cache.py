@@ -16,10 +16,10 @@ WORKER = (ROOT / "app" / "clone_worker.py").read_text()
 
 
 def test_shell_v60_everywhere():
-    assert "twinvisit-shell-v88" in SW
-    assert "/app.js?v=88" in SW and "/style.css?v=88" in SW
-    assert "SHELL_VERSION = 88" in JS
-    assert "SHELL_VERSION = 88" in MAIN
+    assert "twinvisit-shell-v89" in SW
+    assert "/app.js?v=89" in SW and "/style.css?v=89" in SW
+    assert "SHELL_VERSION = 89" in JS
+    assert "SHELL_VERSION = 89" in MAIN
 
 
 def test_no_stale_shell_trap():

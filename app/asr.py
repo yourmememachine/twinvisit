@@ -85,7 +85,7 @@ def transcribe(audio: bytes, lang: str = "", force: bool = False) -> dict:
         proc = subprocess.run(
             ["ffmpeg", "-y", "-v", "error", "-i", str(src),
              "-ar", "16000", "-ac", "1", "-t", "30", str(wav)],
-            timeout=30, stdout=subprocess.DEVNULL,
+            timeout=10, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL)
         if proc.returncode != 0 or not wav.exists() \
                 or wav.stat().st_size < 2000:
@@ -95,7 +95,7 @@ def transcribe(audio: bytes, lang: str = "", force: bool = False) -> dict:
             worker.stdin.write(json.dumps(
                 {"path": str(wav), "lang": lang or "", "force": force}) + "\n")
             worker.stdin.flush()
-            reply = _read_line(worker, 90)
+            reply = _read_line(worker, 30)
         result = json.loads(reply) if reply else {"ok": False}
         if not result.get("ok"):
             if worker.poll() is not None:

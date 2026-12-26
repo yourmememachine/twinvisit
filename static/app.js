@@ -4030,7 +4030,7 @@ async function listenByRecording(opts) {
       form.append("file", blob, "question." + extForMime(made.mime, "m4a"));
       form.append("language", opts.lang || "");
       const out = await api("/api/transcribe",
-        { method: "POST", body: form, timeout: 90000 });
+        { method: "POST", body: form, timeout: 30000 });
       const text = (out.text || "").trim();
       opts.onDone();
       if (!text) { opts.onFail(MIC_HELP["no-speech"]); return; }
@@ -4067,13 +4067,13 @@ async function listenByRecording(opts) {
       for (const v of data) sum += (v - 128) * (v - 128);
       const rms = Math.sqrt(sum / data.length) / 128;
       if (rms > 0.03) { spoke = true; quietSince = 0; }
-      else if (spoke && Date.now() - started > 900) {
+      else if (spoke && Date.now() - started > 600) {
         if (!quietSince) quietSince = Date.now();
-        else if (Date.now() - quietSince > 1400) {
+        else if (Date.now() - quietSince > 800) {
           st.finishListening(); return;
         }
       }
-      silenceTimer = setTimeout(tick, 120);
+      silenceTimer = setTimeout(tick, 80);
     };
     tick();
   } catch (e) { /* tap-to-stop + max timer still work */ }
@@ -6342,7 +6342,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 88;
+const SHELL_VERSION = 89;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */
