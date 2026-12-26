@@ -1722,3 +1722,7 @@ body.demo-fullscreen #demo-messages li.me { background: var(--gold); }
 #demo-upload, #demo-mic, #demo-type-close { width: 52px; padding: 0; font-size: 19px; }
 .chat-list .maya-img { width: 100%; max-width: 300px; max-height: 300px; object-fit: cover; }
 .chat-list li { max-width: 86%; }
+
+.chat-input-row { flex-wrap: nowrap; }
+#demo-upload, #demo-mic, #demo-type-close { width: 46px; min-height: 52px; }
+.chat-input-row .btn.primary { padding: 0 16px; }
