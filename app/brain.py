@@ -626,8 +626,10 @@ def clean_headline(text: str) -> str:
     t = clean_news_text(re.split(r"\s+—\s+", text or "", maxsplit=1)[0])
     # Trailing " - Source" tag (Google News style): short,
     # capitalised, or a domain/news name — never spoken.
-    m = re.search(r"\s+-\s+([A-Z][\w.&'’-]*(?: [A-Z][\w.&'’-]*|\.com){0,3})\.?$", t)
-    if m and (len(m.group(1).split()) <= 4):
+    for _ in range(3):
+        m = re.search(r"\s+-\s+([A-Z][\w.&!'’-]*(?: [A-Z][\w.&!'’-]*|\.com){0,3})\.?$", t)
+        if not m or len(m.group(1).split()) > 4:
+            break
         t = t[:m.start()]
     return t
 
