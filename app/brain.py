@@ -534,7 +534,7 @@ def _fetch_url(url: str, timeout: float = 8) -> bytes:
         # Truncated stream (image provider/proxy): salvage the
         # partial bytes — a large partial JPEG still renders.
         partial = getattr(exc, "partial", None)
-        if partial and len(partial) >= 8000:
+        if partial and len(partial) >= 4000:
             return partial
         raise
     if len(body)>_MAX_FEED_BYTES: raise ValueError("feed response too large")
@@ -693,16 +693,103 @@ def _image_media(raw: bytes):
     truncates JPEG streams (no FFD9 end marker) — browsers render
     them fine, so a large JPEG is accepted and repaired by the
     caller appending the end marker; tiny/invalid is rejected."""
-    if raw[:3] == b"\xff\xd8\xff" and len(raw) >= 8000:
+    if raw[:3] == b"\xff\xd8\xff" and len(raw) >= 4000:
         return "image/jpeg"
-    if raw[:8] == b"\x89PNG\r\n\x1a\n" and len(raw) >= 8000:
+    if raw[:8] == b"\x89PNG\r\n\x1a\n" and len(raw) >= 4000:
         return "image/png"
     return None
 
+def _local_art(prompt: str) -> bytes:
+    """Painted fallback art (v120): a seeded landscape made on
+    this server with numpy, PNG-encoded with zlib. Used only
+    when every free provider fails, so Maya never says busy."""
+    import hashlib, struct, zlib
+    seed = int(hashlib.sha256(prompt.lower().encode()).hexdigest()[:8], 16)
+    rng = __import__("numpy").random.default_rng(seed)
+    np = __import__("numpy")
+    W = H = 512
+    q = prompt.lower()
+    if any(w in q for w in ("night", "moon", "star", "midnight")):
+        top, mid, low = (8,12,38), (24,32,72), (52,64,110)
+        hill1, hill2, ground, orb = (20,28,54), (14,20,40), (10,14,28), (238,240,220)
+        stars = True
+    elif any(w in q for w in ("ocean", "sea", "beach", "wave", "lake", "river")):
+        top, mid, low = (64,140,190), (120,190,220), (210,235,240)
+        hill1, hill2, ground, orb = (40,110,160), (28,90,140), (16,70,120), (255,214,120)
+        stars = False
+    elif any(w in q for w in ("snow", "winter", "ice", "frozen")):
+        top, mid, low = (110,150,200), (180,205,230), (240,246,252)
+        hill1, hill2, ground, orb = (200,218,238), (225,236,248), (245,250,255), (255,230,170)
+        stars = False
+    elif any(w in q for w in ("sunset", "evening", "dusk", "orange")):
+        top, mid, low = (58,38,96), (196,84,84), (250,176,96)
+        hill1, hill2, ground, orb = (96,52,80), (64,36,62), (40,26,44), (255,196,110)
+        stars = False
+    elif any(w in q for w in ("forest", "tree", "garden", "flower", "green", "jungle")):
+        top, mid, low = (96,170,190), (170,220,200), (240,248,220)
+        hill1, hill2, ground, orb = (70,140,96), (46,110,72), (30,84,52), (255,224,140)
+        stars = False
+    elif any(w in q for w in ("desert", "sand", "cactus")):
+        top, mid, low = (90,160,220), (220,200,160), (250,226,180)
+        hill1, hill2, ground, orb = (232,190,130), (218,168,104), (200,146,84), (255,214,120)
+        stars = False
+    else:  # TwinVisit teal/gold dawn
+        top, mid, low = (13,37,38), (24,80,84), (224,196,138)
+        hill1, hill2, ground, orb = (22,72,72), (16,54,56), (10,36,38), (240,214,150)
+        stars = False
+    yy = np.linspace(0, 1, H)[:, None]
+    img = np.zeros((H, W, 3), dtype=float)
+    for c in range(3):
+        img[:, :, c] = np.where(yy < 0.55,
+            top[c] + (mid[c]-top[c]) * (yy/0.55),
+            mid[c] + (low[c]-mid[c]) * ((yy-0.55)/0.45))
+    xs = np.arange(W)
+    # sun / moon with glow
+    ox, oy = int(rng.uniform(120, 392)), int(rng.uniform(90, 200))
+    dist = np.sqrt((xs[None, :]-ox)**2 + (np.arange(H)[:, None]-oy)**2)
+    glow = np.clip(1 - dist/190, 0, 1) ** 2 * 0.55
+    for c in range(3):
+        img[:, :, c] += glow * orb[c]
+    img[dist < 42] = orb
+    if stars:
+        for _ in range(260):
+            sx, sy = int(rng.uniform(0, W)), int(rng.uniform(0, 300))
+            img[sy, sx] = (255, 255, 255)
+    def ridge(base, amp, col):
+        ph = rng.uniform(0, 6.28, 3); fr = rng.uniform(0.004, 0.02, 3)
+        line = base + sum(amp/(i+1) * np.sin(xs*fr[i] + ph[i]) for i in range(3))
+        mask = np.arange(H)[:, None] > line[None, :]
+        img[mask] = col
+        return line
+    ridge(300, 46, hill1)
+    line2 = ridge(368, 34, hill2)
+    ridge(438, 20, ground)
+    # pine silhouettes on the near ridge
+    dark = tuple(max(0, c-14) for c in ground)
+    for _ in range(26):
+        tx = int(rng.uniform(8, W-8)); th = int(rng.uniform(26, 64))
+        ty = int(line2[tx]) + int(rng.uniform(18, 90))
+        for row in range(th):
+            half = max(1, int((row/th) * th * 0.30))
+            y0 = ty - th + row
+            if 0 <= y0 < H:
+                img[y0, max(0, tx-half):min(W, tx+half)] = dark
+    raw = np.clip(img, 0, 255).astype("uint8")
+    rows = b"".join(b"\x00" + raw[i].tobytes() for i in range(H))
+    def chunk(tag, data):
+        return (struct.pack(">I", len(data)) + tag + data +
+                struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff))
+    return (b"\x89PNG\r\n\x1a\n" +
+            chunk(b"IHDR", struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0)) +
+            chunk(b"IDAT", zlib.compress(rows, 6)) + chunk(b"IEND", b""))
+
 def generate_image(prompt: str):
-    """Generate + cache one image. Returns (cache_id, media) or
-    (None, None) after every model/seed attempt fails."""
+    """Generate + cache one image (v120). Free providers are
+    raced in parallel (different models/seeds); if every one
+    fails, painted local art is cached instead — Maya never
+    answers 'busy'. Returns (cache_id, media)."""
     import hashlib
+    from concurrent.futures import ThreadPoolExecutor, as_completed
     clean = " ".join(re.sub(r"[\x00-\x1f<>]", " ", prompt or "").split())[:300]
     if not clean:
         return None, None
@@ -713,32 +800,42 @@ def generate_image(prompt: str):
         if hit and now - hit[0] < _IMAGE_TTL:
             return cid, hit[2]
     q = urllib.parse.quote(clean)
-    attempts = [
-        f"https://image.pollinations.ai/prompt/{q}?width=512&height=512&nologo=true",
-        f"https://image.pollinations.ai/prompt/{q}?width=512&height=512",
-        f"https://image.pollinations.ai/prompt/{q}?width=512&height=512&nologo=true&model=turbo&seed=11",
-        f"https://image.pollinations.ai/prompt/{q}?width=512&height=512&nologo=true&seed=42",
-        f"https://image.pollinations.ai/prompt/{q}?width=384&height=384&nologo=true&seed=99",
-        f"https://image.pollinations.ai/prompt/{q}?width=512&height=512&nologo=true&model=flux&seed=7",
+    base = "https://image.pollinations.ai/prompt/" + q
+    waves = [
+        [f"{base}?width=512&height=512&nologo=true&seed={seed}",
+         f"{base}?width=512&height=512&nologo=true&model=sana&seed={seed+1}",
+         f"{base}?width=512&height=512&nologo=true&model=flux&seed={seed+2}",
+         f"{base}?width=512&height=512&nologo=true&model=turbo&seed={seed+3}"]
+        for seed in (int(cid[:4], 16) % 9000, int(cid[4:8], 16) % 9000)
     ]
-    for i, url in enumerate(attempts):
-        if i:
-            time.sleep(1.5)  # provider rate-limits bursts
-        try:
-            raw = _fetch_url(url, timeout=90)
-        except Exception:
-            continue
+    def _try(url):
+        raw = _fetch_url(url, timeout=40)
         media = _image_media(raw)
         if not media:
-            continue
+            raise ValueError("not an image")
         if media == "image/jpeg" and raw[-2:] != b"\xff\xd9":
             raw = raw + b"\xff\xd9"  # repair truncated stream
-        with _IMAGE_CACHE_LOCK:
-            _IMAGE_CACHE[cid] = (time.time(), raw[:4_000_000], media)
-            while len(_IMAGE_CACHE) > 20:  # bound memory
-                _IMAGE_CACHE.pop(next(iter(_IMAGE_CACHE)))
-        return cid, media
-    return None, None
+        return raw, media
+    found = None
+    for urls in waves:
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            futs = [ex.submit(_try, u) for u in urls]
+            for fut in as_completed(futs, timeout=50):
+                try:
+                    found = fut.result()
+                    break
+                except Exception:
+                    continue
+        if found:
+            break
+    if not found:  # every provider failed: paint it here
+        found = (_local_art(clean), "image/png")
+    raw, media = found
+    with _IMAGE_CACHE_LOCK:
+        _IMAGE_CACHE[cid] = (time.time(), raw[:4_000_000], media)
+        while len(_IMAGE_CACHE) > 20:  # bound memory
+            _IMAGE_CACHE.pop(next(iter(_IMAGE_CACHE)))
+    return cid, media
 
 def cached_image(cid: str):
     """(bytes, media) for a cached id, else (None, None)."""
@@ -1658,8 +1755,7 @@ def answer(clone_name: str, memories: list[str], question: str,
         cid, _media = generate_image(prompt)
         if cid:
             return f"{intro}: {prompt}.\n/api/demo/image?id={cid}"
-        return ("Image generation is busy right now — ask me again "
-                "in a moment and I'll make it.")
+        return f"{intro}: {prompt}."  # unreachable: art fallback
     which = provider()
     if which is None and not local_brain_enabled():
         return None

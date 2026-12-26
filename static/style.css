@@ -1786,3 +1786,49 @@ body.demo-fullscreen .demo-topbar select { margin-left: 0; }
 #demo-send { padding: 0 14px; }
 body.demo-fullscreen #demo-stage .watermark { bottom: auto; top: calc(78px + var(--safe-top, 0px)); right: 14px; }
 .chat-list .maya-img { width: 240px; aspect-ratio: 1; background: rgba(22,53,54,.6); }
+
+/* ===== v120 Maya Chat / Call tabs ===== */
+.maya-chat-icon { display:inline-flex; align-items:center; gap:7px; margin:10px auto 0;
+  background:rgba(22,53,54,.9); color:var(--ivory); border:1px solid rgba(224,196,138,.5);
+  border-radius:999px; padding:9px 18px; font-size:15px; font-weight:700; cursor:pointer; }
+.maya-chat-icon.home { margin:12px 0 0; }
+#maya-tabs { display:none; }
+body.demo-fullscreen #maya-tabs { display:flex; position:fixed; z-index:12;
+  top:calc(70px + var(--safe-top,0px)); left:50%; transform:translateX(-50%);
+  background:rgba(13,37,38,.82); border:1px solid rgba(224,196,138,.4);
+  border-radius:999px; padding:4px; gap:4px; backdrop-filter:blur(12px); }
+#maya-tabs button { border:none; background:transparent; color:rgba(244,239,229,.8);
+  border-radius:999px; padding:8px 22px; font-size:15px; font-weight:700; cursor:pointer; }
+#maya-tabs button.on { background:var(--gold); color:#0D2526; }
+/* Chat tab: full-screen text only — no face, bubbles fill screen */
+body.demo-fullscreen.maya-chat-mode #demo-stage {
+  height:calc(118px + var(--safe-top,0px)); min-height:0; bottom:auto;
+  background:#0D2526; }
+body.demo-fullscreen.maya-chat-mode #demo-avatar,
+body.demo-fullscreen.maya-chat-mode #demo-stage .demo-helper,
+body.demo-fullscreen.maya-chat-mode #demo-stage .watermark,
+body.demo-fullscreen.maya-chat-mode #demo-status,
+body.demo-fullscreen.maya-chat-mode #demo-stage::before,
+body.demo-fullscreen.maya-chat-mode #demo-stage::after { display:none !important; }
+body.demo-fullscreen.maya-chat-mode { background:#0D2526; }
+body.demo-fullscreen.maya-chat-mode #view-demo .chat-scroll {
+  display:block !important; position:fixed; z-index:9; left:0; right:0;
+  top:calc(122px + var(--safe-top,0px));
+  bottom:calc(84px + var(--kb,0px) + var(--safe-bottom,0px));
+  max-height:none; overflow-y:auto; padding:12px 14px; }
+body.demo-fullscreen.maya-chat-mode #view-demo .chat-scroll:has(#demo-messages:empty) { display:block !important; }
+body.demo-fullscreen.maya-chat-mode #view-demo .call-controls { display:none !important; }
+body.demo-fullscreen.maya-chat-mode #demo-composer {
+  display:flex !important; bottom:calc(12px + var(--kb,0px) + var(--safe-bottom,0px)); }
+body.demo-fullscreen.maya-chat-mode #demo-more-sheet {
+  bottom:calc(84px + var(--kb,0px) + var(--safe-bottom,0px)); }
+body.demo-fullscreen.maya-chat-mode #demo-messages li { max-width:88%; }
+/* Chat header row (topbar lives in stage; clone look via tabs only) */
+body.demo-fullscreen.maya-chat-mode #maya-tabs { top:calc(70px + var(--safe-top,0px)); }
+
+/* v121 Call tab: face + voice only — no messages, bubbles, captions */
+body.demo-fullscreen.maya-call-mode #view-demo .chat-scroll,
+body.demo-fullscreen.maya-call-mode #demo-status,
+body.demo-fullscreen.maya-call-mode .demo-helper,
+body.demo-fullscreen.maya-call-mode #demo-diag,
+body.demo-fullscreen.maya-call-mode #demo-hint { display:none !important; }

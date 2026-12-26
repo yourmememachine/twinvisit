@@ -39,6 +39,7 @@
       <div class="landing-actions">
         <button id="welcome-create" class="btn primary big">Create my Twin</button>
         <button id="welcome-demo" class="btn demo-quiet">See how it works</button>
+        <button id="welcome-chat" class="maya-chat-icon" aria-label="Chat with Maya by message" title="Chat with Maya">💬<span>Chat</span></button>
         <p class="center">Already have an account? <button id="welcome-signin" class="linklike">Sign in</button></p>
         <ul class="trust-row" aria-label="Private by default, you control family access, any language">
           <li><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Private</li>
@@ -177,6 +178,7 @@
   <section id="view-demo" class="view hidden">
     <h1>Meet Maya</h1>
     <p class="demo-label">Demo — a sample clone, not a real person</p>
+    <div id="maya-tabs" role="tablist" aria-label="Maya chat or call"><button id="maya-tab-chat" role="tab" aria-selected="false">💬 Chat</button><button id="maya-tab-call" role="tab" aria-selected="true" class="on">📞 Call</button></div>
     <div class="talk-stage" id="demo-stage" role="button" aria-label="Maya, the demo clone. Tap to interrupt while she is speaking.">
       <div class="demo-topbar"><img class="maya-header-avatar" src="/avatar/maya.webp" alt="" draggable="false"><span class="maya-header-text"><strong>Maya</strong><small>Demo clone · <span id="demo-memory-indicator">Memory on</span></small></span><select id="demo-language" aria-label="Maya language"><option value="en-US">English</option><option value="hi-IN">हिन्दी</option><option value="te-IN">తెలుగు</option><option value="es-ES">Español</option><option value="fr-FR">Français</option><option value="zh-CN">中文</option></select><button id="demo-more" class="demo-pill btnlike" aria-expanded="false">More</button></div>
       <span class="stage-name">Maya</span><span class="call-timer hidden" id="demo-timer" aria-hidden="true">00:00</span><span class="emo-label hidden" id="demo-emo"></span>
@@ -233,6 +235,7 @@
       <button class="btn action" data-go="clones">Memories<span>Stories your Twin knows</span></button>
       <button class="btn action" data-go="settings">Settings<span>Vault &amp; privacy</span></button>
     </div>
+    <button id="home-maya-chat" class="maya-chat-icon home" aria-label="Chat with Maya by message" title="Chat with Maya">💬<span>Chat with Maya</span></button>
     <button id="home-plan" class="btn action wide-action">Plans<span id="home-plan-line">10 minutes free · Plus from $5/month billed annually</span></button>
     <div class="card" id="home-recent-card">
       <h2>Recent moments</h2>

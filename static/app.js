@@ -5142,9 +5142,35 @@ $("demo-camera-toggle").addEventListener("click", async () => {
   });
 }
 
-$("welcome-demo").addEventListener("click", async () => {
+/* v120: Maya Chat and Call are separate tabs. Chat is full-screen
+   text only (bubbles, upload, image, Office files); Call is the
+   face + voice continuous screen. */
+let mayaMode = "call";
+function setMayaMode(mode) {
+  mayaMode = mode === "chat" ? "chat" : "call";
+  document.body.classList.toggle("maya-chat-mode", mayaMode === "chat");
+  document.body.classList.toggle("maya-call-mode", mayaMode === "call");
+  const chatTab = $("maya-tab-chat"), callTab = $("maya-tab-call");
+  if (chatTab) { chatTab.classList.toggle("on", mayaMode === "chat");
+    chatTab.setAttribute("aria-selected", mayaMode === "chat" ? "true" : "false"); }
+  if (callTab) { callTab.classList.toggle("on", mayaMode === "call");
+    callTab.setAttribute("aria-selected", mayaMode === "call" ? "true" : "false"); }
+  if (mayaMode === "chat") {
+    stopHandsFree("demo"); interruptDemo(); // text only: no voice loop
+    $("demo-composer").classList.remove("hidden");
+    document.body.classList.add("demo-typing");
+    const sc = $("demo-scroll"); if (sc) sc.scrollTop = sc.scrollHeight;
+  } else {
+    $("demo-composer").classList.add("hidden");
+    document.body.classList.remove("demo-typing");
+  }
+}
+$("maya-tab-chat").addEventListener("click", () => setMayaMode("chat"));
+$("maya-tab-call").addEventListener("click", () => { primeSpeech(); setMayaMode("call"); });
+async function openMaya(mode) {
   primeSpeech(); // inside the tap: unlocks audio on iPhone Safari
   show("demo");
+  setMayaMode(mode);
   replayDemoHistory(); // past chats back on screen (v118)
   const mem = await loadDemoMemory();
   $("demo-memory-indicator").textContent = "Memory on";
@@ -5166,20 +5192,14 @@ $("welcome-demo").addEventListener("click", async () => {
     ? "Welcome back" + (mem.name ? ", " + mem.name : "") + "! It's Maya." +
       (fact ? " Last time you told me: " + fact + "." : "") + " Ask me something."
     : "Hello! I'm Maya, a sample clone. Ask me something.");
-  demoSpeakReply(greet, Date.now(), greetByLang[pickerLang] ? pickerLang : "en-US");
-});
-$("demo-type").addEventListener("click", () => {
-  stopHandsFree("demo"); // choosing to type ends the voice loop
-  document.body.classList.toggle("demo-typing",
-    $("demo-composer").classList.contains("hidden"));
-  const panel = $("demo-composer");
-  panel.classList.toggle("hidden");
-  if (!panel.classList.contains("hidden")) $("demo-text").focus();
-});
-$("demo-type-close").addEventListener("click", () => {
-  document.body.classList.remove("demo-typing");
-  $("demo-composer").classList.add("hidden");
-});
+  if (mode === "chat") { if (!$("demo-messages").children.length) demoBubble(greet, false); }
+  else demoSpeakReply(greet, Date.now(), greetByLang[pickerLang] ? pickerLang : "en-US");
+}
+$("welcome-demo").addEventListener("click", () => openMaya("call"));
+$("welcome-chat").addEventListener("click", () => openMaya("chat"));
+{ const h = $("home-maya-chat"); if (h) h.addEventListener("click", () => openMaya("chat")); }
+$("demo-type").addEventListener("click", () => { setMayaMode("chat"); $("demo-text").focus(); });
+$("demo-type-close").addEventListener("click", () => setMayaMode("call"));
 $("demo-more").addEventListener("click", () => {
   const sheet = $("demo-more-sheet");
   const opening = sheet.classList.contains("hidden");
@@ -6758,7 +6778,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 119;
+const SHELL_VERSION = 121;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

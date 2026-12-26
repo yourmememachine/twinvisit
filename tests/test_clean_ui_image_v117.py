@@ -11,8 +11,8 @@ HTML = (ROOT / "static/index.html").read_text()
 
 
 def test_shell_117():
-    assert "SHELL_VERSION = 119" in MAIN and "SHELL_VERSION = 119" in JS
-    assert "twinvisit-shell-v119" in (ROOT / "static/sw.js").read_text()
+    assert "SHELL_VERSION = 121" in MAIN and "SHELL_VERSION = 121" in JS
+    assert "twinvisit-shell-v121" in (ROOT / "static/sw.js").read_text()
 
 
 def test_clean_chat_ui():
