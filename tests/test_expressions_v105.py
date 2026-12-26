@@ -7,8 +7,8 @@ JS = (ROOT / "static/app.js").read_text()
 def test_previous_frames_only():
     # v99 set present, v101 frames gone from page, CSS and disk
     for n in ["smile", "laugh", "concern"]:
-        assert (ROOT / f"static/avatar/maya-{n}.webp").exists()
-        assert f"maya-{n}.webp" in HTML
+        # v106: Maya expression layers removed from page (old version)
+        assert f"maya-{n}.webp" not in HTML
     for n in ["angry", "surprised", "thinking", "sad"]:
         assert not (ROOT / f"static/avatar/maya-{n}.webp").exists()
         assert f"maya-{n}.webp" not in HTML
@@ -30,7 +30,7 @@ def test_lips_voice_kept():
     assert "speakingEmotion(replyEmo, userEmotion.demo)" in JS
 
 def test_shell_v105():
-    assert "SHELL_VERSION = 105" in (ROOT / "app/main.py").read_text()
-    assert "SHELL_VERSION = 105" in JS
-    assert "twinvisit-shell-v105" in (ROOT / "static/sw.js").read_text()
-    assert "/app.js?v=105" in HTML and "/style.css?v=105" in HTML
+    assert "SHELL_VERSION = 106" in (ROOT / "app/main.py").read_text()
+    assert "SHELL_VERSION = 106" in JS
+    assert "twinvisit-shell-v106" in (ROOT / "static/sw.js").read_text()
+    assert "/app.js?v=106" in HTML and "/style.css?v=106" in HTML

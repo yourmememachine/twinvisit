@@ -1641,3 +1641,11 @@ body.demo-fullscreen #demo-stage.speaking #demo-avatar,
 .talk-stage.emo-playful .face-laugh,
 .talk-stage.emo-concerned .face-concern, .talk-stage.emo-sad .face-concern,
 .talk-stage.emo-angry .face-concern { opacity: 1 !important; }
+
+/* ===== v106 old version (owner order): Maya base face only.
+   All expression switching removed for Maya — no smile/laugh/
+   concern layers, no emo label. Lips (v102) + blink only.
+   Brain/voice/search (v104) unchanged. No motion. ===== */
+#demo-avatar .face-smile, #demo-avatar .face-laugh,
+#demo-avatar .face-concern, #demo-emo { display: none !important; }
+#demo-avatar .face-base { opacity: 1 !important; }

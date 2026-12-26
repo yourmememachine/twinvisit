@@ -26,5 +26,5 @@ def test_voice_clause_stream_long():
     assert "fetchDemoSentence(sentences[i + 1], lang)" in JS
 
 def test_shell_v100():
-    assert "SHELL_VERSION = 105" in (ROOT/"app/main.py").read_text()
-    assert "twinvisit-shell-v105" in (ROOT/"static/sw.js").read_text()
+    assert "SHELL_VERSION = 106" in (ROOT/"app/main.py").read_text()
+    assert "twinvisit-shell-v106" in (ROOT/"static/sw.js").read_text()

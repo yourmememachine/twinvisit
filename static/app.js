@@ -2570,8 +2570,15 @@ function setEmotion(which, emo) {
   if (which === "chat" && typeof bankSetExpression === "function")
     bankSetExpression(emo);
   Object.keys(EMOTIONS).forEach((e) => stage.classList.remove("emo-" + e));
-  stage.classList.add("emo-" + emo);
   const label = $(which + "-emo");
+  if (which === "demo") {
+    /* v106 owner order: old version — Maya base face only.
+       No expression switching/label; lips + blink only.
+       currentEmotion still tunes voice prosody (v104 kept). */
+    if (label) { label.textContent = ""; label.classList.add("hidden"); }
+    return;
+  }
+  stage.classList.add("emo-" + emo);
   if (label) {
     label.textContent = EMOTIONS[emo].label;
     label.classList.toggle("hidden", !EMOTIONS[emo].label);
@@ -6463,7 +6470,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 105;
+const SHELL_VERSION = 106;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */
