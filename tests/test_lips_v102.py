@@ -5,15 +5,15 @@ ROOT = Path(__file__).resolve().parent.parent
 JS = (ROOT/"static/app.js").read_text(); CSS = (ROOT/"static/style.css").read_text()
 
 def test_shell_v102():
-    assert "SHELL_VERSION = 112" in (ROOT/"app/main.py").read_text()
-    assert "SHELL_VERSION = 112" in JS
-    assert "twinvisit-shell-v112" in (ROOT/"static/sw.js").read_text()
+    assert "SHELL_VERSION = 113" in (ROOT/"app/main.py").read_text()
+    assert "SHELL_VERSION = 113" in JS
+    assert "twinvisit-shell-v113" in (ROOT/"static/sw.js").read_text()
 
 def test_real_amplitude_no_webaudio_routing():
-    assert "decodeAudioData(bytes.slice(0))" in JS  # decode a copy
+    assert "decodeAudioData(raw)" in JS  # decode a copy
     assert "createMediaElementSource" not in JS     # never route playback
     assert 'avatar.dataset.viseme = viseme' in JS
-    assert 'level <= 0.10 ? "closed"' in JS
+    assert 'level <= 0.08 ? "closed"' in JS
     assert 'el.dataset.viseme = "closed"' in JS     # idle closed
 
 def test_mouth_layer_above_expressions_masked():

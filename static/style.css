@@ -1694,3 +1694,21 @@ body.demo-fullscreen #demo-messages li {
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
 }
 body.demo-fullscreen #demo-messages li.me { background: var(--gold); }
+
+/* ===== v113 lip sync: mask ON the mouth, continuous opacity.
+   Measured from the portraits: Maya mouth centre y=51% (diff
+   bbox 45-61%), clone y=54% (47-63%); the old mask sat at 63%,
+   below the mouth, so the open-mouth frame was clipped away and
+   only chin/neck showed. Mask now 50%/52%, wide enough for the
+   fullscreen cover-crop. Opacity is continuous from the real
+   amplitude level (no 0/.75/1 steps), transition 30ms so the
+   face does not lag the voice. No transform/motion. ===== */
+#demo-avatar .face-talk, #chat-avatar .face-talk {
+  -webkit-mask-image: radial-gradient(ellipse 62% 12% at 50% 52%, #000 58%, transparent 80%) !important;
+  mask-image: radial-gradient(ellipse 62% 12% at 50% 52%, #000 58%, transparent 80%) !important;
+  opacity: min(1, calc(var(--mouth-level, 0) * 1.35)) !important;
+  transition: opacity .03s linear !important;
+  transform: none !important; animation: none !important;
+}
+#demo-avatar[data-viseme="closed"] .face-talk,
+#chat-avatar[data-viseme="closed"] .face-talk { opacity: 0 !important; }

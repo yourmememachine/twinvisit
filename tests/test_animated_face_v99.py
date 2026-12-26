@@ -14,8 +14,8 @@ SW = (ROOT / "static" / "sw.js").read_text()
 
 
 def test_shell_v99():
-    assert "SHELL_VERSION = 112" in MAIN and "SHELL_VERSION = 112" in JS
-    assert "twinvisit-shell-v112" in SW
+    assert "SHELL_VERSION = 113" in MAIN and "SHELL_VERSION = 113" in JS
+    assert "twinvisit-shell-v113" in SW
     assert "/app.js?v=109" in SW and "/style.css?v=109" in SW
     assert "/app.js?v=109" in HTML and "/style.css?v=109" in HTML
 
@@ -53,7 +53,7 @@ def test_expression_crossfade_clipped_no_transform():
 
 def test_mouth_viseme_opacity_steps_from_amplitude():
     assert 'avatar.dataset.viseme = viseme' in JS
-    assert 'level > 0.38 ? "open"' in JS
+    assert 'level > 0.42 ? "open"' in JS
     v99 = CSS[CSS.index("v99 animated face"):]
     assert '[data-viseme="mid"] .face-talk' in v99
     assert '[data-viseme="open"] .face-talk' in v99

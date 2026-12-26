@@ -2959,6 +2959,10 @@ function playCloneAudio(bytes, which, opts) {
     if (navigator.audioSession) navigator.audioSession.type = "playback";
   } catch (e) { /* older iOS */ }
   const url = URL.createObjectURL(new Blob([bytes], { type: "audio/mp4" }));
+  /* Decode the lip-sync levels NOW, in parallel with playback
+     starting, so real amplitude is ready at the first sound
+     instead of a fake rhythm for the first few hundred ms. */
+  const mouthLevelsReady = opts.optional ? null : prepareMouthLevels(bytes);
   return new Promise((resolve) => {
     const audio = unlockedAudio || new Audio();
     unlockedAudio = audio;
@@ -3021,7 +3025,7 @@ function playCloneAudio(bytes, which, opts) {
       }, 1500));
       reportVoiceDiag(which, audio);
       setDiag("voice ready ✓ provider: " + (lastVoiceProvider || "clone-fast") + " · playing");
-      if (!opts.optional) startElementMouth(bytes, audio);
+      if (!opts.optional) startElementMouth(bytes, audio, mouthLevelsReady);
       const dur = isFinite(audio.duration) && audio.duration > 0
         ? audio.duration : 30;
       timers.push(setTimeout(() => {
@@ -3065,56 +3069,99 @@ function mouthTarget() {
    take its loudness every 40ms, and read that at audio.currentTime.
    Playback stays on the plain element. */
 let mouthRun = 0;
-async function startElementMouth(bytes, audio) {
-  stopAmplitudeMouth();
-  const run = ++mouthRun;
-  const avatar = mouthTarget();
-  const video = $("chat-clone-video");
-  let levels = null, peak = 0, smooth = 0, open = false, changedAt = 0;
-  /* Start moving NOW from the playing clock; swap in the real
-     decoded amplitude when ready. Playback itself is never routed
-     through WebAudio (iOS-safe): we decode a COPY only. */
-  const tick = () => {
-    if (run !== mouthRun) return;
-    const t = audio.currentTime || 0;
-    const raw = audio.paused || audio.ended ? 0
-      : levels ? (levels[Math.floor(t / 0.03)] || 0) / peak
-      : (Math.floor(t / 0.14) % 2 ? 0.25 : 0.9); // pre-decode rhythm
-    smooth = raw > smooth ? raw : smooth * 0.55 + raw * 0.45; // fast attack, soft release
-    const level = Math.min(1, smooth);
-    document.documentElement.style.setProperty("--mouth-level", level.toFixed(3));
-    if (avatar) {
-      avatar.style.setProperty("--mouth-level", level.toFixed(3));
-      const viseme = level <= 0.10 ? "closed" : level > 0.38 ? "open" : "mid";
-      if (avatar.dataset.viseme !== viseme) avatar.dataset.viseme = viseme;
-    }
-    const want = level > (open ? 0.10 : 0.18);
-    const now = performance.now();
-    if (want !== open && now - changedAt >= 70) {
-      open = want; changedAt = now;
-      if (avatar) avatar.classList.toggle("mouth-pulse", open);
-      if (video) video.classList.toggle("mouth-open", open);
-    }
-    amplitudeRaf = requestAnimationFrame(tick);
-  };
-  tick();
+/* v113 lip sync: 10ms RMS levels decoded from a COPY of the clip
+   (playback never routed through WebAudio, iOS-safe), sampled
+   with interpolation at audio.currentTime + LIP_LEAD_S. The lead
+   covers iPhone output latency + rAF/paint delay so the mouth
+   lands WITH the heard sound, not after it. Levels are
+   percentile-normalised (one loud transient no longer flattens
+   the rest), noise-gated and perceptually curved. */
+const LIP_LEAD_S = 0.07;
+const LIP_BIN_S = 0.01;
+async function prepareMouthLevels(bytes) {
   try {
     const Offline = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-    const buf = await new Offline(1, 1, 44100).decodeAudioData(bytes.slice(0));
-    const data = buf.getChannelData(0), step = Math.max(1, Math.floor(buf.sampleRate * 0.03));
+    if (!Offline) return null;
+    const raw = bytes instanceof ArrayBuffer ? bytes.slice(0)
+      : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    const buf = await new Offline(1, 1, 44100).decodeAudioData(raw);
+    const data = buf.getChannelData(0);
+    const step = Math.max(1, Math.floor(buf.sampleRate * LIP_BIN_S));
     const lv = [];
     for (let i = 0; i < data.length; i += step) {
       let sum = 0; const end = Math.min(i + step, data.length);
       for (let j = i; j < end; j++) sum += data[j] * data[j];
-      lv.push(Math.sqrt(sum / (end - i)));
+      lv.push(Math.sqrt(sum / Math.max(1, end - i)));
     }
+    if (!lv.length) return null;
+    const sorted = [...lv].sort((a, b) => a - b);
+    const ref = Math.max(0.02, sorted[Math.floor(sorted.length * 0.92)] || 0);
+    return lv.map((v) => {
+      const n = v / ref;
+      return n <= 0.06 ? 0 : Math.min(1, Math.pow((n - 0.06) / 0.94, 0.65));
+    });
+  } catch (e) { return null; }
+}
+function mouthLevelAt(levels, t) {
+  if (!levels || !levels.length) return 0;
+  const pos = Math.max(0, t / LIP_BIN_S);
+  const i = Math.floor(pos), frac = pos - i;
+  const a = levels[Math.min(i, levels.length - 1)] || 0;
+  const b = levels[Math.min(i + 1, levels.length - 1)] || 0;
+  return a + (b - a) * frac;
+}
+async function startElementMouth(bytes, audio, levelsReady) {
+  stopAmplitudeMouth();
+  const run = ++mouthRun;
+  const avatar = mouthTarget();
+  const video = $("chat-clone-video");
+  let levels = null, smooth = 0, open = false, changedAt = 0;
+  let viseme = "closed", visemeAt = 0, lastNow = performance.now();
+  const ready = levelsReady || prepareMouthLevels(bytes);
+  ready.then((lv) => { if (run === mouthRun) levels = lv; });
+  const tick = () => {
     if (run !== mouthRun) return;
-    levels = lv; peak = Math.max(0.02, ...lv);
-  } catch (e) { /* rhythm fallback keeps lips moving */ }
+    const now = performance.now();
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
+    lastNow = now;
+    const t = (audio.currentTime || 0) + LIP_LEAD_S;
+    /* No fake square-wave rhythm while decoding: lips stay
+       closed for the ~100ms until real levels land. */
+    const raw = audio.paused || audio.ended ? 0 : mouthLevelAt(levels, t);
+    /* Frame-rate independent smoothing: fast attack (tau 25ms),
+       soft release (tau 45ms) so syllables read but don't jitter. */
+    const tau = raw > smooth ? 0.025 : 0.045;
+    smooth += (raw - smooth) * (1 - Math.exp(-dt / tau));
+    if (smooth < 0.015) smooth = 0;
+    const level = Math.min(1, smooth);
+    document.documentElement.style.setProperty("--mouth-level", level.toFixed(3));
+    if (avatar) {
+      avatar.style.setProperty("--mouth-level", level.toFixed(3));
+      /* Hysteresis + 50ms min-hold: no closed/open flicker. */
+      const want = level <= 0.08 ? "closed" : level > 0.42 ? "open"
+        : viseme === "open" && level > 0.30 ? "open" : "mid";
+      if (want !== viseme && now - visemeAt >= 50) {
+        viseme = want; visemeAt = now;
+        avatar.dataset.viseme = viseme;
+      }
+    }
+    const wantOpen = level > (open ? 0.10 : 0.18);
+    if (wantOpen !== open && now - changedAt >= 70) {
+      open = wantOpen; changedAt = now;
+      if (avatar) avatar.classList.toggle("mouth-pulse", open);
+      if (video) video.classList.toggle("mouth-open", open);
+    }
+  };
+  /* Timer-driven, not rAF: rAF can be throttled/paused by the
+     browser (headless proof froze mid-sentence), which freezes
+     the mouth while the voice keeps going. 30ms ticks track the
+     audio clock regardless. */
+  tick();
+  amplitudeRaf = setInterval(tick, 30);
 }
 function stopAmplitudeMouth() {
   mouthRun += 1;
-  if (amplitudeRaf) cancelAnimationFrame(amplitudeRaf);
+  if (amplitudeRaf) { clearInterval(amplitudeRaf); cancelAnimationFrame(amplitudeRaf); }
   amplitudeRaf = null;
   document.documentElement.style.setProperty("--mouth-level", "0");
   for (const id of ["chat-clone-video", "chat-avatar", "demo-avatar"]) {
@@ -6556,7 +6603,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 112;
+const SHELL_VERSION = 113;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */
