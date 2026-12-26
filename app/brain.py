@@ -688,16 +688,136 @@ _IMAGE_CACHE: dict = {}
 _IMAGE_CACHE_LOCK = threading.Lock()
 _IMAGE_TTL = 3600
 
-def _image_media(raw: bytes):
-    """Media type for a usable image. The free provider/proxy
-    truncates JPEG streams (no FFD9 end marker) — browsers render
-    them fine, so a large JPEG is accepted and repaired by the
-    caller appending the end marker; tiny/invalid is rejected."""
-    if raw[:3] == b"\xff\xd8\xff" and len(raw) >= 4000:
-        return "image/jpeg"
-    if raw[:8] == b"\x89PNG\r\n\x1a\n" and len(raw) >= 4000:
-        return "image/png"
+def _jpeg_dims(raw: bytes):
+    """(width, height) from a structurally complete JPEG, else
+    None. Complete means: SOI, a frame header (SOF) and a scan
+    (SOS) are present, and the stream ends with the FFD9 end
+    marker. A truncated stream (the half-grey tiger, v121) has
+    no end marker and is rejected here — never 'repaired'."""
+    if raw[:2] != b"\xff\xd8" or raw.rstrip(b"\x00\r\n\t ")[-2:] != b"\xff\xd9":
+        return None
+    dims = None
+    seen_scan = False
+    i = 2
+    while i + 4 <= len(raw):
+        if raw[i] != 0xFF:
+            return None
+        marker = raw[i + 1]
+        if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
+            i += 2
+            continue
+        if marker == 0xD9:  # end of image before any scan
+            break
+        seg_len = int.from_bytes(raw[i + 2:i + 4], "big")
+        if seg_len < 2 or i + 2 + seg_len > len(raw):
+            return None
+        if marker in (0xC0, 0xC1, 0xC2):  # SOF0/1/2
+            if seg_len < 7:
+                return None
+            height = int.from_bytes(raw[i + 5:i + 7], "big")
+            width = int.from_bytes(raw[i + 7:i + 9], "big")
+            dims = (width, height)
+        if marker == 0xDA:  # SOS: entropy-coded scan follows
+            seen_scan = True
+            break
+        i += 2 + seg_len
+    return dims if (dims and seen_scan) else None
+
+def _png_dims(raw: bytes):
+    """(width, height) from a structurally complete PNG, else
+    None: signature, IHDR first, every chunk inside the file,
+    IEND exactly at the end (a truncated PNG fails this)."""
+    if raw[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    dims = None
+    i = 8
+    while i + 12 <= len(raw):
+        length = int.from_bytes(raw[i:i + 4], "big")
+        tag = raw[i + 4:i + 8]
+        end = i + 12 + length
+        if end > len(raw):
+            return None
+        if dims is None:
+            if tag != b"IHDR" or length < 8:
+                return None
+            dims = (int.from_bytes(raw[i + 8:i + 12], "big"),
+                    int.from_bytes(raw[i + 12:i + 16], "big"))
+        if tag == b"IEND":
+            return dims if end == len(raw) else None
+        i = end
     return None
+
+def _image_media(raw: bytes):
+    """Media type only for a COMPLETE, fully decodable image
+    (v122). The provider/proxy truncates streams; v119-v121
+    accepted those on magic bytes and appended the JPEG end
+    marker, so Maya showed a half-grey picture. Now: structure
+    + dimensions must parse, then ffmpeg must decode the whole
+    frame to exactly width*height*3 bytes with no error output
+    (a truncated scan decodes grey-filled and logs 'overread').
+    Anything partial returns None and the caller retries the
+    next provider/seed, then local art."""
+    if not raw or len(raw) < 4000:
+        return None
+    media, dims = None, None
+    if raw[:2] == b"\xff\xd8":
+        media, dims = "image/jpeg", _jpeg_dims(raw)
+    elif raw[:8] == b"\x89PNG\r\n\x1a\n":
+        media, dims = "image/png", _png_dims(raw)
+    if not dims:
+        return None
+    width, height = dims
+    if not (128 <= width <= 4096 and 128 <= height <= 4096
+            and width * height <= 16_000_000):
+        return None
+    import shutil, subprocess
+    if shutil.which("ffmpeg") is None:
+        return media  # structural checks above still applied
+    try:
+        proc = subprocess.run(
+            ["ffmpeg", "-v", "error", "-i", "pipe:0",
+             "-frames:v", "1", "-f", "rawvideo",
+             "-pix_fmt", "rgb24", "pipe:1"],
+            input=raw, capture_output=True, timeout=20)
+    except Exception:
+        return None
+    if proc.returncode != 0 or proc.stderr.strip():
+        logger.warning("image rejected: decode errors %s",
+                       proc.stderr[:200])
+        return None
+    if len(proc.stdout) != width * height * 3:
+        logger.warning("image rejected: decoded %d bytes, "
+                       "expected %d", len(proc.stdout),
+                       width * height * 3)
+        return None
+    return media
+
+def _fetch_image_bytes(url: str) -> bytes:
+    """Fetch one provider image COMPLETE (v122). urllib through
+    the egress proxy truncates these bodies at random points
+    (24-44KB of a 54KB JPEG, the half-grey tiger); curl through
+    the same stable proxy delivers the whole file. Falls back
+    to the urllib fetch when curl/stable proxy is unavailable —
+    _image_media validation rejects any partial either way."""
+    import shutil, subprocess
+    if shutil.which("curl"):
+        for proxy, cafile in _proxy_candidates():
+            if not proxy:
+                continue
+            cmd = ["curl", "-sS", "-L", "--proto", "=https",
+                   "--proto-redir", "=https", "-m", "40",
+                   "--max-filesize", "4000000", "-x", proxy]
+            if cafile:
+                cmd += ["--cacert", cafile]
+            cmd.append(url)
+            try:
+                proc = subprocess.run(cmd, capture_output=True,
+                                      timeout=50)
+            except Exception:
+                continue
+            if proc.returncode == 0 and proc.stdout:
+                return proc.stdout
+    return _fetch_url(url, timeout=40)
 
 def _local_art(prompt: str) -> bytes:
     """Painted fallback art (v120): a seeded landscape made on
@@ -798,7 +918,11 @@ def generate_image(prompt: str):
     with _IMAGE_CACHE_LOCK:
         hit = _IMAGE_CACHE.get(cid)
         if hit and now - hit[0] < _IMAGE_TTL:
-            return cid, hit[2]
+            # Never serve a cached partial (e.g. cached by an
+            # older build): re-validate, evict if incomplete.
+            if _image_media(hit[1]) == hit[2]:
+                return cid, hit[2]
+            _IMAGE_CACHE.pop(cid, None)
     q = urllib.parse.quote(clean)
     base = "https://image.pollinations.ai/prompt/" + q
     waves = [
@@ -809,12 +933,13 @@ def generate_image(prompt: str):
         for seed in (int(cid[:4], 16) % 9000, int(cid[4:8], 16) % 9000)
     ]
     def _try(url):
-        raw = _fetch_url(url, timeout=40)
+        raw = _fetch_image_bytes(url)
+        # Full decode validation (v122): a partial/truncated
+        # stream raises here so the race retries the next
+        # provider/seed instead of caching a half-grey image.
         media = _image_media(raw)
         if not media:
-            raise ValueError("not an image")
-        if media == "image/jpeg" and raw[-2:] != b"\xff\xd9":
-            raw = raw + b"\xff\xd9"  # repair truncated stream
+            raise ValueError("incomplete image")
         return raw, media
     found = None
     for urls in waves:
