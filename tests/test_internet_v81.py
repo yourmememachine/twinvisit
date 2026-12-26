@@ -3,9 +3,9 @@ from app import brain
 ROOT=Path(__file__).resolve().parent.parent
 
 def test_shell81():
-    assert "SHELL_VERSION = 95" in (ROOT/"app/main.py").read_text()
-    assert "SHELL_VERSION = 95" in (ROOT/"static/app.js").read_text()
-    assert "twinvisit-shell-v95" in (ROOT/"static/sw.js").read_text()
+    assert "SHELL_VERSION = 96" in (ROOT/"app/main.py").read_text()
+    assert "SHELL_VERSION = 96" in (ROOT/"static/app.js").read_text()
+    assert "twinvisit-shell-v96" in (ROOT/"static/sw.js").read_text()
 
 def test_current_intent():
     for q in ("latest cricket score","who won the match today?",
@@ -41,12 +41,12 @@ def test_answer_uses_live_context_and_snippet_fallback(monkeypatch):
     monkeypatch.setattr(brain,"live_context",lambda q:["[26 Dec 2026 · ESPN] India won by 2 wickets"])
     monkeypatch.setattr(brain,"_gemini_key",lambda:"x")
     seen={}
-    def fake_gemini(system,question):
+    def fake_gemini(system,question,**kw):
         seen["system"]=system; return "India won by 2 wickets (26 Dec 2026, ESPN)."
     monkeypatch.setattr(brain,"_ask_gemini",fake_gemini)
     out=brain.answer("Maya",[],"latest cricket update today",demo=True,reply_language="en-US")
     assert out == "India won by 2 wickets." and "ESPN" not in out
-    monkeypatch.setattr(brain,"_ask_gemini",lambda s,q:None)
+    monkeypatch.setattr(brain,"_ask_gemini",lambda s,q,**kw:None)
     monkeypatch.setattr(brain,"_groq_helper",lambda:None)
     monkeypatch.setattr(brain,"_openrouter_helper",lambda:None)
     monkeypatch.setattr(brain,"local_brain_enabled",lambda:False)
@@ -57,4 +57,4 @@ def test_stream_and_fast_bubble():
     m=(ROOT/"app/main.py").read_text(); js=(ROOT/"static/app.js").read_text()
     assert "/api/demo/chat/stream" in m and '"thinking"' in m
     assert js.index('demoBubble("Maya is thinking…", false)') < js.index('fetch("/api/demo/chat/stream"')
-    assert '"maxOutputTokens": 260' in (ROOT/"app/brain.py").read_text()
+    assert '"maxOutputTokens": max_tokens' in (ROOT/"app/brain.py").read_text()

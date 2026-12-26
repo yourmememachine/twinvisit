@@ -149,7 +149,7 @@ def test_long_talk_120_turns_summary_and_recall(client, auth, monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     seen = {}
 
-    def fake_gemini(system, question):
+    def fake_gemini(system, question, **kw):
         seen["system"] = system
         return "I remember. Tell me more."
 

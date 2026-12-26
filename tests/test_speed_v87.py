@@ -2,12 +2,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 def test_shell87():
-    assert "SHELL_VERSION = 95" in (ROOT/"app/main.py").read_text()
-    assert "twinvisit-shell-v95" in (ROOT/"static/sw.js").read_text()
+    assert "SHELL_VERSION = 96" in (ROOT/"app/main.py").read_text()
+    assert "twinvisit-shell-v96" in (ROOT/"static/sw.js").read_text()
 
 def test_timeouts():
     brain = (ROOT/"app/brain.py").read_text()
-    assert "_TIMEOUT = 6" in brain
+    assert "_TIMEOUT = 24" in brain
     main = (ROOT/"app/main.py").read_text()
     assert "local_timeout=14" not in main
     assert main.count("local_timeout=2") >= 2

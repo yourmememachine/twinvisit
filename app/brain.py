@@ -46,7 +46,8 @@ _GEMINI_URL = (
 _GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 _DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 _DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
-_TIMEOUT = 6  # Gemini/Groq direct: 6s cap (3.5 killed TE)
+_TIMEOUT = 24  # direct providers: _open halves it per proxy try;
+# 800-token demo answers need ~12s in some languages (v96)
 _MAX_LLM_RESPONSE_BYTES = 1_000_000
 
 # Free headline feeds, no key needed: every category/region the
@@ -557,13 +558,19 @@ _FACTUAL_RE=re.compile(
 _NO_SEARCH_RE=re.compile(
     r"\b(how are you|your name|who are you|what do you think|"
     r"should i|write (me )?(a|an)|tell me a (joke|story|poem)|"
-    r"sing|my (birthday|name|family)|i feel|i am sad|i'm sad|"
-    r"how do i|how can i|give me advice|motivat)",re.I)
+    r"sing|my (birthday|name|family|day)|i feel|feel (tired|sad|lonely|happy|stressed)|"
+    r"i had a|talk with me|advice|i am sad|i'm sad|"
+    r"how do i|how can i|motivat)",re.I)
 def should_search(question:str)->bool:
     q=(question or "").strip()
     if len(q)<8: return False
+    # Personal/advice/conversational asks never search, even with
+    # "tonight/today" in them (v96: dictionary-snippet hijack),
+    # unless they explicitly ask news/weather/score/price/latest.
+    if _NO_SEARCH_RE.search(q) and not re.search(
+            r"\b(news|weather|score|price|latest|headlines)\b", q, re.I):
+        return False
     if is_news_question(q) or is_current_question(q): return True
-    if _NO_SEARCH_RE.search(q): return False
     if _FACTUAL_RE.search(q): return True
     # Native-script factual asks (Telugu/Hindi/Tamil/...): search
     # in that script; the brain answers in the picker language.
@@ -952,8 +959,9 @@ def _persona_prompt(clone_name: str, memories: list[str],
         "by your owner, with their consent, so the people they love can "
         "talk with you. Speak in first person, natural and direct, "
         "lightly witty when it fits, like a person on "
-        "a video call. Keep answers short enough to say out loud: two "
-        "to four sentences unless asked for more. Answer in the "
+        "a video call. Conversational length: usually four to "
+        "eight sentences, full paragraphs when the question needs "
+        "depth, shorter for simple facts or greetings. Answer in the "
         "language the question was asked in — always, whatever that language is, even if memories are saved in another language.",
         _strict_language_rule(reply_language),
         f"Today is {today}.",
@@ -1043,7 +1051,8 @@ _GROQ_HELPER_DOWN_UNTIL = 0.0
 _OPENROUTER_HELPER_DOWN_UNTIL = 0.0
 
 
-def _ask_helper(helper, system, question, down_attr):
+def _ask_helper(helper, system, question, down_attr,
+                max_tokens=260, temperature=0.2):
     """Connector helper subprocess: fast timeout + 5m circuit
     breaker so a failing provider never delays the next brain."""
     if not helper or time.time() < globals()[down_attr]:
@@ -1052,7 +1061,7 @@ def _ask_helper(helper, system, question, down_attr):
     import sys
     payload = json.dumps({
         "system": system, "prompt": question,
-        "max_tokens": 260, "temperature": 0.2})
+        "max_tokens": max_tokens, "temperature": temperature})
     # Fresh egress proxy: the long-lived server env token expires,
     # so read proxy.env (refreshed every 5m by the watcher) on
     # every helper call. The proxy swaps the credential surrogate;
@@ -1075,7 +1084,7 @@ def _ask_helper(helper, system, question, down_attr):
     try:
         proc = subprocess.run(
             [sys.executable, helper], input=payload,
-            capture_output=True, text=True, timeout=6, env=env)
+            capture_output=True, text=True, timeout=15, env=env)
         out = json.loads(proc.stdout or "{}")
         text = str(out.get("text") or "").strip()
         if text:
@@ -1087,21 +1096,27 @@ def _ask_helper(helper, system, question, down_attr):
     return None
 
 
-def _ask_gemini_helper(system: str, question: str) -> str | None:
+def _ask_gemini_helper(system: str, question: str,
+                       max_tokens=260, temperature=0.2) -> str | None:
     return _ask_helper(_gemini_helper(), system, question,
-                       "_GEMINI_HELPER_DOWN_UNTIL")
+                       "_GEMINI_HELPER_DOWN_UNTIL",
+                       max_tokens=max_tokens, temperature=temperature)
 
 
-def _ask_gemini(system: str, question: str) -> str | None:
+def _ask_gemini(system: str, question: str,
+                max_tokens=260, temperature=0.2) -> str | None:
     if not _gemini_key():
-        return _ask_gemini_helper(system, question)
+        return _ask_gemini_helper(system, question,
+                                  max_tokens=max_tokens,
+                                  temperature=temperature)
     model = os.environ.get("TWINVISIT_GEMINI_MODEL", _DEFAULT_GEMINI_MODEL)
     out = _post_json(
         _GEMINI_URL.format(model=model),
         {
             "systemInstruction": {"parts": [{"text": system}]},
             "contents": [{"role": "user", "parts": [{"text": question}]}],
-            "generationConfig": {"maxOutputTokens": 260, "temperature": 0.2},
+            "generationConfig": {"maxOutputTokens": max_tokens,
+                                 "temperature": temperature},
         },
         {"x-goog-api-key": _gemini_key() or ""},
     )
@@ -1114,10 +1129,12 @@ def _ask_gemini(system: str, question: str) -> str | None:
     return text or None
 
 
-def _ask_groq(system: str, question: str) -> str | None:
+def _ask_groq(system: str, question: str,
+              max_tokens=260, temperature=0.2) -> str | None:
     if not os.environ.get("GROQ_API_KEY"):
         return _ask_helper(_groq_helper(), system, question,
-                           "_GROQ_HELPER_DOWN_UNTIL")
+                           "_GROQ_HELPER_DOWN_UNTIL",
+                           max_tokens=max_tokens, temperature=temperature)
     model = os.environ.get("TWINVISIT_GROQ_MODEL", _DEFAULT_GROQ_MODEL)
     out = _post_json(
         _GROQ_URL,
@@ -1127,8 +1144,8 @@ def _ask_groq(system: str, question: str) -> str | None:
                 {"role": "system", "content": system},
                 {"role": "user", "content": question},
             ],
-            "max_tokens": 260,
-            "temperature": 0.2,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
         },
         {"Authorization": f"Bearer {os.environ.get('GROQ_API_KEY', '')}"},
     )
@@ -1359,7 +1376,9 @@ def answer(clone_name: str, memories: list[str], question: str,
         system = (
             "You are Maya, the TwinVisit demo sample clone, not a "
             "real person. Answer natural, direct and lightly witty "
-            "when it fits, 2-3 short sentences, no corporate talk "
+            "when it fits, conversational four to eight sentences, "
+            "full paragraphs when the question needs depth (shorter "
+            "for simple facts/greetings), no corporate talk "
             "(never 'As an AI', 'Certainly', 'Great question', "
             "'I hope this helps'), never joke about serious news, in "
             "the language of the question"
@@ -1391,6 +1410,12 @@ def answer(clone_name: str, memories: list[str], question: str,
         system = _persona_prompt(clone_name, memories[:40], headlines,
                                  history, summary, demo=demo,
                                  reply_language=reply_language)
+    # Longer conversational demo answers (800 tokens, temp 0.7;
+    # with an accuracy guard: factual/current/search-grounded and
+    # news turns stay at temp 0.2 so warmth never buys invention.
+    gen_tokens = 800 if demo else 260
+    factual = bool(headlines) or should_search(question) or is_news_question(question)
+    gen_temp = 0.2 if factual else 0.7
     order = (["gemini", "groq", "openrouter"] if which != "local"
              else ["gemini", "groq", "openrouter", "local"])
     if local_brain_enabled() and "local" not in order:
@@ -1404,6 +1429,10 @@ def answer(clone_name: str, memories: list[str], question: str,
             if _bad:
                 logger.warning("brain %s named unsupported person; rejected", name)
                 return False
+        if re.search(r"\|[^.]{0,40}\b(meaning|dictionary|definition)\b", out, re.I) or (
+                headlines and len(out.strip()) < 40 and "|" in out):
+            logger.warning("brain %s returned snippet title; rejected", name)
+            return False
         if headlines and re.search(r"(can'?t assist|cannot assist|don'?t have|do not have|no information|not have access|no internet)", out, re.I):
             logger.warning("brain %s refused despite live results; rejected", name)
             return False
@@ -1435,22 +1464,30 @@ def answer(clone_name: str, memories: list[str], question: str,
         for attempt in range(attempts):
             try:
                 if name == "local":
-                    out = _ask_local(system, question, local_timeout, max_tokens=48 if demo else 64)
+                    out = _ask_local(system, question, local_timeout, max_tokens=160 if demo else 64)
                 elif name == "gemini":
                     if attempt == 0:
-                        out = _ask_gemini(system, question)
+                        out = _ask_gemini(system, question,
+                                          max_tokens=gen_tokens,
+                                          temperature=gen_temp)
                     else:
                         lang_name = _LANG_NAMES.get(reply_language, reply_language or "English")
                         out = _ask_gemini(
                             system + f" Answer directly in {lang_name} "
-                            f"({reply_language}), native script, two short "
-                            "sentences, accurate. Proper names and "
-                            "technical terms may stay original.", question)
+                            f"({reply_language}), native script, "
+                            "conversational four to eight sentences, "
+                            "accurate. Proper names and "
+                            "technical terms may stay original.", question,
+                            max_tokens=gen_tokens, temperature=0.2)
                 elif name == "openrouter":
                     out = _ask_helper(_openrouter_helper(), system, question,
-                                      "_OPENROUTER_HELPER_DOWN_UNTIL")
+                                      "_OPENROUTER_HELPER_DOWN_UNTIL",
+                                      max_tokens=gen_tokens,
+                                      temperature=gen_temp)
                 else:
-                    out = _ask_groq(system, question)
+                    out = _ask_groq(system, question,
+                                    max_tokens=gen_tokens,
+                                    temperature=gen_temp)
             except Exception as exc:
                 logger.warning("brain provider %s failed: %s",
                                name, type(exc).__name__)
