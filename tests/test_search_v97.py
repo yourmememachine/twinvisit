@@ -31,8 +31,8 @@ def test_parallel_sources(monkeypatch):
         return [f"[26 Dec 2026 · {kind}] OpenAI result from {kind} here."]
     monkeypatch.setattr(brain, "_search_one", fake)
     out = brain.web_search("latest OpenAI news xyz97")
-    assert set(seen) == {"google", "bing", "bingnews", "ddg"}
-    assert len(out) == 4
+    assert set(seen) == {"google", "bing", "bingnews", "ddg", "youtube"}
+    assert len(out) == 5
     # 3-minute cache: second call does not refetch
     seen.clear()
     assert brain.web_search("latest OpenAI news xyz97") == out
@@ -55,8 +55,8 @@ def test_grounding_preserved():
         "John Ternus is the CEO.", q, kept) == "John Ternus"
 
 def test_shell_v97():
-    assert "SHELL_VERSION = 97" in (ROOT / "app/main.py").read_text()
-    assert "twinvisit-shell-v97" in (ROOT / "static/sw.js").read_text()
+    assert "SHELL_VERSION = 98" in (ROOT / "app/main.py").read_text()
+    assert "twinvisit-shell-v98" in (ROOT / "static/sw.js").read_text()
 
 def test_news_topic():
     assert brain.news_topic("Latest news about OpenAI") == "openai"

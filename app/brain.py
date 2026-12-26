@@ -582,6 +582,7 @@ def should_search(question:str)->bool:
             r"\b(news|weather|score|price|latest|headlines)\b", q, re.I):
         return False
     if is_news_question(q) or is_current_question(q): return True
+    if re.search(r"\b(youtube|video|videos|watch|song|songs)\b", q, re.I): return True
     if len(q)<6: return False
     if _FACTUAL_RE.search(q) or _SEARCH_TRIGGER_RE.search(q): return True
     # Native-script asks (Telugu/Hindi/Tamil/...): search in that
@@ -623,6 +624,29 @@ def _search_one(kind:str,query:str)->list[str]:
             return _parse_rss(_fetch_url(f"https://www.bing.com/search?format=rss&q={q}",timeout=5),"Bing",limit=8)
         if kind=="bingnews":
             return _parse_rss(_fetch_url(f"https://www.bing.com/news/search?q={q}&format=rss",timeout=5),"Bing News",limit=8)
+        if kind=="youtube":
+            # Free, no key: public results page, titles + links.
+            req=urllib.request.Request(
+                f"https://www.youtube.com/results?search_query={q}",
+                headers={"User-Agent":"Mozilla/5.0 TwinVisit/1.0",
+                         "Accept-Language":"en-US"})
+            with _open(req,6) as res:
+                raw=res.read(2*1024*1024).decode("utf-8","replace")
+            day=time.strftime("%d %b %Y"); out=[]; seen=set()
+            for m in re.finditer(
+                    r'"videoRenderer":\{"videoId":"([\w-]{11})".*?'
+                    r'"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"',
+                    raw, re.S):
+                vid=m.group(1)
+                if vid in seen: continue
+                seen.add(vid)
+                try: title=json.loads('"'+m.group(2)+'"').strip()
+                except Exception: continue
+                if title:
+                    out.append(f"[{day} · YouTube] {title} — "
+                               f"https://www.youtube.com/watch?v={vid}")
+                if len(out)>=8: break
+            return [x[:360] for x in out]
         # DuckDuckGo HTML results (titles + snippets).
         raw=_fetch_url(f"https://html.duckduckgo.com/html/?q={q}",timeout=6).decode("utf-8","replace")
         import html as _h
@@ -650,9 +674,9 @@ def web_search(query:str,limit:int=8)->list[str]:
     if hit and time.time()-hit[0]<180: return list(hit[1][:limit])
     from concurrent.futures import ThreadPoolExecutor, as_completed
     results=[]
-    with ThreadPoolExecutor(max_workers=4) as ex:
+    with ThreadPoolExecutor(max_workers=5) as ex:
         futs=[ex.submit(_search_one,k,query)
-              for k in ("google","bing","bingnews","ddg")]
+              for k in ("google","bing","bingnews","ddg","youtube")]
         try:
             for f in as_completed(futs,timeout=7):
                 try: results.extend(f.result())
@@ -852,10 +876,33 @@ def clean_headline(text: str) -> str:
         t = t[:m.start()]
     return t
 
-def news_answer(headlines, intro: str = "") -> str:
-    parts = [clean_headline(h).rstrip(".") + ("" if clean_headline(h).endswith(("?","!")) else ".") for h in headlines[:5]
-             if clean_headline(h)]
-    return (intro + " ".join(parts)).strip()
+_COUNT_WORDS = {"one":1,"two":2,"three":3,"four":4,"five":5,"six":6,
+    "seven":7,"eight":8,"nine":9,"ten":10,"fifteen":15,"twenty":20,
+    "thirty":30,"forty":40,"fifty":50}
+def requested_count(question: str) -> int:
+    """Exact count asked for ('top 10 news', '20 headlines',
+    'list five'), capped at 50. 0 = no count asked."""
+    q = (question or "").lower()
+    m = re.search(r"\b(?:top|first|list|give me|show me)\s+(\d{1,2})\b", q) or \
+        re.search(r"\b(\d{1,2})\s+(?:news|headlines|stories|items|results|videos|songs|movies)\b", q)
+    if m:
+        return max(1, min(50, int(m.group(1))))
+    m = re.search(r"\b(?:top|first|list)\s+(" + "|".join(_COUNT_WORDS) + r")\b", q)
+    return _COUNT_WORDS[m.group(1)] if m else 0
+
+def news_answer(headlines, intro: str = "", count: int = 5) -> str:
+    """Numbered clean headlines, exactly `count` when enough
+    were fetched. No dates/sources/labels spoken."""
+    parts = []
+    seen = set()
+    for h in headlines:
+        t = clean_headline(h).rstrip(".")
+        if t and t.lower() not in seen:
+            seen.add(t.lower()); parts.append(t)
+        if len(parts) >= count:
+            break
+    numbered = " ".join(f"{i}. {t}." for i, t in enumerate(parts, 1))
+    return (intro + numbered).strip()
 
 def news_topic(question: str) -> str:
     """Topic of a news ask ('latest news about OpenAI' -> 'openai'),
@@ -1384,11 +1431,25 @@ def answer(clone_name: str, memories: list[str], question: str,
         headlines=live_context(search_q)
         if headlines and (reply_language or "en-US").startswith("en") and re.search(r"\b(score|who won|match result)\b",question,re.I):
             return " ".join(clean_headline(h).rstrip(".") + "." for h in headlines[:2])
+    elif re.search(r"\b(youtube|videos?|watch)\b", question, re.I) and \
+            not is_news_question(question):
+        _yq = re.sub(r"\b(search|find|show me|on youtube|youtube|videos?|watch|please)\b",
+                     " ", question, flags=re.I)
+        _yq = " ".join(_yq.split()).strip(" ?") or question
+        _vids = _search_one("youtube", _yq)
+        if _vids:
+            _n = requested_count(question) or 5
+            _lines = []
+            for i, v in enumerate(_vids[:_n], 1):
+                _t = clean_news_text(v)
+                _lines.append(f"{i}. {_t}")
+            return "Here you go: " + " ".join(_lines)
+        headlines = live_context(question)
     elif is_news_question(question):
         # Specific topic + generic headlines in parallel.
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=2) as ex:
-            fh=ex.submit(fetch_headlines,12,question); fs=ex.submit(web_search,question+(" latest news" if news_topic(question) else ""))
+            fh=ex.submit(fetch_headlines,max(12,requested_count(question)),question); fs=ex.submit(web_search,question+(" latest news" if news_topic(question) else ""))
             try: headlines=fs.result(timeout=8)
             except Exception: headlines=[]
             try:
@@ -1452,6 +1513,13 @@ def answer(clone_name: str, memories: list[str], question: str,
         system = _persona_prompt(clone_name, memories[:40], headlines,
                                  history, summary, demo=demo,
                                  reply_language=reply_language)
+    _count = requested_count(question)
+    if _count and is_news_question(question) and headlines and \
+            (reply_language or "en-US").startswith("en"):
+        if len(headlines) < _count:
+            headlines = _dedupe(headlines + fetch_headlines(
+                limit=_count, question=question))
+        return news_answer(headlines, "Here's today's news: ", _count)
     # Longer conversational demo answers (800 tokens, temp 0.7;
     # with an accuracy guard: factual/current/search-grounded and
     # news turns stay at temp 0.2 so warmth never buys invention.
@@ -1481,7 +1549,12 @@ def answer(clone_name: str, memories: list[str], question: str,
         if (reply_language or "en-US").startswith("en"):
             from . import languages as _langs2
             _ascii=sum(1 for c in out if ord(c)<128)/max(len(out),1)
-            if _langs2.detect(out) not in ("en-US",) or (_ascii<0.9 and not _langs2.looks_english(out)):
+            _foreign = len(re.findall(
+                r"\b(le|la|les|des|du|une|est|par|qui|pour|avec|elle|"
+                r"los|las|una|por|para|con|der|die|und|ist|ein|uma|"
+                r"os|as|do|da|em|que|não|mais|também|alors|ainsi|"
+                r"parce|chez|dans|sur|aux|être|avoir)\b", out.lower()))
+            if _langs2.detect(out) not in ("en-US",) or _foreign >= 4 or (_ascii<0.9 and not _langs2.looks_english(out)):
                 logger.warning("brain %s answered non-English for English; rejected", name)
                 return False
         if reply_language and reply_language != "en-US":

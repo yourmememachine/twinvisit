@@ -3,8 +3,8 @@ ROOT=Path(__file__).resolve().parent.parent
 JS=(ROOT/"static/app.js").read_text(); SW=(ROOT/"static/sw.js").read_text()
 MAIN=(ROOT/"app/main.py").read_text(); HTML=(ROOT/"static/index.html").read_text()
 def test_shell_v65():
-    assert "SHELL_VERSION = 97" in MAIN and "SHELL_VERSION = 97" in JS
-    assert "twinvisit-shell-v97" in SW and "/app.js?v=97" in SW and "/app.js?v=97" in HTML
+    assert "SHELL_VERSION = 98" in MAIN and "SHELL_VERSION = 98" in JS
+    assert "twinvisit-shell-v98" in SW and "/app.js?v=98" in SW and "/app.js?v=98" in HTML
     assert "build v80" in HTML
 def test_listen_never_strips_unlocked_src():
     # v64 root: listenOnce removeAttribute("src") re-locked iOS element

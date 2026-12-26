@@ -3334,7 +3334,7 @@ def ensure_face_bank(video, folder, windows=None, force=False) -> bool:
     return True
 
 
-SHELL_VERSION = 97
+SHELL_VERSION = 98
 
 
 @app.get("/api/build")
@@ -3687,7 +3687,7 @@ def demo_chat(body: DemoChatBody, request: Request):
     # cloud keys are reconnected; headlines stay the source.)
     if not answer and brain.is_news_question(body.question) and base not in ("te", "hi") \
             and not brain.news_topic(body.question):
-        heads = brain.fetch_headlines(limit=12, question=body.question)
+        heads = brain.fetch_headlines(limit=max(12, brain.requested_count(body.question)), question=body.question)
         if heads:
             _intro = {
                 "te": "ఈరోజు వార్తలు: ",
@@ -3696,7 +3696,7 @@ def demo_chat(body: DemoChatBody, request: Request):
                 "fr": "Actualités du jour : ",
                 "zh": "今日新闻：",
             }.get(base, "Here's today's news: ")
-            answer = brain.news_answer(heads, _intro)
+            answer = brain.news_answer(heads, _intro, brain.requested_count(body.question) or 5)
             source = "headlines"
     if not answer and brain.configured():
         answer = brain.answer("Maya", lines, body.question,
@@ -3717,7 +3717,7 @@ def demo_chat(body: DemoChatBody, request: Request):
                 "fr": "Actualités du jour : ",
                 "zh": "今日新闻：",
             }.get(base, "Here's today's news: ")
-            answer = brain.news_answer(heads, _intro)
+            answer = brain.news_answer(heads, _intro, brain.requested_count(body.question) or 5)
             source = "headlines"
     if not answer:
         # Never null, never silent: honest localized fallback in
