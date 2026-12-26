@@ -4292,22 +4292,16 @@ function scheduleRelisten(which, delay) {
 function continuousFail(which, msg) {
   if (!continuousOn(which)) return;
   const st = which === "demo" ? demoState : chatState;
-  if (/didn't hear|no-speech/i.test(msg || "") &&
-      st.noSpeechStreak < 2) {
-    st.noSpeechStreak += 1;
-    if (which === "demo") setDemoMode("listening");
-    else setChatMode("listening");
-    scheduleRelisten(which, 800); // silence: retry, don't stop
-    return;
-  }
-  stopContinuous(which, { keepMode: false });
-  if (which === "demo") {
-    setDemoMode("idle");
-    $("demo-status").textContent = msg;
-  } else {
-    setChatMode("idle", msg);
-    toast(msg);
-  }
+  /* v107 owner order: continuous loop stops ONLY on Stop/End
+     (or Type/mute choice). Silence, a garbled transcript, a
+     voice-fetch failure — none of them end the call. Retry
+     listening; mic-blocked retries slowly so no prompt spam. */
+  st.noSpeechStreak += 1;
+  if (which === "demo") setDemoMode("listening");
+  else setChatMode("listening");
+  const blocked = /blocked|not-allowed|no microphone/i.test(msg || "");
+  if (blocked && which === "demo") $("demo-status").textContent = msg;
+  scheduleRelisten(which, blocked ? 5000 : 800);
 }
 function handsFreeFail(which, msg, showFail) {
   if (continuousOn(which)) { continuousFail(which, msg); return; }
@@ -4372,9 +4366,10 @@ function continuousLoop(which) {
         if (!continuousOn(which) || sent || st.recognition) return;
         if (st.mode === "thinking" || st.mode === "speaking") {
           scheduleRelisten(which, 500);
-        } else if (st.mode === "listening") {
-          if (which === "demo") setDemoMode("idle");
-          else setChatMode("idle");
+        } else {
+          /* v107: a listen that ended with no turn must not
+             dead-end the loop in idle — listen again. */
+          scheduleRelisten(which, 500);
         }
       }, 60);
     },
@@ -4708,6 +4703,7 @@ async function demoSpeakReply(answer, startedAt, lang, skipBubbles, serverEmotio
       } else if (token === demoState.speakToken) {
         setDemoMode("idle");
         $("demo-status").textContent = "Voice could not play — check volume, then Talk or Type again.";
+        if (token === demoState.speakToken) scheduleRelisten("demo");
         return;
       }
     }
@@ -6470,7 +6466,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 106;
+const SHELL_VERSION = 107;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

@@ -12,10 +12,10 @@ MAIN = (ROOT / "app/main.py").read_text()
 
 
 def test_shell_v62_everywhere():
-    assert "SHELL_VERSION = 106" in MAIN and "SHELL_VERSION = 106" in JS
-    assert "twinvisit-shell-v106" in SW
-    assert "/app.js?v=106" in SW and "/style.css?v=106" in SW
-    assert "/app.js?v=106" in HTML and "/style.css?v=106" in HTML
+    assert "SHELL_VERSION = 107" in MAIN and "SHELL_VERSION = 107" in JS
+    assert "twinvisit-shell-v107" in SW
+    assert "/app.js?v=107" in SW and "/style.css?v=107" in SW
+    assert "/app.js?v=107" in HTML and "/style.css?v=107" in HTML
     assert "build v90" in HTML
 
 
@@ -53,9 +53,9 @@ def test_relisten_500ms_and_silence_retry():
     assert "delay === undefined ? 500 : delay" in JS
     assert 'scheduleRelisten("demo", 500)' in JS
     assert 'scheduleRelisten("chat", 500)' in JS
-    assert "silence: retry, don't stop" in JS
-    assert "st.noSpeechStreak < 2" in JS
-    assert "scheduleRelisten(which, 800)" in JS
+    assert "stops ONLY on Stop/End" in JS
+    assert "noSpeechStreak < 2" not in JS  # v107: silence never stops
+    assert "scheduleRelisten(which, blocked ? 5000 : 800)" in JS
     # never listen while speaking/thinking/playing (echo guard)
     assert 'st.mode === "speaking" || st.mode === "thinking"' in JS
     assert "!audio.paused && !audio.ended" in JS
@@ -71,7 +71,7 @@ def test_listening_indicator_and_stop_state():
     assert "#demo-talk.continuous-on" in CSS
     assert "#chat-talk.continuous-on" in CSS
     # indicator only: no avatar transform in the v62 block
-    block = CSS[CSS.index("v62 continuous phone call"):]
+    block = CSS[CSS.index("v62 continuous phone call"):CSS.index("v70 mirror-arch")]
     assert "transform" not in block
 
 

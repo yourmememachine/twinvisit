@@ -30,7 +30,7 @@ def test_lips_voice_kept():
     assert "speakingEmotion(replyEmo, userEmotion.demo)" in JS
 
 def test_shell_v105():
-    assert "SHELL_VERSION = 106" in (ROOT / "app/main.py").read_text()
-    assert "SHELL_VERSION = 106" in JS
-    assert "twinvisit-shell-v106" in (ROOT / "static/sw.js").read_text()
-    assert "/app.js?v=106" in HTML and "/style.css?v=106" in HTML
+    assert "SHELL_VERSION = 107" in (ROOT / "app/main.py").read_text()
+    assert "SHELL_VERSION = 107" in JS
+    assert "twinvisit-shell-v107" in (ROOT / "static/sw.js").read_text()
+    assert "/app.js?v=107" in HTML and "/style.css?v=107" in HTML
