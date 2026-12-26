@@ -20,3 +20,8 @@ def test_instant_first_and_cache():
     brain = (ROOT/"app/brain.py").read_text()
     assert brain.index("topic = topic_answer") < brain.index("for name in order")
     assert "_QA_CACHE" in brain
+
+def test_english_gate_rejects_uzbek():
+    from app import languages
+    assert not languages.looks_english("Salom! Tush korishimizning asosiy sababi miyamiz kun davomida olgan malumotlarni saralab")
+    assert languages.looks_english("We dream because the brain processes memories and emotions during sleep.")

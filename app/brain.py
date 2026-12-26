@@ -1158,7 +1158,7 @@ def answer(clone_name: str, memories: list[str], question: str,
             return False
         if (reply_language or "en-US").startswith("en"):
             from . import languages as _langs2
-            if _langs2.detect(out) not in ("en-US",):
+            if _langs2.detect(out) not in ("en-US",) or not _langs2.looks_english(out):
                 logger.warning("brain %s answered non-English for English; rejected", name)
                 return False
         if reply_language and reply_language != "en-US":
