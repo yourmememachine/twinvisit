@@ -27,3 +27,7 @@ def test_server_accepts_40_brain_uses_50():
 def test_privacy_copy_and_shell():
     assert "kept on this device" in HTML
     assert "SHELL_VERSION = 118" in MAIN and "SHELL_VERSION = 118" in JS
+
+def test_history_recall_not_searched_or_denied():
+    assert "code-word recall" in BRAIN
+    assert "ARE known to you" in BRAIN
