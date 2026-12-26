@@ -1179,8 +1179,7 @@ def answer(clone_name: str, memories: list[str], question: str,
         # Non-English: Gemini gets one short-prompt retry before
         # any weaker brain, so a rejected/failed first try never
         # drops Maya to the canned fallback while Gemini works.
-        attempts = 2 if (name == "gemini" and reply_language
-                         and reply_language != "en-US") else 1
+        attempts = 2 if name == "gemini" else 1
         for attempt in range(attempts):
             try:
                 if name == "local":
@@ -1189,7 +1188,7 @@ def answer(clone_name: str, memories: list[str], question: str,
                     if attempt == 0:
                         out = _ask_gemini(system, question)
                     else:
-                        lang_name = _LANG_NAMES.get(reply_language, reply_language)
+                        lang_name = _LANG_NAMES.get(reply_language, reply_language or "English")
                         out = _ask_gemini(
                             f"Answer the question directly in {lang_name} "
                             f"({reply_language}), native script, two short "
