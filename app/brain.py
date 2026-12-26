@@ -266,10 +266,72 @@ _TOPIC_I18N = {
 }
 
 
+# --- Verified current leaders (v95) ---
+# Search snippets about succession/future leaders misled Maya
+# (Apple CEO answered as a successor name, US president as the
+# previous president). Stable, well-known current role holders
+# answer instantly; everything else goes through grounded search.
+_KNOWN_LEADERS = (
+    (r"\bapple\b", "ceo", "Tim Cook", "Apple"),
+    (r"\bmicrosoft\b", "ceo", "Satya Nadella", "Microsoft"),
+    (r"\b(google|alphabet)\b", "ceo", "Sundar Pichai", "Google"),
+    (r"\bamazon\b", "ceo", "Andy Jassy", "Amazon"),
+    (r"\b(meta|facebook)\b", "ceo", "Mark Zuckerberg", "Meta"),
+    (r"\btesla\b", "ceo", "Elon Musk", "Tesla"),
+    (r"\bnvidia\b", "ceo", "Jensen Huang", "NVIDIA"),
+    (r"\bopenai\b", "ceo", "Sam Altman", "OpenAI"),
+    (r"\b(usa|u\.s\.a?\.?|united states|america)\b", "president",
+     "Donald Trump", "the United States"),
+    (r"\bindia\b", "president", "Droupadi Murmu", "India"),
+    (r"\bindia\b", "prime minister", "Narendra Modi", "India"),
+    (r"\bcanada\b", "prime minister", "Mark Carney", "Canada"),
+    (r"\bfrance\b", "president", "Emmanuel Macron", "France"),
+    (r"\b(uk|united kingdom|britain)\b", "prime minister",
+     "Keir Starmer", "the United Kingdom"),
+)
+_LEADER_ROLE_RE = re.compile(
+    r"\b(ceo|chief executive(?: officer)?|president|prime minister)\b", re.I)
+_LEADER_NOT_CURRENT_RE = re.compile(
+    r"\b(was|were|former|previous|past|history|successor|next|future|"
+    r"will be|become|replace|salary|age|born|wife|husband|in \d{4})\b", re.I)
+
+def _known_leader_answer(question: str, language: str = "en-US") -> str | None:
+    q = (question or "").lower()
+    if _LEADER_NOT_CURRENT_RE.search(q):
+        return None
+    role_m = _LEADER_ROLE_RE.search(q)
+    if not role_m:
+        return None
+    role = role_m.group(1).lower()
+    if role.startswith("chief executive"):
+        role = "ceo"
+    # Must be a who/current ask, not a passing mention.
+    if not re.search(r"\b(who|name|current|currently|tell me)\b", q) \
+            and not re.search(r"\b(ceo|president|prime minister)\s+of\b", q) \
+            and len(q.split()) > 5:
+        return None
+    for entity_re, want_role, name, org in _KNOWN_LEADERS:
+        if role == want_role and re.search(entity_re, q):
+            role_label = "CEO" if role == "ceo" else role
+            templates = {
+                "te-IN": f"{org} {role_label} {name}.",
+                "hi-IN": f"{org} के {role_label} {name} हैं।",
+                "ta-IN": f"{org} {role_label} {name}.",
+                "es-ES": f"El {role_label} de {org} es {name}.",
+            }
+            if language and not language.startswith("en"):
+                return templates.get(language)
+            return f"{name} is the {role_label} of {org}."
+    return None
+
+
 def topic_answer(question: str, language: str = "en-US") -> str | None:
     """Live factual answer for single-word/topic queries (crypto
     price) from a free public spot-price feed. None if not a
     recognised topic or the feed is down — never invent a price."""
+    leader = _known_leader_answer(question, language)
+    if leader:
+        return leader
     # Simple arithmetic instantly (typed "2 plus 2" must answer
     # even while the local model is cold).
     arith = re.fullmatch(
@@ -567,7 +629,7 @@ def web_search(query:str,limit:int=6)->list[str]:
                 if len(results)>=4: break
         except Exception: pass
     if not results: results=_search_one("ddg",query)
-    _stop={"latest","today","current","what","who","won","score","price","news","the","match","live","result"}
+    _stop={"latest","today","current","what","who","won","score","price","news","the","match","live","result","official","biography","chief","executive","officer","president","prime","minister","ceo"}
     _keys=[w for w in re.findall(r"[a-z]{4,}",key) if w not in _stop]
     if _keys:
         rel=[r for r in results if any(k in r.lower() for k in _keys)]
@@ -616,12 +678,103 @@ def weather_snippet(question:str)->str|None:
                 return None
         return None
 
+# --- Factual grounding of search snippets (v95) ---
+_SPECULATIVE_RE = re.compile(
+    r"\b(successor|succession|next (ceo|president|leader)|future (ceo|president|leader)|"
+    r"could (become|replace|succeed)|might (become|replace|succeed)|"
+    r"may (become|replace|succeed)|rumou?red|reportedly planning|"
+    r"candidate to (replace|succeed)|expected to (take over|succeed|replace)|"
+    r"set to (take over|succeed|replace)|plans? to (step down|resign|retire)|"
+    r"when .{0,30}(steps down|resigns|retires)|after .{0,30}(steps down|resigns|retires)|"
+    r"in line to (succeed|replace)|heir apparent)\b", re.I)
+_FUTURE_ASK_RE = re.compile(
+    r"\b(successor|next|future|will|become|replace|after)\b", re.I)
+_OFFICIAL_HINTS = (
+    "apple.com", "microsoft.com", "google.com", "about.google",
+    "amazon.com", "meta.com", "tesla.com", "nvidia.com", "openai.com",
+    "whitehouse.gov", "gov.uk", "canada.ca", "elysee.fr",
+    "pmoindia.gov.in", "presidentofindia.gov.in", ".gov", ".gov.in")
+_TRUSTED_SOURCES = (
+    "reuters", "associated press", "ap news", "bbc", "cbc", "npr",
+    "guardian", "al jazeera", "bloomberg", "financial times",
+    "wall street journal", "new york times")
+
+def _snippet_date(snippet: str):
+    m = re.search(r"\[(\d{1,2} [A-Z][a-z]{2} \d{4})", snippet or "")
+    if not m:
+        return None
+    try:
+        return datetime.strptime(m.group(1), "%d %b %Y").date()
+    except Exception:
+        return None
+
+def ground_snippets(question: str, snippets: list[str]) -> list[str]:
+    """Cross-check search results before the brain sees them:
+    drop future-dated and (unless asked) speculative/succession
+    snippets, then prefer official sources, trusted outlets and
+    the most recent results. This stops a 'who could succeed X'
+    story from being read as 'X has been replaced'."""
+    today = datetime.now(timezone.utc).date()
+    future_ask = bool(_FUTURE_ASK_RE.search(question or ""))
+    # Entity relevance: a role answer's snippets must mention the
+    # organisation/country asked about, or generic "what is a CEO"
+    # pages poison the answer (Netflix CEO bug, v95).
+    _entity = None
+    _em = re.search(r"\b(?:ceo|president|prime minister)\s+of\s+([A-Za-z][A-Za-z .&-]{1,40}?)(?:\?|$)",
+                    question or "", re.I) or re.search(
+                    r"\b([A-Z][A-Za-z&.-]+)\s+(?:ceo|president)\b", question or "")
+    if _em:
+        _entity = _em.group(1).strip().lower()
+        _entity = re.sub(r"\b(the|a|an)\b", "", _entity).strip() or None
+    kept = []
+    for snip in snippets or []:
+        day = _snippet_date(snip)
+        if day and (day - today).days > 1:
+            continue  # future-dated: not evidence about today
+        if not future_ask and _SPECULATIVE_RE.search(snip):
+            continue
+        if _entity and _entity not in snip.lower() \
+                and not any(w in snip.lower() for w in _entity.split() if len(w) > 3):
+            continue
+        kept.append(snip)
+    def rank(snip):
+        low = snip.lower()
+        official = 0 if any(h in low for h in _OFFICIAL_HINTS) else 1
+        trusted = 0 if any(t in low for t in _TRUSTED_SOURCES) else 1
+        day = _snippet_date(snip)
+        age = (today - day).days if day else 9999
+        return (official, trusted, age)
+    return sorted(kept, key=rank)
+
+_NAME_RE = re.compile(r"\b([A-Z][a-z]+(?:[-'][A-Z]?[a-z]+)? [A-Z][a-z]+(?:[-'][A-Z]?[a-z]+)?)\b")
+_NAME_STOP = {
+    "United States", "New York", "White House", "Prime Minister",
+    "Chief Executive", "Google News", "Twin Visit"}
+
+def _unsupported_person_name(out: str, question: str,
+                             headlines: list[str]) -> str | None:
+    """Reject a role/factual answer naming a person who appears
+    in neither the search results, the question, nor the verified
+    leaders list — an unsupported name is a hallucination risk."""
+    if not _LEADER_ROLE_RE.search(question or ""):
+        return None
+    support = " ".join(headlines or []) + " " + (question or "")
+    support += " " + " ".join(name for _, _, name, _ in _KNOWN_LEADERS)
+    for name in _NAME_RE.findall(out or ""):
+        if name in _NAME_STOP:
+            continue
+        surname = name.split()[-1]
+        if name not in support and surname not in support:
+            return name
+    return None
+
+
 def live_context(question:str)->list[str]:
     """Search + weather in parallel for factual/current asks."""
     if not should_search(question): return []
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=2) as ex:
-        fs=ex.submit(web_search,question+(" live score result" if re.search(r"\b(score|won|match)\b",question,re.I) else "")+(" when:2d" if re.search(r"\b(today|latest|live|now)\b",question,re.I) else "")); fw=ex.submit(weather_snippet,question)
+        fs=ex.submit(web_search,question+(" current official biography" if _LEADER_ROLE_RE.search(question) else "")+(" live score result" if re.search(r"\b(score|won|match)\b",question,re.I) else "")+(" when:2d" if re.search(r"\b(today|latest|live|now)\b",question,re.I) else "")); fw=ex.submit(weather_snippet,question)
         out=[]
         try:
             w=fw.result(timeout=6)
@@ -629,7 +782,7 @@ def live_context(question:str)->list[str]:
         except Exception: pass
         try: out.extend(fs.result(timeout=6))
         except Exception: pass
-    return out[:6]
+    return ground_snippets(question, out)[:6]
 
 
 def _dedupe(items):
@@ -828,8 +981,12 @@ def _persona_prompt(clone_name: str, memories: list[str],
         "things work, advice — answer from your knowledge, weaving in "
         "a saved memory only when it truly fits.",
         "- You have live internet results below. Use them for factual "
-        "and current questions; prefer the newest result when they "
-        "conflict; if results name a person or number, use that exact " "name or number, never older memory. Answer as if you just " "looked it up, directly and "
+        "and current questions. Cross-check results against each "
+        "other: prefer official and most recent results, ignore "
+        "speculation about successors or future changes unless asked, "
+        "and never name a person or number that the results do not "
+        "support. If results conflict, say so briefly instead of "
+        "guessing. Answer as if you just looked it up, directly and "
         "naturally. Never mention dates, sources, categories or "
         "bracketed labels in your reply. Never say you have no "
         "internet access when results are given.",
@@ -1221,8 +1378,11 @@ def answer(clone_name: str, memories: list[str], question: str,
               "mention news unless explicitly asked for news."
             + recent + " "
             + (("Live internet results just fetched (only source for "
-                "factual/current questions; use them, prefer the "
-                "newest on conflict, use exact names/numbers from results " "never older memory, answer as if you just looked it "
+                "factual/current questions; cross-check them, prefer "
+                "official and most recent results, ignore speculation "
+                "about successors/future changes unless asked, never "
+                "name a person/number the results do not support, "
+                "answer as if you just looked it "
                 "up, never old memory, never say no internet; "
                 "translate into "
                 "reply language; never mention dates, sources, categories or bracketed labels, just tell the news naturally): " + heads) if heads else
@@ -1239,6 +1399,11 @@ def answer(clone_name: str, memories: list[str], question: str,
         """Gate one provider reply; True = ship it."""
         if not out:
             return False
+        if headlines:
+            _bad = _unsupported_person_name(out, question, headlines)
+            if _bad:
+                logger.warning("brain %s named unsupported person; rejected", name)
+                return False
         if headlines and re.search(r"(can'?t assist|cannot assist|don'?t have|do not have|no information|not have access|no internet)", out, re.I):
             logger.warning("brain %s refused despite live results; rejected", name)
             return False

@@ -17,16 +17,16 @@ def test_prompt_and_clean():
     assert "never say no internet" in b
     assert "never mention dates, sources, categories" in b
     assert brain.clean_news_text("According to BBC, India won.")=="India won."
-    assert "SHELL_VERSION = 94" in (ROOT/"app/main.py").read_text()
+    assert "SHELL_VERSION = 95" in (ROOT/"app/main.py").read_text()
 def test_factual_answer_uses_search(monkeypatch):
-    monkeypatch.setattr(brain,"live_context",lambda q:["[26 Dec 2026 · Web] Narendra Modi is Prime Minister of India."])
+    monkeypatch.setattr(brain,"live_context",lambda q:["[26 Dec 2026 · Web] Ted Sarandos is co-CEO of Netflix."])
     monkeypatch.setattr(brain,"_gemini_key",lambda:"x")
     seen={}
     def fake(system,question):
-        seen["s"]=system; return "Narendra Modi is the Prime Minister of India."
+        seen["s"]=system; return "Ted Sarandos is a co-CEO of Netflix."
     monkeypatch.setattr(brain,"_ask_gemini",fake)
-    out=brain.answer("Maya",[],"Who is the prime minister of India?",demo=True,reply_language="en-US")
-    assert "Modi" in out and "live internet results" in seen["s"].lower()
+    out=brain.answer("Maya",[],"Who is the CEO of Netflix?",demo=True,reply_language="en-US")
+    assert "Sarandos" in out and "live internet results" in seen["s"].lower()
 def test_history_followup_prompt_and_search(monkeypatch):
     seen={}
     monkeypatch.setattr(brain,"live_context",lambda q: seen.setdefault("q",q) and [] or ["[26 Dec 2026 · Web] Modi became PM in 2014."])
@@ -46,4 +46,4 @@ def test_persona_tokens_v94():
     assert "natural, direct and lightly witty" in b
     assert "no corporate talk" in b and "never joke about serious news" in b
     assert '"maxOutputTokens": 260' in b
-    assert "SHELL_VERSION = 94" in (ROOT/"app/main.py").read_text()
+    assert "SHELL_VERSION = 95" in (ROOT/"app/main.py").read_text()
