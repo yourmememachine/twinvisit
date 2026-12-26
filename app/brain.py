@@ -111,6 +111,17 @@ def _groq_helper() -> str | None:
     return path if Path(path).exists() else None
 
 
+def _openrouter_helper() -> str | None:
+    if os.environ.get("TWINVISIT_OPENROUTER_HELPER", "").strip() == "0":
+        return None
+    from pathlib import Path
+    path = os.environ.get(
+        "TWINVISIT_OPENROUTER_HELPER",
+        str(Path.home() / "workspace/custom-connectors/custom.openrouter"
+            "/bin/openrouter_brain.py"))
+    return path if Path(path).exists() else None
+
+
 def provider() -> str | None:
     """Which free-tier provider is configured, if any."""
     forced = os.environ.get("TWINVISIT_LLM_PROVIDER", "").strip().lower()
@@ -118,6 +129,8 @@ def provider() -> str | None:
         return "gemini"
     if forced == "groq" and (os.environ.get("GROQ_API_KEY") or _groq_helper()):
         return "groq"
+    if forced == "openrouter" and _openrouter_helper():
+        return "openrouter"
     if _gemini_key() or _gemini_helper():
         return "gemini"
     if os.environ.get("GROQ_API_KEY"):
@@ -509,6 +522,7 @@ def _persona_prompt(clone_name: str, memories: list[str],
 
 _GEMINI_HELPER_DOWN_UNTIL = 0.0
 _GROQ_HELPER_DOWN_UNTIL = 0.0
+_OPENROUTER_HELPER_DOWN_UNTIL = 0.0
 
 
 def _ask_helper(helper, system, question, down_attr):
@@ -758,7 +772,8 @@ def answer(clone_name: str, memories: list[str], question: str,
         system = _persona_prompt(clone_name, memories[:40], headlines,
                                  history, summary, demo=demo,
                                  reply_language=reply_language)
-    order = ["gemini", "groq"] if which != "local" else ["gemini", "groq", "local"]
+    order = (["gemini", "groq", "openrouter"] if which != "local"
+             else ["gemini", "groq", "openrouter", "local"])
     if local_brain_enabled() and "local" not in order:
         order.append("local")
     for name in order:
@@ -766,11 +781,16 @@ def answer(clone_name: str, memories: list[str], question: str,
             continue
         if name == "groq" and not (os.environ.get("GROQ_API_KEY") or _groq_helper()):
             continue
+        if name == "openrouter" and not _openrouter_helper():
+            continue
         try:
             if name == "local":
                 out = _ask_local(system, question, local_timeout, max_tokens=48 if demo else 64)
             elif name == "gemini":
                 out = _ask_gemini(system, question)
+            elif name == "openrouter":
+                out = _ask_helper(_openrouter_helper(), system, question,
+                                  "_OPENROUTER_HELPER_DOWN_UNTIL")
             else:
                 out = _ask_groq(system, question)
             if out:

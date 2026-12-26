@@ -9,6 +9,8 @@ the production values explicitly and pins the defaults.
 import os
 os.environ.setdefault("TWINVISIT_AUDIO_WATERMARK", "0")
 os.environ.setdefault("TWINVISIT_LOCAL_BRAIN", "0")  # no model in tests; prod defaults on
+for _h in ("GEMINI", "GROQ", "OPENROUTER"):  # no live brain helpers in tests
+    os.environ.setdefault(f"TWINVISIT_{_h}_HELPER", "0")
 os.environ.setdefault("TWINVISIT_CONSENT_CHECK", "off")  # no recognizer in tests
 os.environ.setdefault("TWINVISIT_SERVER_WATERMARK", "0")  # fake video bytes in tests
 import pytest
