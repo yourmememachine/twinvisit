@@ -51,8 +51,10 @@ _MAX_LLM_RESPONSE_BYTES = 1_000_000
 # Free headline feeds, no key needed. World + Canada (owner is in
 # Canada); both are plain RSS the server reads directly.
 _NEWS_FEEDS = (
-    "https://feeds.bbci.co.uk/news/world/rss.xml",
-    "https://www.cbc.ca/webfeed/rss/rss-topstories",
+    ("BBC", "https://feeds.bbci.co.uk/news/world/rss.xml"),
+    ("CBC", "https://www.cbc.ca/webfeed/rss/rss-topstories"),
+    ("NPR", "https://feeds.npr.org/1001/rss.xml"),
+    ("Guardian", "https://www.theguardian.com/world/rss"),
 )
 _NEWS_CACHE: dict = {"at": 0.0, "headlines": []}
 _NEWS_LOCK = threading.Lock()
@@ -351,9 +353,12 @@ def fetch_headlines(limit: int = 12) -> list[str]:
     limit = max(0, min(limit, _MAX_HEADLINES))
     if limit == 0:
         return []
-    relayed = _live_cache().get("headlines") or []
-    if relayed:
-        return [str(h)[:240] for h in relayed[:limit]]
+    cache = _live_cache()
+    relayed = cache.get("headlines") or []
+    # Relay is fresh for 30m (hook refreshes it); older than that,
+    # try a direct fetch below and only fall back to the relay.
+    if relayed and time.time() - float(cache.get("at", 0)) < 1800:
+        return [str(h)[:300] for h in relayed[:limit]]
     now = time.time()
     with _NEWS_LOCK:
         if _NEWS_CACHE["headlines"] and now - _NEWS_CACHE["at"] < _NEWS_TTL:
@@ -361,9 +366,11 @@ def fetch_headlines(limit: int = 12) -> list[str]:
     # Fetch outside the lock: a slow feed must not block readers of
     # a cache another thread is about to refresh.
     headlines: list[str] = []
-    for feed in _NEWS_FEEDS:
+    per_feed = max(2, limit // 2)
+    for source, feed in _NEWS_FEEDS:
         if not feed.lower().startswith("https://"):
             continue
+        got = 0
         try:
             root = ET.fromstring(_fetch_url(feed))
         except Exception:
@@ -373,10 +380,19 @@ def fetch_headlines(limit: int = 12) -> list[str]:
                 break
             title = (item.findtext("title") or "").strip()
             desc = re.sub(r"<[^>]+>", "", item.findtext("description") or "").strip()
+            pub = (item.findtext("pubDate") or "").strip()
+            day = ""
+            try:
+                from email.utils import parsedate_to_datetime
+                day = parsedate_to_datetime(pub).strftime("%d %b %Y")
+            except Exception:
+                day = time.strftime("%d %b %Y")
             if title:
                 headlines.append(
-                    (f"{title} — {desc}" if desc else title)[:240])
-            if len(headlines) >= limit:
+                    (f"[{day} · {source}] {title}"
+                     + (f" — {desc}" if desc else ""))[:300])
+                got += 1
+            if got >= per_feed or len(headlines) >= limit:
                 break
         if len(headlines) >= limit:
             break
@@ -388,6 +404,8 @@ def fetch_headlines(limit: int = 12) -> list[str]:
             return list(_NEWS_CACHE["headlines"][:limit])
         if headlines:
             _NEWS_CACHE.update(at=time.time(), headlines=headlines)
+    if not headlines and relayed:
+        return [str(h)[:300] for h in relayed[:limit]]
     return headlines[:limit]
 
 
@@ -535,10 +553,26 @@ def _ask_helper(helper, system, question, down_attr):
     payload = json.dumps({
         "system": system, "prompt": question,
         "max_tokens": 300, "temperature": 0.2})
+    # Fresh egress proxy: the long-lived server env token expires,
+    # so read proxy.env (refreshed every 5m by the watcher) on
+    # every helper call. The proxy swaps the credential surrogate;
+    # a stale token silently killed every cloud brain.
+    env = dict(os.environ)
+    try:
+        from pathlib import Path as _P
+        for line in (_P(__file__).resolve().parent.parent
+                     / "hidden_files" / "proxy.env").read_text().splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                if k.strip() in ("https_proxy", "HTTPS_PROXY",
+                                 "http_proxy", "HTTP_PROXY") and v.strip():
+                    env[k.strip()] = v.strip()
+    except Exception:
+        pass
     try:
         proc = subprocess.run(
             [sys.executable, helper], input=payload,
-            capture_output=True, text=True, timeout=9)
+            capture_output=True, text=True, timeout=9, env=env)
         out = json.loads(proc.stdout or "{}")
         text = str(out.get("text") or "").strip()
         if text:
@@ -744,7 +778,7 @@ def answer(clone_name: str, memories: list[str], question: str,
         # honest (sample clone, memory-only personal facts) in a
         # fraction of the tokens.
         mem = "; ".join(_sanitize_field(m, 200) for m in memories[:6])
-        heads = "; ".join(_sanitize_field(h, 160) for h in headlines[:3])
+        heads = "; ".join(_sanitize_field(h, 260) for h in headlines[:4])
         recent = ""
         if history:
             recent = " Recent conversation: " + " | ".join(
@@ -766,7 +800,10 @@ def answer(clone_name: str, memories: list[str], question: str,
               "directly; never repeat your previous answer; never "
               "mention news unless explicitly asked for news."
             + recent + " "
-            + (("Today's headlines: " + heads) if heads else
+            + (("Today's dated headlines (only source for today's "
+                "events; never use old memory for news; translate "
+                "them into the reply language and keep the date "
+                "and source name): " + heads) if heads else
                "For today's events say you could not check."))
     else:
         system = _persona_prompt(clone_name, memories[:40], headlines,
