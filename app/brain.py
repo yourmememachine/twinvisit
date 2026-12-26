@@ -87,14 +87,27 @@ _NEWS_CONTEXT_RE = re.compile(
     re.IGNORECASE)
 
 
+def _gemini_helper() -> str | None:
+    """Local Gemini helper (credential held by the connector, never
+    in this repo or env). Preferred brain when present."""
+    if os.environ.get("TWINVISIT_GEMINI_HELPER", "").strip() == "0":
+        return None
+    from pathlib import Path
+    path = os.environ.get(
+        "TWINVISIT_GEMINI_HELPER",
+        str(Path.home() / "workspace/custom-connectors/custom.gemini"
+            "/bin/gemini_brain.py"))
+    return path if Path(path).exists() else None
+
+
 def provider() -> str | None:
     """Which free-tier provider is configured, if any."""
     forced = os.environ.get("TWINVISIT_LLM_PROVIDER", "").strip().lower()
-    if forced == "gemini" and _gemini_key():
+    if forced == "gemini" and (_gemini_key() or _gemini_helper()):
         return "gemini"
     if forced == "groq" and os.environ.get("GROQ_API_KEY"):
         return "groq"
-    if _gemini_key():
+    if _gemini_key() or _gemini_helper():
         return "gemini"
     if os.environ.get("GROQ_API_KEY"):
         return "groq"
@@ -452,7 +465,40 @@ def _persona_prompt(clone_name: str, memories: list[str],
     return "\n".join(lines)
 
 
+_GEMINI_HELPER_DOWN_UNTIL = 0.0
+
+
+def _ask_gemini_helper(system: str, question: str) -> str | None:
+    """Gemini via the local connector helper subprocess. Fast
+    timeout and a circuit breaker: a failing helper must never
+    delay the local fallback answer."""
+    global _GEMINI_HELPER_DOWN_UNTIL
+    helper = _gemini_helper()
+    if not helper or time.time() < _GEMINI_HELPER_DOWN_UNTIL:
+        return None
+    import subprocess
+    import sys
+    payload = json.dumps({
+        "system": system, "prompt": question,
+        "max_tokens": 300, "temperature": 0.7})
+    try:
+        proc = subprocess.run(
+            [sys.executable, helper], input=payload,
+            capture_output=True, text=True, timeout=9)
+        out = json.loads(proc.stdout or "{}")
+        text = str(out.get("text") or "").strip()
+        if text:
+            return text
+    except Exception:
+        pass
+    _GEMINI_HELPER_DOWN_UNTIL = time.time() + 300
+    logger.warning("gemini helper unavailable; local fallback for 5m")
+    return None
+
+
 def _ask_gemini(system: str, question: str) -> str | None:
+    if not _gemini_key():
+        return _ask_gemini_helper(system, question)
     model = os.environ.get("TWINVISIT_GEMINI_MODEL", _DEFAULT_GEMINI_MODEL)
     out = _post_json(
         _GEMINI_URL.format(model=model),
@@ -630,7 +676,7 @@ def answer(clone_name: str, memories: list[str], question: str,
     if topic:
         return topic
     headlines = fetch_headlines() if is_news_question(question) else []
-    if demo and which == "local":
+    if demo:
         # Small model, small prompt: the full persona prompt costs
         # seconds of CPU prefill per question. Demo answers stay
         # honest (sample clone, memory-only personal facts) in a
@@ -668,7 +714,7 @@ def answer(clone_name: str, memories: list[str], question: str,
     if local_brain_enabled() and "local" not in order:
         order.append("local")
     for name in order:
-        if name == "gemini" and not _gemini_key():
+        if name == "gemini" and not (_gemini_key() or _gemini_helper()):
             continue
         if name == "groq" and not os.environ.get("GROQ_API_KEY"):
             continue
