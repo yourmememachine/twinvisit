@@ -6,8 +6,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 def test_shell_v77():
-    assert "SHELL_VERSION = 81" in (ROOT / "app/main.py").read_text()
-    assert "SHELL_VERSION = 81" in (ROOT / "static/app.js").read_text()
+    assert "SHELL_VERSION = 82" in (ROOT / "app/main.py").read_text()
+    assert "SHELL_VERSION = 82" in (ROOT / "static/app.js").read_text()
     assert "twinvisit-shell-v81" in (ROOT / "static/sw.js").read_text()
 
 

@@ -122,7 +122,7 @@ def test_groq_brain_and_news_headlines_in_prompt(client, monkeypatch):
     monkeypatch.setattr(brain, "_gemini_key", lambda: None)
     monkeypatch.setattr(brain, "web_search", lambda q, limit=6: [])
     monkeypatch.setattr(brain, "fetch_headlines",
-                        lambda limit=12: ["Summit reaches trade deal — leaders sign"])
+                        lambda limit=12, question="": ["Summit reaches trade deal — leaders sign"])
     tok = _register(client, "a@example.com")
     clone = _clone_with_memory(client, tok)
     out = _chat(client, tok, clone["id"],
@@ -161,5 +161,5 @@ def test_news_detection_and_rss_parse(monkeypatch):
     monkeypatch.setattr(brain, "_fetch_url", lambda url, timeout=8: rss)
     brain._NEWS_CACHE.update(at=0.0, headlines=[])
     headlines = brain.fetch_headlines()
-    assert headlines[0].endswith("Big story — Details here") and "BBC" in headlines[0]
+    assert headlines[0].endswith("Big story — Details here") and "·" in headlines[0]
     assert any("Second story" in h for h in headlines)

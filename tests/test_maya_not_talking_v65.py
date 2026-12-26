@@ -3,7 +3,7 @@ ROOT=Path(__file__).resolve().parent.parent
 JS=(ROOT/"static/app.js").read_text(); SW=(ROOT/"static/sw.js").read_text()
 MAIN=(ROOT/"app/main.py").read_text(); HTML=(ROOT/"static/index.html").read_text()
 def test_shell_v65():
-    assert "SHELL_VERSION = 81" in MAIN and "SHELL_VERSION = 81" in JS
+    assert "SHELL_VERSION = 82" in MAIN and "SHELL_VERSION = 82" in JS
     assert "twinvisit-shell-v81" in SW and "/app.js?v=81" in SW and "/app.js?v=81" in HTML
     assert "build v80" in HTML
 def test_listen_never_strips_unlocked_src():

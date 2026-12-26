@@ -49,15 +49,52 @@ _DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
 _TIMEOUT = 12
 _MAX_LLM_RESPONSE_BYTES = 1_000_000
 
-# Free headline feeds, no key needed. World + Canada (owner is in
-# Canada); both are plain RSS the server reads directly.
+# Free headline feeds, no key needed: every category/region the
+# owner asked for, many sources, plain RSS read directly.
+def _gnews(path: str, hl="en-CA", gl="CA") -> str:
+    sep = "&" if "?" in path else "?"
+    return (f"https://news.google.com/rss{path}"
+            f"{sep}hl={hl}&gl={gl}&ceid={gl}:{hl.split('-')[0]}")
 _NEWS_FEEDS = (
-    ("BBC", "https://feeds.bbci.co.uk/news/world/rss.xml"),
-    ("CBC", "https://www.cbc.ca/webfeed/rss/rss-topstories"),
-    ("NPR", "https://feeds.npr.org/1001/rss.xml"),
-    ("Guardian", "https://www.theguardian.com/world/rss"),
+    # (category, source, url)
+    ("Top", "Google News", _gnews("")),
+    ("World", "Google News", _gnews("/headlines/section/topic/WORLD")),
+    ("India", "Google News", _gnews("", "en-IN", "IN")),
+    ("Canada", "Google News", _gnews("/headlines/section/topic/NATION")),
+    ("US", "Google News", _gnews("", "en-US", "US")),
+    ("Europe", "Google News",
+     _gnews("/search?q=Europe+news+when:1d")),
+    ("Sports", "Google News", _gnews("/headlines/section/topic/SPORTS")),
+    ("Business", "Google News",
+     _gnews("/headlines/section/topic/BUSINESS")),
+    ("Tech", "Google News",
+     _gnews("/headlines/section/topic/TECHNOLOGY")),
+    ("World", "BBC", "https://feeds.bbci.co.uk/news/world/rss.xml"),
+    ("Canada", "CBC", "https://www.cbc.ca/webfeed/rss/rss-topstories"),
+    ("US", "NPR", "https://feeds.npr.org/1001/rss.xml"),
+    ("World", "Guardian", "https://www.theguardian.com/world/rss"),
+    ("World", "Al Jazeera", "https://www.aljazeera.com/xml/rss/all.xml"),
+    ("World", "Reuters",
+     _gnews("/search?q=site:reuters.com+when:1d")),
+    ("World", "AP", _gnews("/search?q=site:apnews.com+when:1d")),
 )
-_NEWS_CACHE: dict = {"at": 0.0, "headlines": []}
+_NEWS_CATEGORIES = (
+    ("India", r"\b(india|indian|delhi|mumbai|hyderabad|telangana|andhra|modi|భారత|भारत)\b"),
+    ("Canada", r"\b(canada|canadian|toronto|vancouver|ottawa|trudeau|carney)\b"),
+    ("US", r"\b(usa|u\.s\.|america|american|washington|trump|biden)\b"),
+    ("Europe", r"\b(europe|european|uk|britain|london|france|germany|ukraine|russia)\b"),
+    ("Sports", r"\b(sport|sports|cricket|football|soccer|tennis|olympic|match|క్రికెట్|क्रिकेट)\b"),
+    ("Business", r"\b(business|market|stock|stocks|economy|finance|shares|వ్యాపార|व्यापार)\b"),
+    ("Tech", r"\b(tech|technology|ai|artificial intelligence|apple|google|microsoft|టెక్|तकनीक)\b"),
+    ("World", r"\b(world|global|international|ప్రపంచ|विश्व|दुनिया)\b"),
+)
+def news_category(question: str) -> str:
+    q = (question or "").lower()
+    for cat, pat in _NEWS_CATEGORIES:
+        if re.search(pat, q):
+            return cat
+    return "Top"
+_NEWS_CACHE: dict = {"at": 0.0, "headlines": [], "by_cat": {}}
 _NEWS_LOCK = threading.Lock()
 _NEWS_TTL = 600  # seconds
 _MAX_FEED_BYTES = 512 * 1024
@@ -426,10 +463,10 @@ def _search_one(kind:str,query:str)->list[str]:
     q=urllib.parse.quote(query)
     try:
         if kind=="google":
-            return _parse_rss(_fetch_url(f"https://news.google.com/rss/search?q={q}&hl=en-CA&gl=CA&ceid=CA:en",timeout=7),"Google News")
+            return _parse_rss(_fetch_url(f"https://news.google.com/rss/search?q={q}&hl=en-CA&gl=CA&ceid=CA:en",timeout=4),"Google News")
         if kind=="bing":
-            return _parse_rss(_fetch_url(f"https://www.bing.com/search?format=rss&q={q}",timeout=7),"Bing")
-        raw=_fetch_url(f"https://html.duckduckgo.com/html/?q={q}",timeout=7).decode("utf-8","replace")
+            return _parse_rss(_fetch_url(f"https://www.bing.com/search?format=rss&q={q}",timeout=4),"Bing")
+        raw=_fetch_url(f"https://html.duckduckgo.com/html/?q={q}",timeout=4).decode("utf-8","replace")
         import html as _h
         titles=re.findall(r'class="result__a"[^>]*>(.*?)</a>',raw,re.S)
         snips=re.findall(r'class="result__snippet"[^>]*>(.*?)</a>',raw,re.S)
@@ -509,68 +546,73 @@ def live_context(question:str)->list[str]:
     return out[:7]
 
 
-def fetch_headlines(limit: int = 12) -> list[str]:
-    """Today's headlines from free RSS, cached ten minutes.
-    Returns [] on any failure — the clone then says it could not
-    check today's news rather than inventing it."""
+def _dedupe(items):
+    seen=set(); out=[]
+    for h in items:
+        title=re.sub(r"^(\[[^\]]+\]\s*)+","",h)
+        title=re.sub(r"\s+—.*$","",title)
+        key=re.sub(r"[^a-z0-9 ]","",title.lower())
+        key=" ".join(key.split()[:10])
+        if key and key not in seen:
+            seen.add(key); out.append(h)
+    return out
+
+def fetch_headlines(limit: int = 12, question: str = "") -> list[str]:
+    """Today's headlines, every source/category, parallel RSS,
+    deduped, dated+sourced, cached 10m per category. Generic ask
+    gets a diverse mix (round-robin categories+sources), a
+    category ask gets that category first. [] only if all fail."""
     limit = max(0, min(limit, _MAX_HEADLINES))
     if limit == 0:
         return []
-    cache = _live_cache()
-    relayed = cache.get("headlines") or []
-    # Relay is fresh for 30m (hook refreshes it); older than that,
-    # try a direct fetch below and only fall back to the relay.
-    if relayed and time.time() - float(cache.get("at", 0)) < 1800:
-        return [str(h)[:300] for h in relayed[:limit]]
+    cat = news_category(question)
     now = time.time()
     with _NEWS_LOCK:
-        if _NEWS_CACHE["headlines"] and now - _NEWS_CACHE["at"] < _NEWS_TTL:
-            return list(_NEWS_CACHE["headlines"][:limit])
-    # Fetch outside the lock: a slow feed must not block readers of
-    # a cache another thread is about to refresh.
-    headlines: list[str] = []
-    per_feed = max(2, limit // 2)
-    for source, feed in _NEWS_FEEDS:
-        if not feed.lower().startswith("https://"):
-            continue
-        got = 0
+        hit = _NEWS_CACHE.get("by_cat", {}).get(cat)
+        if hit and now - hit[0] < _NEWS_TTL:
+            return list(hit[1][:limit])
+    relayed = _live_cache().get("headlines") or []
+    def one(feed):
+        category, source, url = feed
         try:
-            root = ET.fromstring(_fetch_url(feed))
+            return category, _parse_rss(_fetch_url(url, timeout=4),
+                                         source, limit=6)
         except Exception:
-            continue
-        for examined, item in enumerate(root.iter("item")):
-            if examined >= _MAX_ITEMS_PER_FEED:
+            return category, []
+    from concurrent.futures import ThreadPoolExecutor
+    by_cat: dict[str, list[str]] = {}
+    with ThreadPoolExecutor(max_workers=16) as ex:
+        for category, items in ex.map(one, _NEWS_FEEDS):
+            labelled = [f"[{category}] {h}"[:340] for h in items]
+            by_cat.setdefault(category, []).extend(labelled)
+    for c in by_cat:
+        by_cat[c] = _dedupe(by_cat[c])
+    if cat != "Top" and by_cat.get(cat):
+        ordered = by_cat[cat] + [h for c, v in by_cat.items()
+                                 if c != cat for h in v]
+    else:
+        # Round-robin categories for a diverse every-news mix.
+        ordered, i = [], 0
+        cats = [c for c in ("Top", "World", "India", "Canada", "US",
+                            "Europe", "Sports", "Business", "Tech")
+                if by_cat.get(c)]
+        while len(ordered) < _MAX_HEADLINES and cats:
+            progressed = False
+            for c in cats:
+                if i < len(by_cat[c]):
+                    ordered.append(by_cat[c][i]); progressed = True
+            if not progressed:
                 break
-            title = (item.findtext("title") or "").strip()
-            desc = re.sub(r"<[^>]+>", "", item.findtext("description") or "").strip()
-            pub = (item.findtext("pubDate") or "").strip()
-            day = ""
-            try:
-                from email.utils import parsedate_to_datetime
-                day = parsedate_to_datetime(pub).strftime("%d %b %Y")
-            except Exception:
-                day = time.strftime("%d %b %Y")
-            if title:
-                headlines.append(
-                    (f"[{day} · {source}] {title}"
-                     + (f" — {desc}" if desc else ""))[:300])
-                got += 1
-            if got >= per_feed or len(headlines) >= limit:
-                break
-        if len(headlines) >= limit:
-            break
-    with _NEWS_LOCK:
-        # Double-checked: another thread may have refreshed the
-        # cache while we were fetching; prefer its fresher copy.
-        if (_NEWS_CACHE["headlines"] and _NEWS_CACHE["at"] > now
-                and time.time() - _NEWS_CACHE["at"] < _NEWS_TTL):
-            return list(_NEWS_CACHE["headlines"][:limit])
-        if headlines:
+            i += 1
+    headlines = _dedupe(ordered)[:_MAX_HEADLINES]
+    if headlines:
+        with _NEWS_LOCK:
             _NEWS_CACHE.update(at=time.time(), headlines=headlines)
-    if not headlines and relayed:
-        return [str(h)[:300] for h in relayed[:limit]]
-    return headlines[:limit]
-
+            _NEWS_CACHE.setdefault("by_cat", {})[cat] = (time.time(), headlines)
+        return headlines[:limit]
+    if relayed:
+        return [str(h)[:340] for h in relayed[:limit]]
+    return []
 
 def _post_json(url: str, payload: dict, headers: dict) -> dict:
     req=urllib.request.Request(url,data=json.dumps(payload).encode(),headers={"Content-Type":"application/json",**headers},method="POST")
@@ -945,12 +987,12 @@ def answer(clone_name: str, memories: list[str], question: str,
         # Specific topic + generic headlines in parallel.
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=2) as ex:
-            fh=ex.submit(fetch_headlines); fs=ex.submit(web_search,question)
+            fh=ex.submit(fetch_headlines,12,question); fs=ex.submit(web_search,question)
             try: headlines=fs.result(timeout=10)
             except Exception: headlines=[]
             try:
                 generic=fh.result(timeout=10)
-                if len(headlines)<3: headlines=(headlines+generic)[:7]
+                headlines=_dedupe(headlines+generic)[:10]
             except Exception: pass
     else:
         headlines=[]
@@ -960,7 +1002,7 @@ def answer(clone_name: str, memories: list[str], question: str,
         # honest (sample clone, memory-only personal facts) in a
         # fraction of the tokens.
         mem = "; ".join(_sanitize_field(m, 200) for m in memories[:6])
-        heads = "; ".join(_sanitize_field(h, 260) for h in headlines[:4])
+        heads = "; ".join(_sanitize_field(h, 260) for h in headlines[:8])
         recent = ""
         if history:
             recent = " Recent conversation: " + " | ".join(

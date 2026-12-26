@@ -3334,7 +3334,7 @@ def ensure_face_bank(video, folder, windows=None, force=False) -> bool:
     return True
 
 
-SHELL_VERSION = 81
+SHELL_VERSION = 82
 
 
 @app.get("/api/build")
@@ -3679,8 +3679,8 @@ def demo_chat(body: DemoChatBody, request: Request):
     # News: deterministic dated headlines FIRST — updated, sourced,
     # fast, never old model memory. (Brain translation returns when
     # cloud keys are reconnected; headlines stay the source.)
-    if not answer and brain.is_news_question(body.question):
-        heads = brain.fetch_headlines(limit=5)
+    if not answer and brain.is_news_question(body.question) and base not in ("te", "hi"):
+        heads = brain.fetch_headlines(limit=12, question=body.question)
         if heads:
             import time as _time
             _day = _time.strftime("%d %b %Y")
@@ -3692,7 +3692,7 @@ def demo_chat(body: DemoChatBody, request: Request):
                 "zh": f"今日新闻（{_day}）：",
             }.get(base, f"Today's news ({_day}): ")
             answer = (_intro +
-                      " ".join(h.rstrip(".") + "." for h in heads[:3]))
+                      " ".join(h.rstrip(".") + "." for h in heads[:8]))
             source = "headlines"
     if not answer and brain.configured():
         answer = brain.answer("Maya", lines, body.question,
@@ -3702,7 +3702,7 @@ def demo_chat(body: DemoChatBody, request: Request):
                               reply_language=reply_language)
         source = "brain" if answer else source
     if not answer and brain.is_news_question(body.question):
-        heads = brain.fetch_headlines(limit=5)
+        heads = brain.fetch_headlines(limit=12, question=body.question)
         if heads:
             import time as _time
             _day = _time.strftime("%d %b %Y")
@@ -3714,7 +3714,7 @@ def demo_chat(body: DemoChatBody, request: Request):
                 "zh": f"今日新闻（{_day}）：",
             }.get(base, f"Today's news ({_day}): ")
             answer = (_intro +
-                      " ".join(h.rstrip(".") + "." for h in heads[:3]))
+                      " ".join(h.rstrip(".") + "." for h in heads[:8]))
             source = "headlines"
     if not answer:
         # Never null, never silent: honest localized fallback in
