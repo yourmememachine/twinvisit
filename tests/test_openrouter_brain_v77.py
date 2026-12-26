@@ -6,9 +6,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 def test_shell_v77():
-    assert "SHELL_VERSION = 79" in (ROOT / "app/main.py").read_text()
-    assert "SHELL_VERSION = 79" in (ROOT / "static/app.js").read_text()
-    assert "twinvisit-shell-v79" in (ROOT / "static/sw.js").read_text()
+    assert "SHELL_VERSION = 80" in (ROOT / "app/main.py").read_text()
+    assert "SHELL_VERSION = 80" in (ROOT / "static/app.js").read_text()
+    assert "twinvisit-shell-v80" in (ROOT / "static/sw.js").read_text()
 
 
 def test_openrouter_helper_answers(monkeypatch, tmp_path):

@@ -43,7 +43,7 @@ _GEMINI_URL = (
     "{model}:generateContent"
 )
 _GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
-_DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+_DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 _DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
 _TIMEOUT = 25
 _MAX_LLM_RESPONSE_BYTES = 1_000_000
@@ -162,8 +162,25 @@ def configured() -> bool:
     return provider() is not None or local_brain_enabled()
 
 
+def _brain_env_value(name: str) -> str | None:
+    """Owner key from hidden_files/brain.env (0600, never logged)."""
+    try:
+        from pathlib import Path
+        path = Path(__file__).resolve().parent.parent / "hidden_files" / "brain.env"
+        for line in path.read_text().splitlines():
+            line = line.strip()
+            if line.startswith(name + "="):
+                return line.split("=", 1)[1].strip().strip('"').strip("'") or None
+    except Exception:
+        pass
+    return None
+
+
 def _gemini_key() -> str | None:
-    return os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+    return (os.environ.get("GEMINI_API_KEY")
+            or os.environ.get("GOOGLE_API_KEY")
+            or _brain_env_value("GEMINI_API_KEY")
+            or _brain_env_value("GOOGLE_API_KEY"))
 
 
 def is_news_question(question: str) -> bool:
@@ -416,7 +433,44 @@ def _post_json(url: str, payload: dict, headers: dict) -> dict:
         headers={"Content-Type": "application/json", **headers},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=_TIMEOUT) as res:
+    # Stable egress proxy first (per-exec proxy tokens expire and
+    # 407 for the long-lived server); proxy.env/env as fallback.
+    import ssl as _ssl
+    from pathlib import Path as _P
+    candidates = []
+    if _P("/run/hatch/egress-tls/ca-bundle.pem").exists():
+        candidates.append(("http://hatch-egress-proxy:3128",
+                           "/run/hatch/egress-tls/ca-bundle.pem"))
+    proxy = None
+    try:
+        for line in (_P(__file__).resolve().parent.parent
+                     / "hidden_files" / "proxy.env").read_text().splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                if k.strip() in ("https_proxy", "HTTPS_PROXY") and v.strip():
+                    proxy = v.strip()
+    except Exception:
+        pass
+    proxy = proxy or os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY")
+    if proxy:
+        candidates.append((proxy, None))
+    candidates.append((None, None))
+    last = None
+    for proxy_url, cafile in candidates:
+        handlers = [urllib.request.ProxyHandler(
+            {"https": proxy_url, "http": proxy_url} if proxy_url else {})]
+        if cafile:
+            handlers.append(urllib.request.HTTPSHandler(
+                context=_ssl.create_default_context(cafile=cafile)))
+        opener = urllib.request.build_opener(*handlers)
+        try:
+            res = opener.open(req, timeout=_TIMEOUT)
+            break
+        except Exception as exc:
+            last = exc
+    else:
+        raise last
+    with res:
         # Bounded read: a provider must not stream unbounded
         # bytes into memory.
         raw = res.read(_MAX_LLM_RESPONSE_BYTES + 1)
@@ -558,6 +612,9 @@ def _ask_helper(helper, system, question, down_attr):
     # every helper call. The proxy swaps the credential surrogate;
     # a stale token silently killed every cloud brain.
     env = dict(os.environ)
+    _gk = _gemini_key()
+    if _gk:
+        env.setdefault("GEMINI_API_KEY", _gk)
     try:
         from pathlib import Path as _P
         for line in (_P(__file__).resolve().parent.parent

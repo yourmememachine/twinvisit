@@ -4,11 +4,11 @@ CSS = (ROOT / "static/style.css").read_text()
 HTML = (ROOT / "static/index.html").read_text()
 
 def test_shell_v70_everywhere():
-    assert "SHELL_VERSION = 79" in (ROOT / "app/main.py").read_text()
-    assert "SHELL_VERSION = 79" in (ROOT / "static/app.js").read_text()
-    assert "twinvisit-shell-v79" in (ROOT / "static/sw.js").read_text()
-    assert "/app.js?v=79" in HTML and "/style.css?v=78" in HTML
-    assert "build v79" in HTML
+    assert "SHELL_VERSION = 80" in (ROOT / "app/main.py").read_text()
+    assert "SHELL_VERSION = 80" in (ROOT / "static/app.js").read_text()
+    assert "twinvisit-shell-v80" in (ROOT / "static/sw.js").read_text()
+    assert "/app.js?v=80" in HTML and "/style.css?v=80" in HTML
+    assert "build v80" in HTML
 
 def test_mirror_arch_hero_and_home():
     assert CSS.count("border-radius: 999px 999px 24px 24px") >= 2
