@@ -323,7 +323,7 @@ def test_pricing_ui_present():
     assert "PRICE_I18N" in js
     for code in ("hi-IN", "te-IN", "zh-CN", "ar-SA"):
         assert code in js.split("PRICE_I18N")[1].split("};")[0]
-    assert "twinvisit-shell-v86" in (ROOT / "static/sw.js").read_text()
+    assert "twinvisit-shell-v88" in (ROOT / "static/sw.js").read_text()
     # No payment secrets in the repo surface.
     for path in ("app/billing.py", "static/app.js", "static/index.html"):
         text = (ROOT / path).read_text()

@@ -19,9 +19,9 @@ VOICE = (ROOT / "app/voice.py").read_text()
 
 
 def test_shell_v60_everywhere():
-    assert "SHELL_VERSION = 86" in MAIN and "SHELL_VERSION = 86" in JS
-    assert "twinvisit-shell-v86" in SW
-    assert "/app.js?v=86" in SW and "/app.js?v=86" in HTML
+    assert "SHELL_VERSION = 88" in MAIN and "SHELL_VERSION = 88" in JS
+    assert "twinvisit-shell-v88" in SW
+    assert "/app.js?v=88" in SW and "/app.js?v=88" in HTML
 
 
 def test_no_dictation_dead_end():
@@ -33,7 +33,7 @@ def test_no_dictation_dead_end():
     assert "rememberAsrFallback" in JS
     assert "twinvisit-asr-fallback" in JS
     # mic works even with no SpeechRecognition at all
-    assert "if (!SpeechRec || asrFallbackWanted())" in JS
+    assert "recordingFirstWanted()" in JS
 
 
 def test_transcribe_endpoint_local_and_transient():

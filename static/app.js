@@ -3961,6 +3961,19 @@ function asrFallbackWanted() {
 function rememberAsrFallback() {
   try { localStorage.setItem("twinvisit-asr-fallback", "1"); } catch (e) {}
 }
+/* iPhone/iPad first tap goes straight to recording + server ASR:
+   iOS SpeechRecognition fails silently or refuses when Dictation
+   is off, so trying it first only wastes the turn. Desktop
+   Chrome keeps recognition (fast, interim text). iPad desktop-mode
+   UA is Macintosh + touch points. */
+function isIOSDevice() {
+  const ua = navigator.userAgent || "";
+  return /iPhone|iPad|iPod/.test(ua) ||
+    (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+}
+function recordingFirstWanted() {
+  return !SpeechRec || asrFallbackWanted() || isIOSDevice();
+}
 async function listenByRecording(opts) {
   const st = opts.state;
   if (st.recognition) { st.finishListening(); return; }
@@ -3986,6 +3999,9 @@ async function listenByRecording(opts) {
   };
   opts.button.textContent = "●";
   opts.onStart();
+  // Pause any voice before listening, but NEVER strip src from
+  // the tap-unlocked element: resetting src re-locks iOS playback.
+  if (unlockedAudio && !unlockedAudio.paused) unlockedAudio.pause();
   setAudioSession("play-and-record");
   try {
     stream = await acquireMedia({ video: false, audio: true });
@@ -3993,7 +4009,13 @@ async function listenByRecording(opts) {
     fail(MIC_HELP["not-allowed"]); return;
   }
   if (done) { stopStreamTracks(stream); return; }
-  const made = makeRecorder(stream, "audio");
+  let made;
+  try {
+    made = makeRecorder(stream, "audio");
+  } catch (e) {
+    fail("Voice recording is not available in this browser — type instead.");
+    return;
+  }
   rec = made.rec;
   rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
   rec.onerror = () => fail(MIC_HELP["no-speech"]);
@@ -4060,7 +4082,7 @@ function listenOnce(opts) {
   // opts: state, button, lang, onStart, onText, onSend, onFail, onDone
   const st = opts.state;
   if (st.recognition) { st.finishListening(); return; }
-  if (!SpeechRec || asrFallbackWanted()) {
+  if (recordingFirstWanted()) {
     listenByRecording(opts); return;
   }
   const rec = new SpeechRec();
@@ -6320,7 +6342,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 86;
+const SHELL_VERSION = 88;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */
