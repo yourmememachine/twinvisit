@@ -3,9 +3,9 @@ from app import brain
 ROOT=Path(__file__).resolve().parent.parent
 
 def test_shell81():
-    assert "SHELL_VERSION = 96" in (ROOT/"app/main.py").read_text()
-    assert "SHELL_VERSION = 96" in (ROOT/"static/app.js").read_text()
-    assert "twinvisit-shell-v96" in (ROOT/"static/sw.js").read_text()
+    assert "SHELL_VERSION = 97" in (ROOT/"app/main.py").read_text()
+    assert "SHELL_VERSION = 97" in (ROOT/"static/app.js").read_text()
+    assert "twinvisit-shell-v97" in (ROOT/"static/sw.js").read_text()
 
 def test_current_intent():
     for q in ("latest cricket score","who won the match today?",
@@ -25,12 +25,12 @@ def test_rss_parse_dated_sourced():
 def test_web_search_parallel_and_cache(monkeypatch):
     calls=[]
     def fake(kind,query):
-        calls.append(kind); return [f"[26 Dec 2026 · {kind}] Result"]
+        calls.append(kind); return [f"[26 Dec 2026 · {kind}] Cricket result from {kind}"]
     monkeypatch.setattr(brain,"_search_one",fake)
     brain._SEARCH_CACHE.clear()
     out=brain.web_search("latest cricket")
-    assert len(out)==2 and set(calls)=={"google","bing"}
-    assert brain.web_search("latest cricket")==out and len(calls)==2
+    assert len(out)==4 and set(calls)=={"google","bing","bingnews","ddg"}
+    assert brain.web_search("latest cricket")==out and len(calls)==4
 
 def test_weather_snippet(monkeypatch):
     monkeypatch.setattr(brain,"_fetch_url",lambda url,timeout=8: b'{"current_condition":[{"weatherDesc":[{"value":"Rain"}],"temp_C":"6","FeelsLikeC":"4","humidity":"80","windspeedKmph":"12","observation_time":"07:00 AM"}],"nearest_area":[{"areaName":[{"value":"Vancouver"}]}]}')

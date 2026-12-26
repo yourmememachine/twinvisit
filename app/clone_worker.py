@@ -36,6 +36,24 @@ PIPER_VOICES = {
     "hi": "piper/hi/hi_IN/rohan/medium/hi_IN-rohan-medium.onnx",
     "te": "piper/te/te_IN/venkatesh/medium/te_IN-venkatesh-medium.onnx",
     "zh": "piper/zh/zh_CN/huayan/medium/zh_CN-huayan-medium.onnx",
+    "ta": "piper/ta/ta_IN/google/medium/ta_IN-google-medium.onnx",
+    "ur": "piper/ur/ur_PK/aegis_female/medium/ur_PK-aegis_female-medium.onnx",
+    "mr": "piper/mr/mr_IN/google/medium/mr_IN-google-medium.onnx",
+    "gu": "piper/gu/gu_IN/google/medium/gu_IN-google-medium.onnx",
+    "kn": "piper/kn/kn_IN/google/medium/kn_IN-google-medium.onnx",
+    "ml": "piper/ml/ml_IN/meera/medium/ml_IN-meera-medium.onnx",
+    "bn": "piper/bn/bn_BD/google/medium/bn_BD-google-medium.onnx",
+    "de": "piper/de/de_DE/kerstin/medium/de_DE-kerstin-medium.onnx",
+    "it": "piper/it/it_IT/paola/medium/it_IT-paola-medium.onnx",
+    "pt": "piper/pt/pt_PT/tugao/medium/pt_PT-tugao-medium.onnx",
+    "nl": "piper/nl/nl_BE/nathalie/medium/nl_BE-nathalie-medium.onnx",
+    "pl": "piper/pl/pl_PL/gosia/medium/pl_PL-gosia-medium.onnx",
+    "tr": "piper/tr/tr_TR/dfki/medium/tr_TR-dfki-medium.onnx",
+    "id": "piper/id/id_ID/news_tts/medium/id_ID-news_tts-medium.onnx",
+    "ar": "piper/ar/ar_JO/kareem/medium/ar_JO-kareem-medium.onnx",
+    "ru": "piper/ru/ru_RU/irina/medium/ru_RU-irina-medium.onnx",
+    "ja": "piper/ja/ja_JP/kokoro/medium/ja_JP-kokoro-medium.onnx",
+    "ko": "piper/ko/ko_KR/kss/medium/ko_KR-kss-medium.onnx",
 }
 
 # Maya demo voice: female in EVERY language (clone conversion
@@ -48,8 +66,30 @@ DEMO_VOICES = {
     "es": "piper/es/es_MX/claude/high/es_MX-claude-high.onnx",
     "fr": "piper/fr/fr_FR/siwis/medium/fr_FR-siwis-medium.onnx",
     "hi": "piper/hi/hi_IN/priyamvada/medium/hi_IN-priyamvada-medium.onnx",
+    "te": "piper/te/te_IN/padmavathi/medium/te_IN-padmavathi-medium.onnx",
     "zh": "piper/zh/zh_CN/huayan/medium/zh_CN-huayan-medium.onnx",
+    "ta": "piper/ta/ta_IN/google/medium/ta_IN-google-medium.onnx",
+    "ur": "piper/ur/ur_PK/aegis_female/medium/ur_PK-aegis_female-medium.onnx",
+    "mr": "piper/mr/mr_IN/google/medium/mr_IN-google-medium.onnx",
+    "gu": "piper/gu/gu_IN/google/medium/gu_IN-google-medium.onnx",
+    "kn": "piper/kn/kn_IN/google/medium/kn_IN-google-medium.onnx",
+    "ml": "piper/ml/ml_IN/meera/medium/ml_IN-meera-medium.onnx",
+    "bn": "piper/bn/bn_BD/google/medium/bn_BD-google-medium.onnx",
+    "de": "piper/de/de_DE/kerstin/medium/de_DE-kerstin-medium.onnx",
+    "it": "piper/it/it_IT/paola/medium/it_IT-paola-medium.onnx",
+    "pt": "piper/pt/pt_PT/tugao/medium/pt_PT-tugao-medium.onnx",
+    "nl": "piper/nl/nl_BE/nathalie/medium/nl_BE-nathalie-medium.onnx",
+    "pl": "piper/pl/pl_PL/gosia/medium/pl_PL-gosia-medium.onnx",
+    "tr": "piper/tr/tr_TR/dfki/medium/tr_TR-dfki-medium.onnx",
+    "id": "piper/id/id_ID/news_tts/medium/id_ID-news_tts-medium.onnx",
+    "ar": "piper/ar/ar_JO/kareem/medium/ar_JO-kareem-medium.onnx",
+    "ru": "piper/ru/ru_RU/irina/medium/ru_RU-irina-medium.onnx",
+    "ja": "piper/ja/ja_JP/kokoro/medium/ja_JP-kokoro-medium.onnx",
+    "ko": "piper/ko/ko_KR/kss/medium/ko_KR-kss-medium.onnx",
 }
+
+# Picker languages with no Piper voice at all: Punjabi (pa)
+# stays on the labelled device-voice fallback, never garble.
 
 _converter = None
 _piper: dict = {}
@@ -58,7 +98,9 @@ _tgt_se: dict = {}
 _female_se = None
 # Demo languages whose only Piper base is male: convert the
 # base to Maya's female timbre instead of shipping a male Maya.
-DEMO_FEMALE_CONVERT = {"te"}
+# Male-only/low bases (measured F0 111-146Hz) converted to
+# Maya's female timbre; female bases measured 152-329Hz stay.
+DEMO_FEMALE_CONVERT = {"pt", "ar", "tr", "gu", "ja"}
 
 
 def converter():
@@ -293,12 +335,12 @@ def warmup() -> None:
     converter()
     # Maya's female demo voices too: first demo sentence must not
     # pay the model-load cost (it did — seconds of silence).
-    for lang in DEMO_VOICES:
-        piper_voice(lang, demo=True)
-    for lang in DEMO_FEMALE_CONVERT:  # male base + female timbre
+    # Core demo voices warm; the other picker languages load
+    # lazily on first use (25 resident models would eat RAM).
+    for lang in ("en", "hi", "te"):
         piper_voice(lang, demo=True)
     female_se()
-    for lang in PIPER_VOICES:
+    for lang in ("en", "es", "fr", "hi", "te", "zh"):
         base, voice = piper_voice(lang)
         tmp = f"data/voice-cache/warmup-{base}.wav"
         Path(tmp).parent.mkdir(parents=True, exist_ok=True)

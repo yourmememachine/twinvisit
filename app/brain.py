@@ -561,22 +561,36 @@ _NO_SEARCH_RE=re.compile(
     r"sing|my (birthday|name|family|day)|i feel|feel (tired|sad|lonely|happy|stressed)|"
     r"i had a|talk with me|advice|i am sad|i'm sad|"
     r"how do i|how can i|motivat)",re.I)
+# Personal/opinion/chat asks never search, however long (v97
+# aggressive search must not hijack conversation).
+_PERSONAL_RE=re.compile(
+    r"^\s*(hi|hello|hey|thanks|thank you|ok|okay|yes|no|bye)\b"
+    r"|^\s*(i|i'm|i am|my|me|we|we're)\b"
+    r"|\b(i think|i love|i hate|i want|i need|i like|i miss|"
+    r"do you like|your favou?rite|you are|you're|miss you|"
+    r"good (morning|night|evening))\b",re.I)
+_SEARCH_TRIGGER_RE=re.compile(
+    r"\b(who|what|when|where|why|how|which|tell me|explain|"
+    r"describe|latest|current|today|news|weather|price|score|"
+    r"how much)\b",re.I)
 def should_search(question:str)->bool:
     q=(question or "").strip()
-    if len(q)<8: return False
     # Personal/advice/conversational asks never search, even with
     # "tonight/today" in them (v96: dictionary-snippet hijack),
     # unless they explicitly ask news/weather/score/price/latest.
-    if _NO_SEARCH_RE.search(q) and not re.search(
+    if (_NO_SEARCH_RE.search(q) or _PERSONAL_RE.search(q)) and not re.search(
             r"\b(news|weather|score|price|latest|headlines)\b", q, re.I):
         return False
     if is_news_question(q) or is_current_question(q): return True
-    if _FACTUAL_RE.search(q): return True
-    # Native-script factual asks (Telugu/Hindi/Tamil/...): search
-    # in that script; the brain answers in the picker language.
-    if any(ord(c)>127 for c in q) and ("?" in q or len(q)>=15):
+    if len(q)<6: return False
+    if _FACTUAL_RE.search(q) or _SEARCH_TRIGGER_RE.search(q): return True
+    # Native-script asks (Telugu/Hindi/Tamil/...): search in that
+    # script; the brain answers in the picker language.
+    if any(ord(c)>127 for c in q) and len(q)>=10:
         return True
-    return False
+    # Aggressive fallback (v97): any substantive remaining ask
+    # gets live results; personal/chat was filtered above.
+    return len(q)>=12
 
 _SEARCH_CACHE:dict={}
 _QA_CACHE:dict={}
@@ -603,48 +617,60 @@ def _search_one(kind:str,query:str)->list[str]:
     q=urllib.parse.quote(query)
     try:
         if kind=="google":
-            return _parse_rss(_fetch_url(f"https://news.google.com/rss/search?q={q}&hl=en-CA&gl=CA&ceid=CA:en",timeout=4),"Google News")
+            return _parse_rss(_fetch_url(f"https://news.google.com/rss/search?q={q}&hl=en-CA&gl=CA&ceid=CA:en",timeout=5),"Google News",limit=8)
         if kind=="bing":
-            return _parse_rss(_fetch_url(f"https://www.bing.com/search?format=rss&q={q}",timeout=4),"Bing")
-        raw=_fetch_url(f"https://html.duckduckgo.com/html/?q={q}",timeout=4).decode("utf-8","replace")
+            # General web RSS: normal questions, not only news.
+            return _parse_rss(_fetch_url(f"https://www.bing.com/search?format=rss&q={q}",timeout=5),"Bing",limit=8)
+        if kind=="bingnews":
+            return _parse_rss(_fetch_url(f"https://www.bing.com/news/search?q={q}&format=rss",timeout=5),"Bing News",limit=8)
+        # DuckDuckGo HTML results (titles + snippets).
+        raw=_fetch_url(f"https://html.duckduckgo.com/html/?q={q}",timeout=6).decode("utf-8","replace")
         import html as _h
         titles=re.findall(r'class="result__a"[^>]*>(.*?)</a>',raw,re.S)
         snips=re.findall(r'class="result__snippet"[^>]*>(.*?)</a>',raw,re.S)
         day=time.strftime("%d %b %Y"); out=[]
-        for i,t in enumerate(titles[:6]):
-            clean=lambda x: _h.unescape(re.sub(r"<[^>]+>","",x)).strip()
-            out.append(f"[{day} · DuckDuckGo] {clean(t)}"+(f" — {clean(snips[i])}" if i<len(snips) else ""))
-        return out
+        for i,t in enumerate(titles[:8]):
+            clean=lambda x: " ".join(_h.unescape(re.sub(r"<[^>]+>","",x)).split()).strip()
+            title=clean(t)
+            if not title: continue
+            snippet=clean(snips[i]) if i<len(snips) else ""
+            out.append(f"[{day} · DuckDuckGo] {title}"+(f" — {snippet}" if snippet else ""))
+        return [x[:360] for x in out]
     except Exception:
         return []
 
-def web_search(query:str,limit:int=6)->list[str]:
-    """Parallel Google News RSS + Bing RSS, DDG fallback. Dated,
-    sourced snippets; cached 5 minutes. [] only if all fail."""
+def web_search(query:str,limit:int=8)->list[str]:
+    """Free parallel search: Google News + Bing web + Bing News
+    + DuckDuckGo HTML, all at once (DDG is no longer only a
+    fallback). Dated, sourced snippets; cached 3 minutes.
+    [] only if every source fails."""
     key=re.sub(r"\s+"," ",(query or "").lower().strip())[:300]
     if not key: return []
     hit=_SEARCH_CACHE.get(key)
-    if hit and time.time()-hit[0]<300: return list(hit[1][:limit])
+    if hit and time.time()-hit[0]<180: return list(hit[1][:limit])
     from concurrent.futures import ThreadPoolExecutor, as_completed
     results=[]
-    with ThreadPoolExecutor(max_workers=2) as ex:
-        futs=[ex.submit(_search_one,k,query) for k in ("google","bing")]
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        futs=[ex.submit(_search_one,k,query)
+              for k in ("google","bing","bingnews","ddg")]
         try:
-            for f in as_completed(futs,timeout=5):
+            for f in as_completed(futs,timeout=7):
                 try: results.extend(f.result())
                 except Exception: pass
-                if len(results)>=4: break
         except Exception: pass
-    if not results: results=_search_one("ddg",query)
-    _stop={"latest","today","current","what","who","won","score","price","news","the","match","live","result","official","biography","chief","executive","officer","president","prime","minister","ceo"}
+    _stop={"latest","today","current","what","who","won","score","price","news","the","match","live","result","official","biography","chief","executive","officer","president","prime","minister","ceo","tell","explain","describe","about","when","where","which","how","much"}
     _keys=[w for w in re.findall(r"[a-z]{4,}",key) if w not in _stop]
     if _keys:
         rel=[r for r in results if any(k in r.lower() for k in _keys)]
-        if rel: results=rel
+        # Relevant first; keep the rest only if relevance is thin,
+        # so off-topic news never crowds out real web results.
+        results=rel if len(rel)>=3 else rel+[r for r in results if r not in rel]
     seen=set(); out=[]
     for r in results:
-        k=r.lower()[:120]
-        if k not in seen: seen.add(k); out.append(r)
+        if len(r)<=20: continue
+        k=re.sub(r"[^a-z0-9 ]","",re.sub(r"^(\[[^\]]+\]\s*)+","",r.lower()))
+        k=" ".join(k.split()[:12])
+        if k and k not in seen: seen.add(k); out.append(r)
     out=out[:limit]
     if out: _SEARCH_CACHE[key]=(time.time(),out)
     return out
@@ -787,9 +813,9 @@ def live_context(question:str)->list[str]:
             w=fw.result(timeout=6)
             if w: out.append(w)
         except Exception: pass
-        try: out.extend(fs.result(timeout=6))
+        try: out.extend(fs.result(timeout=8))
         except Exception: pass
-    return ground_snippets(question, out)[:6]
+    return ground_snippets(question, out)[:8]
 
 
 def _dedupe(items):
@@ -1338,7 +1364,7 @@ def answer(clone_name: str, memories: list[str], question: str,
         if hit and time.time()-hit[0]<3600: return hit[1]
     if (reply_language or "en-US").startswith("en"):
         _w=weather_snippet(question)
-        if _w: return _w
+        if _w: return clean_news_text(_w)
     if should_search(question) and not is_news_question(question):
         search_q=question
         if history and re.search(r"\b(he|she|it|they|him|her|that|there|this)\b",question,re.I):
@@ -1352,7 +1378,7 @@ def answer(clone_name: str, memories: list[str], question: str,
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=2) as ex:
             fh=ex.submit(fetch_headlines,12,question); fs=ex.submit(web_search,question)
-            try: headlines=fs.result(timeout=6)
+            try: headlines=fs.result(timeout=8)
             except Exception: headlines=[]
             try:
                 generic=fh.result(timeout=6)

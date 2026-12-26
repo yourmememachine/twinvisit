@@ -673,7 +673,12 @@ def purge_orphan_audio() -> None:
 
 
 
-CLONE_FAST_LANGUAGES = frozenset({"en", "es", "fr", "hi", "te", "zh"})
+# Every picker language with a Piper voice (v97). Punjabi has
+# no Piper model: device-voice fallback, never English garble.
+CLONE_FAST_LANGUAGES = frozenset({
+    "en", "hi", "te", "ta", "ur", "mr", "gu", "kn", "ml", "bn",
+    "es", "fr", "de", "it", "pt", "nl", "pl", "tr", "id", "ar",
+    "ru", "zh", "ja", "ko"})
 
 def request_demo_voice(text: str, lang: str = "en-US", emotion: str = "") -> dict:
     """Maya demo voice: Piper base only (clone_id 0), no sample,
@@ -686,7 +691,7 @@ def request_demo_voice(text: str, lang: str = "en-US", emotion: str = "") -> dic
     # venkatesh base) — old cached male clips must never serve.
     fingerprint = ("demo-hfc-female-v4"
                    if lang.split("-")[0].lower() == "en"
-                   else "demo-female-all-v3")
+                   else "demo-female-all-v5")
     return request_voice(0, text, None, fingerprint, lang=lang, emotion=emotion,
                          wait_seconds=0)  # the page polls
 

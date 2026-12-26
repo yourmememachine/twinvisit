@@ -2,8 +2,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 def test_shell87():
-    assert "SHELL_VERSION = 96" in (ROOT/"app/main.py").read_text()
-    assert "twinvisit-shell-v96" in (ROOT/"static/sw.js").read_text()
+    assert "SHELL_VERSION = 97" in (ROOT/"app/main.py").read_text()
+    assert "twinvisit-shell-v97" in (ROOT/"static/sw.js").read_text()
 
 def test_timeouts():
     brain = (ROOT/"app/brain.py").read_text()

@@ -2617,10 +2617,14 @@ fillLanguagePicker();
 
 /* Maya picker offers every talk language (was only six in HTML):
    the selected code is what the mic, ASR and reply all follow. */
+const DEMO_LANG_KEY = "twinvisit-demo-language";
+function savedDemoLanguage() {
+  try { return localStorage.getItem(DEMO_LANG_KEY) || ""; } catch (e) { return ""; }
+}
 function fillDemoLanguagePicker() {
   const sel = $("demo-language");
   if (!sel) return;
-  const keep = sel.value || "en-US";
+  const keep = savedDemoLanguage() || sel.value || "en-US";
   const native = { "hi-IN": "हिन्दी", "te-IN": "తెలుగు",
     "es-ES": "Español", "fr-FR": "Français", "zh-CN": "中文" };
   sel.innerHTML = "";
@@ -2633,17 +2637,25 @@ function fillDemoLanguagePicker() {
   sel.value = TALK_LANGUAGE_NAMES[keep] ? keep : "en-US";
 }
 fillDemoLanguagePicker();
+/* Picker choice is the user's: persist it on change and never
+   let detection, an answer, or saved memory override it. */
+if ($("demo-language")) $("demo-language").addEventListener("change", () => {
+  const code = $("demo-language").value;
+  try { localStorage.setItem(DEMO_LANG_KEY, code); } catch (e) {}
+  demoMemory.language = code;
+  if (typeof saveDemoMemory === "function") saveDemoMemory({ language: code });
+});
 
 /* Language detection for Auto mode, done entirely on this device —
    no external service, no network call. Scripts are recognised by
    their Unicode ranges; Latin-script languages by a small set of
    common words each. When nothing matches, the line is English. */
 const LATIN_WORD_HINTS = [
-  ["es-ES", ["hola", "gracias", "el", "los", "las", "por", "para", "una", "del", "al", "es", "está", "muy", "buenos", "buenas", "señor", "señora", "también", "porque", "fiesta"]],
-  ["fr-FR", ["bonjour", "merci", "les", "des", "est", "je", "vous", "nous", "pour", "avec", "dans", "qui", "sur", "aux", "être", "mon", "mes", "très", "oui", "monsieur", "madame"]],
-  ["de-DE", ["und", "die", "das", "der", "den", "ist", "ich", "nicht", "ein", "eine", "mit", "für", "auf", "sich", "auch", "von", "zu", "haben", "danke", "wie", "wenn", "aber", "schon", "noch"]],
-  ["it-IT", ["il", "lo", "gli", "le", "di", "che", "un", "una", "per", "con", "sono", "del", "della", "questo", "questa", "anche", "come", "più", "grazie", "ciao", "buongiorno", "non", "ma"]],
-  ["pt-PT", ["o", "a", "os", "as", "de", "que", "um", "uma", "para", "com", "por", "do", "da", "dos", "das", "em", "é", "obrigado", "obrigada", "olá", "você", "não", "mais", "muito", "bom", "boa"]],
+  ["es-ES", ["hola", "gracias", "buenos", "buenas", "señor", "señora", "también", "porque", "fiesta", "español"]],
+  ["fr-FR", ["bonjour", "merci", "vous", "avec", "dans", "pour", "être", "très", "monsieur", "madame", "français"]],
+  ["de-DE", ["und", "nicht", "danke", "schon", "noch", "deutsch", "guten", "morgen", "warum", "bitte"]],
+  ["it-IT", ["grazie", "ciao", "buongiorno", "sono", "questo", "questa", "anche", "come", "perché", "italiano"]],
+  ["pt-PT", ["obrigado", "obrigada", "olá", "você", "não", "muito", "português", "bom", "boa", "porque"]],
 ];
 
 function detectLanguage(text) {
@@ -2676,7 +2688,8 @@ function detectLanguage(text) {
     const score = words.filter((w) => hints.includes(w)).length;
     if (score > bestScore) { best = code; bestScore = score; }
   });
-  return best;
+  // One shared word ("a", "bom") never flips the language.
+  return bestScore >= 2 ? best : "en-US";
 }
 
 function talkLanguageFor(text) {
@@ -4611,7 +4624,7 @@ async function demoSpeakReply(answer, startedAt, lang, skipBubbles) {
         setDemoMode("speaking");
         await playCloneAudio(retry, "demo");
       } else if (token === demoState.speakToken && lang &&
-                 !["en","es","fr","hi","te","zh"].includes(lang.split("-")[0]) &&
+                 !["en","hi","te","ta","ur","mr","gu","kn","ml","bn","es","fr","de","it","pt","nl","pl","tr","id","ar","ru","zh","ja","ko"].includes(lang.split("-")[0]) &&
                  voiceForLanguage(lang)) {
         // No server base voice for this language: labelled device
         // backup in that language beats garble or silence.
@@ -4659,8 +4672,11 @@ function demoSend(textOverride, spokenOverride) {
   // Romanized Telugu/Hindi typed with picker on English must still
   // answer in that language: detection wins, picker is fallback.
   const detected = detectLanguage(text);
+  // Picker wins (owner order): a chosen language is never
+  // overridden by detection. Detection only helps when the
+  // picker sits on English and another language is typed.
   const lang = spokenOverride ||
-    (detected !== "en-US" ? detected : picked);
+    (picked !== "en-US" ? picked : detected);
   learnFromDemoText(text, lang);
   return (async () => {
     let answer = null, answerLang = lang;
@@ -4697,8 +4713,7 @@ function demoSend(textOverride, spokenOverride) {
     demoHistory.push({ role: "maya", text: finalAnswer });
     if (demoHistory.length > 24) demoHistory.splice(0, demoHistory.length - 24);
     // Answer + voice + next mic turn all follow the asked language.
-    demoMemory.language = answerLang;
-    if ($("demo-language")) $("demo-language").value = answerLang;
+    demoMemory.language = picked; // picker stays as the user set it
     await demoSpeakReply(finalAnswer, Date.now(), answerLang, !!answer);
     scheduleRelisten("demo", 500);
   })();
@@ -4771,8 +4786,12 @@ $("welcome-demo").addEventListener("click", async () => {
   show("demo");
   const mem = await loadDemoMemory();
   $("demo-memory-indicator").textContent = "Memory on";
-  if (mem.language && $("demo-language")) $("demo-language").value = mem.language;
-  saveDemoMemory({ visit: true, language: mem.language || "en-US" });
+  const userLang = savedDemoLanguage() ||
+    ($("demo-language") ? $("demo-language").value : "");
+  if (!userLang && mem.language && $("demo-language"))
+    $("demo-language").value = mem.language;
+  const pickerLang = $("demo-language") ? $("demo-language").value : "en-US";
+  saveDemoMemory({ visit: true, language: pickerLang });
   const fact = (mem.facts || []).slice(-1)[0];
   const greetByLang = {
     "te-IN": "నమస్కారం! నేను మాయా, డెమో క్లోన్‌ని. నన్ను ఏదైనా అడగండి.",
@@ -4781,11 +4800,11 @@ $("welcome-demo").addEventListener("click", async () => {
     "fr-FR": "Bonjour ! Je suis Maya, la clone de démonstration. Demande-moi ce que tu veux.",
     "zh-CN": "你好！我是 Maya，演示克隆。问我任何问题吧。",
   };
-  const greet = greetByLang[mem.language] || (mem.returning || mem.name
+  const greet = greetByLang[pickerLang] || (mem.returning || mem.name
     ? "Welcome back" + (mem.name ? ", " + mem.name : "") + "! It's Maya." +
       (fact ? " Last time you told me: " + fact + "." : "") + " Ask me something."
     : "Hello! I'm Maya, a sample clone. Ask me something.");
-  demoSpeakReply(greet, Date.now(), greetByLang[mem.language] ? mem.language : "en-US");
+  demoSpeakReply(greet, Date.now(), greetByLang[pickerLang] ? pickerLang : "en-US");
 });
 $("demo-type").addEventListener("click", () => {
   stopHandsFree("demo"); // choosing to type ends the voice loop
@@ -6373,7 +6392,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 96;
+const SHELL_VERSION = 97;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */
