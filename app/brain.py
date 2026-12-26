@@ -721,7 +721,7 @@ def _ask_helper(helper, system, question, down_attr):
     try:
         proc = subprocess.run(
             [sys.executable, helper], input=payload,
-            capture_output=True, text=True, timeout=4, env=env)
+            capture_output=True, text=True, timeout=2, env=env)
         out = json.loads(proc.stdout or "{}")
         text = str(out.get("text") or "").strip()
         if text:
@@ -930,6 +930,8 @@ def answer(clone_name: str, memories: list[str], question: str,
         if _w: return _w
     if is_current_question(question) and not is_news_question(question):
         headlines=live_context(question)
+        if headlines and (reply_language or "en-US").startswith("en") and re.search(r"\b(score|who won|match result)\b",question,re.I):
+            return " ".join(h.rstrip(".") + "." for h in headlines[:2])
     elif is_news_question(question):
         # Specific topic + generic headlines in parallel.
         from concurrent.futures import ThreadPoolExecutor
