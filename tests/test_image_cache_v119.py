@@ -4,7 +4,7 @@ ROOT = Path(__file__).resolve().parent.parent
 JS = (ROOT / "static/app.js").read_text()
 MAIN = (ROOT / "app/main.py").read_text()
 
-JPEG = b"\xff\xd8\xff\xe0" + b"x" * 4000 + b"\xff\xd9"
+JPEG = b"\xff\xd8\xff\xe0" + b"x" * 9000 + b"\xff\xd9"
 
 def test_generate_caches_and_serves(monkeypatch):
     calls = []
