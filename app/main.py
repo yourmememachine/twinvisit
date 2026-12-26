@@ -3676,6 +3676,24 @@ def demo_chat(body: DemoChatBody, request: Request):
     # Headlines are only a fallback for an EXPLICIT news ask when
     # the brain cannot answer — never a hijack of ordinary talk
     # (owner bug: same news answer to every question).
+    # News: deterministic dated headlines FIRST — updated, sourced,
+    # fast, never old model memory. (Brain translation returns when
+    # cloud keys are reconnected; headlines stay the source.)
+    if not answer and brain.is_news_question(body.question):
+        heads = brain.fetch_headlines(limit=5)
+        if heads:
+            import time as _time
+            _day = _time.strftime("%d %b %Y")
+            _intro = {
+                "te": f"ఈరోజు వార్తలు ({_day}): ",
+                "hi": f"आज की खबरें ({_day}): ",
+                "es": f"Noticias de hoy ({_day}): ",
+                "fr": f"Actualités du jour ({_day}) : ",
+                "zh": f"今日新闻（{_day}）：",
+            }.get(base, f"Today's news ({_day}): ")
+            answer = (_intro +
+                      " ".join(h.rstrip(".") + "." for h in heads[:3]))
+            source = "headlines"
     if not answer and brain.configured():
         answer = brain.answer("Maya", lines, body.question,
                               history=history,
