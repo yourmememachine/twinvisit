@@ -105,6 +105,12 @@ def _provider_fingerprint(sample_path: str | None = None,
     elif which == "clone-fast":
         parts = [which, "piper+tonecolor-v4-prosody-rms-actualsrc-tau03",
                  _sample_identity(sample_path)]
+        if sample_path is None:
+            # Demo voice identity (ref_text carries the demo voice
+            # fingerprint, e.g. hfc_female v4): a voice change must
+            # bust cached Maya audio, never serve the old voice.
+            parts.append(hashlib.sha256(
+                (ref_text or "").encode()).hexdigest()[:16])
     elif which == "f5-local":
         parts = [which, "F5TTS_v1_Base",
                  hashlib.sha256(_F5_SCRIPT.encode()).hexdigest()[:16],
@@ -661,13 +667,16 @@ def request_demo_voice(text: str, lang: str = "en-US", emotion: str = "") -> dic
         return {"status": "unavailable", "reason": "language", "provider": "clone-fast"}
     # v3 fingerprint: Telugu Maya converted female (was male
     # venkatesh base) — old cached male clips must never serve.
-    return request_voice(0, text, None, "demo-female-all-v3", lang=lang, emotion=emotion,
+    fingerprint = ("demo-hfc-female-v4"
+                   if lang.split("-")[0].lower() == "en"
+                   else "demo-female-all-v3")
+    return request_voice(0, text, None, fingerprint, lang=lang, emotion=emotion,
                          wait_seconds=0)  # the page polls
 
 
 def warm_demo_voice() -> None:
     """Pre-generate Maya's greeting at boot so the first
-    tap answers instantly from cache (female amy voice)."""
+    tap answers instantly from cache (female hfc_female voice, owner pick C)."""
     if provider() != "clone-fast":
         return
     def _warm():

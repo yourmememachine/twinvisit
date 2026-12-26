@@ -16,7 +16,7 @@ def test_garble_rejected():
 def test_demo_instant_localized(tmp_path, monkeypatch):
     monkeypatch.setenv("TWINVISIT_DATA_DIR", str(tmp_path/"data"))
     monkeypatch.setenv("TWINVISIT_MAIL_MODE", "capture")
-    monkeypatch.delenv("TWINVISIT_LOCAL_BRAIN", raising=False)
+    monkeypatch.setenv("TWINVISIT_LOCAL_BRAIN", "0")
     from fastapi.testclient import TestClient
     from app import db, ratelimit
     ratelimit.reset(); db.init_db()
@@ -32,5 +32,5 @@ def test_demo_instant_localized(tmp_path, monkeypatch):
 def test_shell_v60():
     from pathlib import Path
     root=Path(__file__).parent.parent
-    assert "twinvisit-shell-v70" in (root/"static/sw.js").read_text()
+    assert "twinvisit-shell-v71" in (root/"static/sw.js").read_text()
     assert "detected !== \"en-US\"" in (root/"static/app.js").read_text()

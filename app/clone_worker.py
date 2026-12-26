@@ -44,7 +44,7 @@ PIPER_VOICES = {
 # tone-colour converted to a female timbre below (measured
 # F0 ~239Hz, in line with the other female bases 196-246Hz).
 DEMO_VOICES = {
-    "en": "piper/en/en_US/amy/medium/en_US-amy-medium.onnx",
+    "en": "piper/en/en_US/hfc_female/medium/en_US-hfc_female-medium.onnx",  # owner pick C
     "es": "piper/es/es_MX/claude/high/es_MX-claude-high.onnx",
     "fr": "piper/fr/fr_FR/siwis/medium/fr_FR-siwis-medium.onnx",
     "hi": "piper/hi/hi_IN/priyamvada/medium/hi_IN-priyamvada-medium.onnx",

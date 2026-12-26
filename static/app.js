@@ -4618,7 +4618,7 @@ function demoSend(textOverride, spokenOverride) {
     let answer = null, answerLang = lang;
     try {
       const ctl = new AbortController();
-      const killer = setTimeout(() => ctl.abort(), 12000);
+      const killer = setTimeout(() => ctl.abort(), 30000); // local brain cold start
       const res = await fetch("/api/demo/chat", {
         method: "POST", headers: demoMemoryHeaders(),
         body: JSON.stringify({ question: text, spoken_language: lang,
@@ -6322,7 +6322,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 70;
+const SHELL_VERSION = 71;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

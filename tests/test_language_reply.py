@@ -54,7 +54,7 @@ def test_clone_chat_answers_in_spoken_language(tmp_path, monkeypatch):
     monkeypatch.setenv("TWINVISIT_ALLOW_CAPTURE", "1")
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
-    monkeypatch.delenv("TWINVISIT_LOCAL_BRAIN", raising=False)
+    monkeypatch.setenv("TWINVISIT_LOCAL_BRAIN", "0")
     from fastapi.testclient import TestClient
     from app import db, mailer, ratelimit
     ratelimit.reset(); mailer.outbox.clear(); db.init_db()

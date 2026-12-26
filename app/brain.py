@@ -101,9 +101,26 @@ def provider() -> str | None:
     return None
 
 
+def local_brain_enabled() -> bool:
+    """Local brain is ON by default when its worker python exists.
+
+    A wrong-env server launch (no TWINVISIT_LOCAL_BRAIN=1) once
+    silenced Maya: every typed question fell back to "could not
+    finish". Only an explicit =0 disables it (tests do that)."""
+    flag = os.environ.get("TWINVISIT_LOCAL_BRAIN", "").strip()
+    if flag == "0":
+        return False
+    if flag == "1":
+        return True
+    from pathlib import Path
+    python = os.environ.get(
+        "TWINVISIT_LOCAL_BRAIN_PYTHON",
+        str(Path.home() / "workspace/local-brain/venv/bin/python"))
+    return Path(python).exists()
+
+
 def configured() -> bool:
-    return provider() is not None or \
-        os.environ.get("TWINVISIT_LOCAL_BRAIN") == "1"
+    return provider() is not None or local_brain_enabled()
 
 
 def _gemini_key() -> str | None:
@@ -158,6 +175,25 @@ def topic_answer(question: str, language: str = "en-US") -> str | None:
     """Live factual answer for single-word/topic queries (crypto
     price) from a free public spot-price feed. None if not a
     recognised topic or the feed is down — never invent a price."""
+    # Simple arithmetic instantly (typed "2 plus 2" must answer
+    # even while the local model is cold).
+    arith = re.fullmatch(
+        r"\s*(?:what(?:'s| is)\s+)?(-?\d+(?:\.\d+)?)\s*"
+        r"(\+|-|\*|/|x|plus|minus|times|divided by)\s*"
+        r"(-?\d+(?:\.\d+)?)\s*\??\s*",
+        (question or "").lower())
+    if arith:
+        a, op, b = float(arith.group(1)), arith.group(2), float(arith.group(3))
+        ops = {"+": a + b, "plus": a + b, "-": a - b, "minus": a - b,
+               "*": a * b, "x": a * b, "times": a * b}
+        if op in ("/", "divided by"):
+            if b == 0:
+                return "You cannot divide by zero."
+            result = a / b
+        else:
+            result = ops[op]
+        shown = int(result) if result == int(result) else round(result, 4)
+        return f"That is {shown}."
     words_list = re.findall(r"[a-z]+", (question or "").lower())
     words = set(words_list)
     hit = next((_CRYPTO[w] for w in words_list if w in _CRYPTO), None)
@@ -481,7 +517,7 @@ def _local_worker():
 
 def warm_local_brain() -> None:
     """Load the local model at server boot, off the request path."""
-    if os.environ.get("TWINVISIT_LOCAL_BRAIN") != "1":
+    if not local_brain_enabled():
         return
     def _warm():
         try:
@@ -575,7 +611,7 @@ def answer(clone_name: str, memories: list[str], question: str,
     honestly). Free providers rotate: if the first is capped or
     down, the other answers, so a long talk never goes silent."""
     which = provider()
-    if which is None and os.environ.get("TWINVISIT_LOCAL_BRAIN") != "1":
+    if which is None and not local_brain_enabled():
         return None
     which = which or "local"
     # The question reaches providers as the user turn; strip
@@ -620,7 +656,7 @@ def answer(clone_name: str, memories: list[str], question: str,
                                  history, summary, demo=demo,
                                  reply_language=reply_language)
     order = [which] + [p for p in ("gemini", "groq") if p != which]
-    if os.environ.get("TWINVISIT_LOCAL_BRAIN") == "1" and "local" not in order:
+    if local_brain_enabled() and "local" not in order:
         order.append("local")
     for name in order:
         if name == "gemini" and not _gemini_key():

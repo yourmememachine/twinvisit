@@ -3333,7 +3333,7 @@ def ensure_face_bank(video, folder, windows=None, force=False) -> bool:
     return True
 
 
-SHELL_VERSION = 70
+SHELL_VERSION = 71
 
 
 @app.get("/api/build")
@@ -3569,7 +3569,14 @@ def demo_chat(body: DemoChatBody, request: Request):
     _rate("demo_chat_ip", _client_key(request), 240, 3600)
     # Maya is unlimited: no guest timer, no sign-in wall,
     # no plan debit for the demo. Memory still applies.
-    mem = _demo_memory_row(_demo_memory_key(request))
+    try:
+        mem = _demo_memory_row(_demo_memory_key(request))
+    except HTTPException:
+        # No device token (private browsing / storage blocked):
+        # Maya still answers, just without saved memory. A typed
+        # message must never die on a memory-token error.
+        mem = {"name": "", "language": "", "facts": [],
+               "summary": "", "visits": 0, "returning": False}
     lines = []
     if mem["name"]:
         lines.append(f"The visitor's name is {mem['name']}.")
@@ -3662,7 +3669,7 @@ def demo_chat(body: DemoChatBody, request: Request):
         answer = brain.answer("Maya", lines, body.question,
                               history=history,
                               summary=mem["summary"], demo=True,
-                              local_timeout=10,
+                              local_timeout=25,
                               reply_language=reply_language)
         source = "brain" if answer else source
     if not answer and brain.is_news_question(body.question):

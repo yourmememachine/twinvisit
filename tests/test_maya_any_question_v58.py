@@ -10,10 +10,10 @@ HTML = (ROOT / "static/index.html").read_text()
 
 
 def test_shell_v60_everywhere():
-    assert "SHELL_VERSION = 70" in MAIN and "SHELL_VERSION = 70" in JS
-    assert "twinvisit-shell-v70" in SW
-    assert "/app.js?v=70" in SW and "/style.css?v=70" in SW
-    assert "/app.js?v=70" in HTML and "/style.css?v=70" in HTML
+    assert "SHELL_VERSION = 71" in MAIN and "SHELL_VERSION = 71" in JS
+    assert "twinvisit-shell-v71" in SW
+    assert "/app.js?v=71" in SW and "/style.css?v=71" in SW
+    assert "/app.js?v=71" in HTML and "/style.css?v=71" in HTML
 
 
 def test_maya_prompt_any_topic_in_asked_language():
@@ -46,7 +46,7 @@ def test_answer_lang_forced_from_server_then_asked():
 def test_demo_chat_distinct_languages(tmp_path, monkeypatch):
     monkeypatch.setenv("TWINVISIT_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("TWINVISIT_MAIL_MODE", "capture")
-    monkeypatch.delenv("TWINVISIT_LOCAL_BRAIN", raising=False)
+    monkeypatch.setenv("TWINVISIT_LOCAL_BRAIN", "0")
     from fastapi.testclient import TestClient
     from app import db, ratelimit
     ratelimit.reset()
