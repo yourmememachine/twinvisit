@@ -100,12 +100,23 @@ def _gemini_helper() -> str | None:
     return path if Path(path).exists() else None
 
 
+def _groq_helper() -> str | None:
+    if os.environ.get("TWINVISIT_GROQ_HELPER", "").strip() == "0":
+        return None
+    from pathlib import Path
+    path = os.environ.get(
+        "TWINVISIT_GROQ_HELPER",
+        str(Path.home() / "workspace/custom-connectors/custom.groq"
+            "/bin/groq_brain.py"))
+    return path if Path(path).exists() else None
+
+
 def provider() -> str | None:
     """Which free-tier provider is configured, if any."""
     forced = os.environ.get("TWINVISIT_LLM_PROVIDER", "").strip().lower()
     if forced == "gemini" and (_gemini_key() or _gemini_helper()):
         return "gemini"
-    if forced == "groq" and os.environ.get("GROQ_API_KEY"):
+    if forced == "groq" and (os.environ.get("GROQ_API_KEY") or _groq_helper()):
         return "groq"
     if _gemini_key() or _gemini_helper():
         return "gemini"
@@ -466,15 +477,13 @@ def _persona_prompt(clone_name: str, memories: list[str],
 
 
 _GEMINI_HELPER_DOWN_UNTIL = 0.0
+_GROQ_HELPER_DOWN_UNTIL = 0.0
 
 
-def _ask_gemini_helper(system: str, question: str) -> str | None:
-    """Gemini via the local connector helper subprocess. Fast
-    timeout and a circuit breaker: a failing helper must never
-    delay the local fallback answer."""
-    global _GEMINI_HELPER_DOWN_UNTIL
-    helper = _gemini_helper()
-    if not helper or time.time() < _GEMINI_HELPER_DOWN_UNTIL:
+def _ask_helper(helper, system, question, down_attr):
+    """Connector helper subprocess: fast timeout + 5m circuit
+    breaker so a failing provider never delays the next brain."""
+    if not helper or time.time() < globals()[down_attr]:
         return None
     import subprocess
     import sys
@@ -491,9 +500,14 @@ def _ask_gemini_helper(system: str, question: str) -> str | None:
             return text
     except Exception:
         pass
-    _GEMINI_HELPER_DOWN_UNTIL = time.time() + 300
-    logger.warning("gemini helper unavailable; local fallback for 5m")
+    globals()[down_attr] = time.time() + 300
+    logger.warning("brain helper unavailable; next brain for 5m")
     return None
+
+
+def _ask_gemini_helper(system: str, question: str) -> str | None:
+    return _ask_helper(_gemini_helper(), system, question,
+                       "_GEMINI_HELPER_DOWN_UNTIL")
 
 
 def _ask_gemini(system: str, question: str) -> str | None:
@@ -519,6 +533,9 @@ def _ask_gemini(system: str, question: str) -> str | None:
 
 
 def _ask_groq(system: str, question: str) -> str | None:
+    if not os.environ.get("GROQ_API_KEY"):
+        return _ask_helper(_groq_helper(), system, question,
+                           "_GROQ_HELPER_DOWN_UNTIL")
     model = os.environ.get("TWINVISIT_GROQ_MODEL", _DEFAULT_GROQ_MODEL)
     out = _post_json(
         _GROQ_URL,
@@ -710,13 +727,13 @@ def answer(clone_name: str, memories: list[str], question: str,
         system = _persona_prompt(clone_name, memories[:40], headlines,
                                  history, summary, demo=demo,
                                  reply_language=reply_language)
-    order = [which] + [p for p in ("gemini", "groq") if p != which]
+    order = ["gemini", "groq"] if which != "local" else ["gemini", "groq", "local"]
     if local_brain_enabled() and "local" not in order:
         order.append("local")
     for name in order:
         if name == "gemini" and not (_gemini_key() or _gemini_helper()):
             continue
-        if name == "groq" and not os.environ.get("GROQ_API_KEY"):
+        if name == "groq" and not (os.environ.get("GROQ_API_KEY") or _groq_helper()):
             continue
         try:
             if name == "local":
