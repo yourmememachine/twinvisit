@@ -2,8 +2,8 @@ from pathlib import Path
 from app import brain, languages
 ROOT=Path(__file__).resolve().parent.parent
 def test_shell84():
-    assert "SHELL_VERSION = 85" in (ROOT/"app/main.py").read_text()
-    assert "twinvisit-shell-v85" in (ROOT/"static/sw.js").read_text()
+    assert "SHELL_VERSION = 86" in (ROOT/"app/main.py").read_text()
+    assert "twinvisit-shell-v86" in (ROOT/"static/sw.js").read_text()
 def test_strict_all_languages():
     for code,_ in languages.LANGUAGES:
         r=brain._strict_language_rule(code)
@@ -19,8 +19,8 @@ def test_instant_no_english_leak():
     assert brain.topic_answer("who painted the mona lisa","ta-IN") is None
 def test_spoken_always_sent():
     js=(ROOT/"static/app.js").read_text()
-    assert "spoken_language: spokenLanguage || detectLanguage(text)" in js
-    assert "spoken_language: lang, language: lang" in js
+    assert "spoken_language: lang" in js and "language: pickerLang || lang" in js
+    assert "spoken_language: lang, language: picked" in js
 def test_spanish_not_german():
     assert languages.resolve("¿Cuál es la capital de la India?", spoken_language="es-ES")=="es-ES"
     assert languages.resolve("భారతదేశ రాజధాని ఏది?", spoken_language="es-ES")=="te-IN"

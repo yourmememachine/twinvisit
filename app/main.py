@@ -3334,7 +3334,7 @@ def ensure_face_bank(video, folder, windows=None, force=False) -> bool:
     return True
 
 
-SHELL_VERSION = 85
+SHELL_VERSION = 86
 
 
 @app.get("/api/build")
@@ -3588,8 +3588,9 @@ def demo_chat(body: DemoChatBody, request: Request):
     # picked / spoken language, never English text with a Telugu
     # voice (owner bug: welcome in Telugu, then English).
     reply_language = languages.resolve(
-        body.question, spoken_language=body.spoken_language or getattr(body, "language", None),
-        clone_language=mem.get("language"))
+        body.question, spoken_language=body.spoken_language,
+        clone_language=mem.get("language"),
+        picker_language=getattr(body, "language", None))
     base = reply_language.split("-")[0]
     _INSTANT = {
         "te": {"greet": "నమస్కారం! మిమ్మల్ని చూడటం సంతోషంగా ఉంది. నన్ను ఏదైనా అడగండి — ఏ భాషలోనైనా.",
@@ -3649,8 +3650,10 @@ def demo_chat(body: DemoChatBody, request: Request):
         answer = inst.get("greet") or "Good morning! Lovely to see you. How are you today?"
     elif "good night" in q:
         answer = "Good night! Sleep well. I will be here when you come back."
-    elif languages.requested_language(body.question):
-        # 'speak in Telugu' -> confirm IN that language, instantly.
+    elif languages.requested_language(body.question) and \
+            len(body.question.split()) <= 4:
+        # 'speak in Telugu' alone -> confirm IN that language.
+        # With a real question attached, brain answers it there.
         answer = _DEMO_WHO.get(base) or inst.get("greet")
     if not answer:
         lang0 = base
@@ -4710,8 +4713,9 @@ def chat_with_clone(
     finally:
         conn.close()
     reply_language = languages.resolve(
-        body.question, spoken_language=body.spoken_language or getattr(body, "language", None),
-        clone_language=clone.get("language"))
+        body.question, spoken_language=body.spoken_language,
+        clone_language=clone.get("language"),
+        picker_language=getattr(body, "language", None))
     qa_entries = [e for e in all_entries if e["kind"] == "qa"]
     match = _match_qa(qa_entries, body.question)
     source = "memory"

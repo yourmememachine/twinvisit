@@ -44,7 +44,7 @@ def test_mic_recognition_uses_clone_language():
     js = open("static/app.js").read()
     assert "chatState.lang = (picked && picked.language) || null" in js
     assert "chatSend(t, l || chatState.lang)" in js
-    assert "spoken_language: spokenLanguage || detectLanguage(text)" in js
+    assert "spoken_language: lang" in js and "language: pickerLang || lang" in js
     # demo mic no longer borrows chat language
     assert 'rec.lang = chatState.lang' not in js
 
@@ -87,7 +87,12 @@ def test_clone_chat_answers_in_spoken_language(tmp_path, monkeypatch):
             "question": "tum kaun ho, kuch batao"}).json()
         assert out["language"] == "hi-IN", out
         assert any("\u0900" <= ch <= "\u097f" for ch in out["answer"]), out
-        # Typed English stays English
+        # Selected clone language wins over typed English (v86)
         out = c.post(f"/api/clones/{cid}/chat", headers=h, json={
             "question": "hello, how are you today"}).json()
+        assert out["language"] == "te-IN", out
+        # Explicit request overrides the selected language
+        out = c.post(f"/api/clones/{cid}/chat", headers=h, json={
+            "question": "answer in english please, how are you",
+            "language": "te-IN"}).json()
         assert out["language"] == "en-US", out

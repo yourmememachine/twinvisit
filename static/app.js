@@ -3761,14 +3761,18 @@ async function chatSend(textOverride, spokenLanguage) {
   chatBubble(text, true);
   const startedAt = Date.now();
   setChatMode("thinking");
+  // Selected clone language wins over typed English; explicit
+  // "answer in Hindi" in the text overrides server-side.
+  const pickerLang = chatState.lang || clone.language || null;
+  const detectedLang = detectLanguage(text);
+  const lang = spokenLanguage ||
+    (detectedLang !== "en-US" ? detectedLang : pickerLang || detectedLang);
   try {
     const res = await api("/api/clones/" + clone.id + "/chat", {
       method: "POST",
       body: { question: text, session_id: chatState.sessionId,
-              spoken_language: spokenLanguage || detectLanguage(text) ||
-                chatState.lang || clone.language || navigator.language || "en-US",
-              language: spokenLanguage || detectLanguage(text) ||
-                chatState.lang || clone.language || navigator.language || "en-US" },
+              spoken_language: lang,
+              language: pickerLang || lang },
     });
     chatState.sessionId = res.session_id;
     try { localStorage.setItem("twinvisit-talk-" + clone.id, String(res.session_id)); } catch (e) {}
@@ -4612,7 +4616,7 @@ function demoSend(textOverride, spokenOverride) {
       const killer = setTimeout(() => ctl.abort(), 16000); // fast fallback bubble, never silent
       const res = await fetch("/api/demo/chat/stream", {
         method: "POST", headers: demoMemoryHeaders(),
-        body: JSON.stringify({ question: text, spoken_language: lang, language: lang,
+        body: JSON.stringify({ question: text, spoken_language: lang, language: picked,
                                history: demoHistory.slice(-12) }),
         signal: ctl.signal,
       }).finally(() => clearTimeout(killer));
@@ -6316,7 +6320,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 85;
+const SHELL_VERSION = 86;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

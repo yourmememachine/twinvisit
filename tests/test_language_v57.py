@@ -32,5 +32,5 @@ def test_demo_instant_localized(tmp_path, monkeypatch):
 def test_shell_v60():
     from pathlib import Path
     root=Path(__file__).parent.parent
-    assert "twinvisit-shell-v85" in (root/"static/sw.js").read_text()
+    assert "twinvisit-shell-v86" in (root/"static/sw.js").read_text()
     assert "detected !== \"en-US\"" in (root/"static/app.js").read_text()

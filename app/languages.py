@@ -119,31 +119,33 @@ def requested_language(text):
             return code
     return None
 
-def resolve(text, spoken_language=None, clone_language=None):
-    """Reply language for one talk turn.
+def resolve(text, spoken_language=None, clone_language=None,
+            picker_language=None):
+    """Reply language for one talk turn (v86 picker-wins).
 
-    Script/romanized detection wins when it finds a language.
-    When the transcript looks English but the mic was listening
-    in a non-English language (the clone's home language), the
-    spoken language wins — an English recognizer hearing Telugu
-    produces English-looking gibberish, and answering that in
-    English is exactly the bug this prevents. Typed English to
-    a non-English clone (no spoken language) stays English.
-    """
+    Priority: explicit request in the text ("answer in Hindi")
+    > native-script detection > selected picker language >
+    spoken/mic language > Latin word-hint detection. So typed
+    English with Telugu selected answers in Telugu, while
+    "answer in Hindi" still overrides the Telugu picker.
+    Picker English is the default, so it does not block a
+    detected non-English language. Clone home language applies
+    only when no picker was sent at all."""
     asked = requested_language(text)
     if asked:
         return asked
     detected = detect(text)
-    # Script detection is strong (Telugu/Hindi/Tamil letters cannot
-    # be Spanish); Latin word-hint detection is weak ("capital"
-    # hints German) and must not override the explicit spoken /
-    # picked language the client always sends (v84).
     if detected != DEFAULT_LANGUAGE and _re.search(
             r"[^\u0000-\u024F]", text or ""):
         return detected
-    for cand in (spoken_language,):
+    for cand in (picker_language, spoken_language):
         if is_allowed(cand) and cand != DEFAULT_LANGUAGE:
             return cand
+    if detected != DEFAULT_LANGUAGE:
+        return detected
+    if picker_language is None and is_allowed(clone_language) \
+            and clone_language != DEFAULT_LANGUAGE:
+        return clone_language
     return detected
 
 
