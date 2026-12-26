@@ -930,7 +930,7 @@ def fetch_headlines(limit: int = 12, question: str = "") -> list[str]:
     now = time.time()
     with _NEWS_LOCK:
         hit = _NEWS_CACHE.get("by_cat", {}).get(cat)
-        if hit and now - hit[0] < _NEWS_TTL:
+        if hit and now - hit[0] < _NEWS_TTL and len(hit[1]) >= limit:
             return list(hit[1][:limit])
     relayed = _live_cache().get("headlines") or []
     def one(feed):
@@ -1431,7 +1431,7 @@ def answer(clone_name: str, memories: list[str], question: str,
         _yq = re.sub(r"\b(search|find|show me|on youtube|youtube|videos?|watch|please)\b",
                      " ", question, flags=re.I)
         _yq = " ".join(_yq.split()).strip(" ?") or question
-        _vids = _search_one("youtube", _yq)
+        _vids = _search_one("youtube", _yq) or _search_one("youtube", _yq)
         if _vids:
             _n = requested_count(question) or 5
             _lines = []
