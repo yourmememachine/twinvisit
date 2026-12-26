@@ -3334,7 +3334,7 @@ def ensure_face_bank(video, folder, windows=None, force=False) -> bool:
     return True
 
 
-SHELL_VERSION = 91
+SHELL_VERSION = 92
 
 
 @app.get("/api/build")
@@ -3688,17 +3688,14 @@ def demo_chat(body: DemoChatBody, request: Request):
     if not answer and brain.is_news_question(body.question) and base not in ("te", "hi"):
         heads = brain.fetch_headlines(limit=12, question=body.question)
         if heads:
-            import time as _time
-            _day = _time.strftime("%d %b %Y")
             _intro = {
-                "te": f"ఈరోజు వార్తలు ({_day}): ",
-                "hi": f"आज की खबरें ({_day}): ",
-                "es": f"Noticias de hoy ({_day}): ",
-                "fr": f"Actualités du jour ({_day}) : ",
-                "zh": f"今日新闻（{_day}）：",
-            }.get(base, f"Today's news ({_day}): ")
-            answer = (_intro +
-                      " ".join(h.rstrip(".") + "." for h in heads[:8]))
+                "te": "ఈరోజు వార్తలు: ",
+                "hi": "आज की खबरें: ",
+                "es": "Noticias de hoy: ",
+                "fr": "Actualités du jour : ",
+                "zh": "今日新闻：",
+            }.get(base, "Here's today's news: ")
+            answer = brain.news_answer(heads, _intro)
             source = "headlines"
     if not answer and brain.configured():
         answer = brain.answer("Maya", lines, body.question,
@@ -3710,17 +3707,14 @@ def demo_chat(body: DemoChatBody, request: Request):
     if not answer and brain.is_news_question(body.question):
         heads = brain.fetch_headlines(limit=12, question=body.question)
         if heads:
-            import time as _time
-            _day = _time.strftime("%d %b %Y")
             _intro = {
-                "te": f"ఈరోజు వార్తలు ({_day}): ",
-                "hi": f"आज की खबरें ({_day}): ",
-                "es": f"Noticias de hoy ({_day}): ",
-                "fr": f"Actualités du jour ({_day}) : ",
-                "zh": f"今日新闻（{_day}）：",
-            }.get(base, f"Today's news ({_day}): ")
-            answer = (_intro +
-                      " ".join(h.rstrip(".") + "." for h in heads[:8]))
+                "te": "ఈరోజు వార్తలు: ",
+                "hi": "आज की खबरें: ",
+                "es": "Noticias de hoy: ",
+                "fr": "Actualités du jour : ",
+                "zh": "今日新闻：",
+            }.get(base, "Here's today's news: ")
+            answer = brain.news_answer(heads, _intro)
             source = "headlines"
     if not answer:
         # Never null, never silent: honest localized fallback in

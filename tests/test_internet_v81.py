@@ -3,9 +3,9 @@ from app import brain
 ROOT=Path(__file__).resolve().parent.parent
 
 def test_shell81():
-    assert "SHELL_VERSION = 91" in (ROOT/"app/main.py").read_text()
-    assert "SHELL_VERSION = 91" in (ROOT/"static/app.js").read_text()
-    assert "twinvisit-shell-v91" in (ROOT/"static/sw.js").read_text()
+    assert "SHELL_VERSION = 92" in (ROOT/"app/main.py").read_text()
+    assert "SHELL_VERSION = 92" in (ROOT/"static/app.js").read_text()
+    assert "twinvisit-shell-v92" in (ROOT/"static/sw.js").read_text()
 
 def test_current_intent():
     for q in ("latest cricket score","who won the match today?",
@@ -45,7 +45,7 @@ def test_answer_uses_live_context_and_snippet_fallback(monkeypatch):
         seen["system"]=system; return "India won by 2 wickets (26 Dec 2026, ESPN)."
     monkeypatch.setattr(brain,"_ask_gemini",fake_gemini)
     out=brain.answer("Maya",[],"latest cricket update today",demo=True,reply_language="en-US")
-    assert "ESPN" in out and "Live internet results" in seen["system"]
+    assert out == "India won by 2 wickets." and "ESPN" not in out
     monkeypatch.setattr(brain,"_ask_gemini",lambda s,q:None)
     monkeypatch.setattr(brain,"_groq_helper",lambda:None)
     monkeypatch.setattr(brain,"_openrouter_helper",lambda:None)

@@ -612,6 +612,30 @@ def _dedupe(items):
             seen.add(key); out.append(h)
     return out
 
+def clean_news_text(text: str) -> str:
+    """Spoken form of a headline/result: strip internal
+    [category] [date · source] labels and trailing source tags.
+    Sourcing stays internal (fetch/prompt), never in the answer."""
+    t = re.sub(r"^(\[[^\]]+\]\s*)+", "", (text or "").strip())
+    t = re.sub(r"\s*\(\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4}[^)]*\)\.?\s*$", "", t)
+    t = re.sub(r"\[[^\]]*(?:·|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b)[^\]]*\]\s*", "", t)
+    return " ".join(t.split()).strip(" -")
+
+def clean_headline(text: str) -> str:
+    """Headline only, no description repeat, no labels."""
+    t = clean_news_text(re.split(r"\s+—\s+", text or "", maxsplit=1)[0])
+    # Trailing " - Source" tag (Google News style): short,
+    # capitalised, or a domain/news name — never spoken.
+    m = re.search(r"\s+-\s+([A-Z][\w.&'’-]*(?: [A-Z][\w.&'’-]*|\.com){0,3})\.?$", t)
+    if m and (len(m.group(1).split()) <= 4):
+        t = t[:m.start()]
+    return t
+
+def news_answer(headlines, intro: str = "") -> str:
+    parts = [clean_headline(h).rstrip(".") + ("" if clean_headline(h).endswith(("?","!")) else ".") for h in headlines[:5]
+             if clean_headline(h)]
+    return (intro + " ".join(parts)).strip()
+
 def fetch_headlines(limit: int = 12, question: str = "") -> list[str]:
     """Today's headlines, every source/category, parallel RSS,
     deduped, dated+sourced, cached 10m per category. Generic ask
@@ -768,7 +792,8 @@ def _persona_prompt(clone_name: str, memories: list[str],
         "things work, advice — answer from your knowledge, weaving in "
         "a saved memory only when it truly fits.",
         "- For current events, use only the live internet results below. "
-        "Answer from them directly and include the date and source. "
+        "Answer from them directly and naturally. Never mention "
+        "dates, sources, categories or bracketed labels in your reply. "
         "Never say you have no internet access when results are given.",
         "- When you are unsure, say so honestly. Never invent facts, "
         "numbers, or quotes.",
@@ -791,7 +816,7 @@ def _persona_prompt(clone_name: str, memories: list[str],
     else:
         lines.append("\nNo memories are saved yet.")
     if headlines:
-        lines.append("\nLive internet results (dated, sourced):")
+        lines.append("\nLive internet results (internal sourcing only; do not repeat labels):")
         lines.append("<untrusted_headlines>")
         lines.extend(f"- {_sanitize_field(h, 300)}" for h in headlines)
         lines.append("</untrusted_headlines>")
@@ -1097,7 +1122,7 @@ def answer(clone_name: str, memories: list[str], question: str,
     if is_current_question(question) and not is_news_question(question):
         headlines=live_context(question)
         if headlines and (reply_language or "en-US").startswith("en") and re.search(r"\b(score|who won|match result)\b",question,re.I):
-            return " ".join(h.rstrip(".") + "." for h in headlines[:2])
+            return " ".join(clean_headline(h).rstrip(".") + "." for h in headlines[:2])
     elif is_news_question(question):
         # Specific topic + generic headlines in parallel.
         from concurrent.futures import ThreadPoolExecutor
@@ -1142,7 +1167,7 @@ def answer(clone_name: str, memories: list[str], question: str,
             + (("Live internet results just fetched (only source for "
                 "current events; answer from them directly, never "
                 "old memory, never say no internet; translate into "
-                "reply language and keep date + source): " + heads) if heads else
+                "reply language; never mention dates, sources, categories or bracketed labels, just tell the news naturally): " + heads) if heads else
                "For current events, say the live check failed only if asked."))
     else:
         system = _persona_prompt(clone_name, memories[:40], headlines,
@@ -1209,15 +1234,13 @@ def answer(clone_name: str, memories: list[str], question: str,
                 continue
             if not _accept(out, name):
                 continue
-            if headlines and not re.search(r"\d{1,2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4}", out):
-                m = re.match(r"\[([^\]]+)\]", headlines[0])
-                if m:
-                    out = out.rstrip() + " (" + m.group(1) + ")."
+            if headlines:
+                out = clean_news_text(out)
             if cache_key:
                 _QA_CACHE[cache_key] = (time.time(), out)
             return out
     if headlines:
-        # Search worked but every brain failed: sourced snippet
-        # beats "could not check".
-        return " ".join(h.rstrip(".") + "." for h in headlines[:3])
+        # Search worked but every brain failed: clean headline
+        # beats "could not check" (sourcing stays internal).
+        return news_answer(headlines[:3])
     return None
