@@ -1393,7 +1393,12 @@ def answer(clone_name: str, memories: list[str], question: str,
             except Exception: headlines=[]
             try:
                 generic=fh.result(timeout=6)
-                headlines=_dedupe(headlines+generic)[:10]
+                # Topic ask: specific results only — generic
+                # headlines made Maya answer "no OpenAI news"
+                # while OpenAI results sat in the prompt (v97).
+                headlines=(ground_snippets(question, headlines)[:8]
+                           if news_topic(question) and headlines
+                           else _dedupe(headlines+generic)[:10])
             except Exception: pass
     else:
         headlines=[]
