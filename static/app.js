@@ -2381,6 +2381,7 @@ function setDiag(msg) {
   if (demo) demo.textContent = msg;
 }
 let audioUnlocked = false; // element really played inside a tap
+let audioUnlockedAt = 0; // iOS unlock expires in long sessions
 let audioUnlocking = false; // silent-clip play() already in flight
 let micCtx = null; // one context, resumed inside taps
 function micContext() {
@@ -2409,14 +2410,16 @@ function primeSpeech() {
     }
     if (chatState.cloneAudio === unlockedAudio && !unlockedAudio.paused)
       return true; // voice already playing: never touch it
-    if (audioUnlocked || audioUnlocking) return true;
+    if (audioUnlocking) return true;
+    if (audioUnlocked && Date.now() - audioUnlockedAt < 60000) return true;
+    // Stale unlock (>60s idle): re-prime SAME element in this tap.
     unlockedAudio.muted = false;
     unlockedAudio.volume = 1;
     unlockedAudio.src = silentClip();
     audioUnlocking = true;
     const played = unlockedAudio.play();
     if (played && played.then) played.then(
-      () => { audioUnlocked = true; audioUnlocking = false;
+      () => { audioUnlocked = true; audioUnlockedAt = Date.now(); audioUnlocking = false;
               setDiag("audio unlock: ok"); },
       (e) => { audioUnlocking = false;
                setDiag("audio unlock error: " + (e && e.name || e)); });
@@ -2429,9 +2432,10 @@ function primeSpeech() {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   speechPrimed = false;
+  if (!unlockedAudio || unlockedAudio.paused) audioUnlocked = false;
   // Keep the unlocked element: resetting src re-locks iOS.
 });
-window.addEventListener("pageshow", () => { speechPrimed = false; });
+window.addEventListener("pageshow", () => { speechPrimed = false; if (!unlockedAudio || unlockedAudio.paused) audioUnlocked = false; });
 /* First-tap audit (Grok diagnosis): EVERY first tap primes the
    audio element synchronously, not only Talk/Send — demo-mic,
    demo-type and stage taps previously skipped primeSpeech(), so
@@ -2958,7 +2962,7 @@ function playCloneAudio(bytes, which, opts) {
       }
       URL.revokeObjectURL(url);
       if (ok) {
-        audioUnlocked = true;
+        audioUnlocked = true; audioUnlockedAt = Date.now();
         setDiag("voice ready \u2713 provider: " + (lastVoiceProvider || "clone-fast") + " \u00b7 audio finished");
         if (!opts.optional && which !== "demo") {
           hearBytes[which] = bytes;
@@ -2986,7 +2990,7 @@ function playCloneAudio(bytes, which, opts) {
     chatState.cloneAudioResolve = () => done(false, "interrupted");
     audio.onplaying = () => {
       playing = true;
-      audioUnlocked = true;
+      audioUnlocked = true; audioUnlockedAt = Date.now();
       // Audibility watchdog: "playing" with a frozen clock is
       // silent failure on iPhone, not success.
       timers.push(setTimeout(() => {
@@ -3011,9 +3015,20 @@ function playCloneAudio(bytes, which, opts) {
       if (!playing) done(false, "no-playing-event");
     }, 5000));
     audio.src = url;
-    const played = audio.play();
-    if (played && played.catch) played.catch((err) =>
-      done(false, (err && err.name) || "play-rejected"));
+    let playTries = 0;
+    const tryPlay = () => {
+      playTries++;
+      try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}
+      audio.muted = false; audio.volume = 1;
+      const played = audio.play(); // SAME element, SAME src: no reset
+      if (played && played.catch) played.catch((err) => {
+        if (!settled && !playing && playTries < 3) {
+          audioUnlocked = false;
+          timers.push(setTimeout(tryPlay, 350 * playTries));
+        } else done(false, (err && err.name) || "play-rejected");
+      });
+    };
+    tryPlay();
   });
 }
 
@@ -4598,7 +4613,7 @@ async function fetchDemoSentence(sentence, lang) {
     noteVoiceProvider(job.provider);
     if (job.reason === "language") demoState.noVoice = true;
     if (job.status === "unavailable" || job.status === "failed") return null;
-    const deadline = Date.now() + 12000;
+    const deadline = Date.now() + 45000; // long TE story clauses queue
     while (Date.now() < deadline) {
       const audio = await fetchWithTimeout("/api/demo/voice-audio/" + job.key, {}, 5000);
       if (audio.ok) return await audio.arrayBuffer();
@@ -4609,6 +4624,15 @@ async function fetchDemoSentence(sentence, lang) {
   return null;
 }
 
+async function fetchDemoSentenceRetry(sentence, lang) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const bytes = await fetchDemoSentence(sentence, lang).catch(() => null);
+    if (bytes) return bytes;
+    if (demoState.noVoice) return null;
+    await chatSleep(600 * (attempt + 1));
+  }
+  return null;
+}
 async function demoSpeakReply(answer, startedAt, lang, skipBubbles, serverEmotion) {
   lastReply.demo = answer;
   // Server emotion (reply field) wins over the client lexicon;
@@ -4622,8 +4646,12 @@ async function demoSpeakReply(answer, startedAt, lang, skipBubbles, serverEmotio
   if (token !== demoState.speakToken) return;
   const sentences = splitClauses(answer);
   if (sentences.length && !skipBubbles) demoBubble(sentences[0], false); // answer visible before voice loads
-  let prefetched = sentences.length && voiceOn
-    ? fetchDemoSentence(sentences[0], lang).catch(() => null) : null;
+  const clauseQueue = new Map();
+  const queueClause = (idx) => {
+    if (!voiceOn || idx >= sentences.length || clauseQueue.has(idx)) return;
+    clauseQueue.set(idx, fetchDemoSentenceRetry(sentences[idx], lang));
+  };
+  queueClause(0); queueClause(1); queueClause(2);
   if (token !== demoState.speakToken) return;
   setDemoMode("speaking");
   for (let i = 0; i < sentences.length; i++) {
@@ -4634,9 +4662,8 @@ async function demoSpeakReply(answer, startedAt, lang, skipBubbles, serverEmotio
       const sentEmo = emotionFor(sentence);
       if (sentEmo !== "neutral") setEmotion("demo", sentEmo);
     }
-    const current = prefetched;
-    prefetched = voiceOn && i + 1 < sentences.length
-      ? fetchDemoSentence(sentences[i + 1], lang).catch(() => null) : null;
+    queueClause(i + 3);
+    const current = clauseQueue.get(i);
     let bytes = null;
     // No filler audio (owner order).
     try { bytes = current ? await current : null; } catch (e) { bytes = null; }
@@ -4653,13 +4680,13 @@ async function demoSpeakReply(answer, startedAt, lang, skipBubbles, serverEmotio
       setDemoMode("speaking");
       let heard = false;
       heard = await playCloneAudio(bytes, "demo"); // mouth follows the audio
-      if (!heard) break;
+      if (!heard) heard = await playCloneAudio(bytes, "demo"); // same bytes/element retry
+      if (!heard) continue; // one bad clause never kills the story
     } else if (voiceOn) {
       // Never device speech for Maya: it is a male voice on the
       // owner's iPhone. Retry the female server voice once, then
       // honest silence beats the wrong voice.
-      const retry = await fetchDemoSentence(sentence, lang)
-        .catch(() => null);
+      const retry = await fetchDemoSentenceRetry(sentence, lang);
       if (retry && token === demoState.speakToken) {
         setDemoMode("speaking");
         await playCloneAudio(retry, "demo");
@@ -4669,6 +4696,8 @@ async function demoSpeakReply(answer, startedAt, lang, skipBubbles, serverEmotio
         // No server base voice for this language: labelled device
         // backup in that language beats garble or silence.
         await speak(sentence, null, lang, true); // Maya: no captions
+      } else if (token === demoState.speakToken && i < sentences.length - 1) {
+        continue; // skip failed clause, keep story going
       } else if (token === demoState.speakToken) {
         setDemoMode("idle");
         $("demo-status").textContent = "Voice could not play — check volume, then Talk or Type again.";
@@ -6434,7 +6463,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 103;
+const SHELL_VERSION = 104;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */
