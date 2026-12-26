@@ -2515,18 +2515,17 @@ const EMOTIONS = {
   neutral:   { rate: 1,    pitch: 1,    label: "" },
 };
 const EMO_WORDS = [
-  ["angry", "angry furious rage unfair injustice cheating scam hate terrible outrage disgusting"],
-  ["sad", "sad crying cry tears missing lonely grief died death funeral hurt pain sick ill hospital scared afraid worried anxiety"],
-  ["concerned", "sorry problem trouble difficult hard struggle help worried concern unfortunately"],
+  ["angry", "angry mad furious rage unfair injustice cheating scam hate terrible outrage disgusting annoyed irritated"],
+  ["sad", "sad crying cry tears missing lonely grief died death funeral hurt pain sick ill hospital scared afraid worried anxiety upset unhappy"],
   ["playful", "haha lol funny joke laugh silly hilarious tease"],
-  ["happy", "happy great wonderful amazing love lovely beautiful congratulations yay excited joy glad fantastic awesome"],
+  ["happy", "happy great wonderful amazing love lovely beautiful congratulations yay excited joy glad fantastic awesome smile smiling laugh laughing"],
   ["warm", "thank thanks welcome home family mother father grandmother grandfather love care miss"],
+  ["concerned", "sorry problem trouble difficult hard struggle help worried concern unfortunately"],
   ["surprised", "wow really surprising surprise shocked unbelievable incredible"],
   ["thoughtful", "why how think meaning life future remember wonder question explain understand"],
 ];
-/* Expressions only on STRONG emotion (v102): one unmistakable
-   word, or two distinct weaker hits. Ordinary chat ("great",
-   "how", "thanks", "help") stays neutral — no face flicker. */
+/* v103: clear emotion words fire the face; speaking defaults
+   to a warm smile so expression is always visible. */
 const EMO_STRONG = {
   angry: "angry furious rage outrage disgusting scam cheating",
   sad: "sad crying tears grief funeral lonely died death",
@@ -2538,14 +2537,22 @@ const EMO_STRONG = {
   thoughtful: "",
 };
 function emotionFor(text) {
+  /* v103: one clear emotion word is enough. v102 strong-only
+     left ordinary replies neutral, so on iPhone only lips moved. */
   const t = " " + (text || "").toLowerCase().replace(/[^a-z ]+/g, " ") + " ";
   for (const [emo, words] of EMO_WORDS) {
+    if (emo === "thoughtful") continue; // why/how alone = no face change
     const hits = words.split(" ").filter((w) => t.includes(" " + w + " "));
-    if (!hits.length) continue;
-    const strong = (EMO_STRONG[emo] || "").split(" ");
-    if (hits.some((w) => strong.includes(w)) || hits.length >= 2) return emo;
+    if (hits.length) return emo;
   }
   return "neutral";
+}
+function speakingEmotion(replyEmo, userEmo) {
+  /* Default warm smile while speaking; clear emotions win. */
+  if (["sad", "concerned"].includes(userEmo)) return userEmo;
+  if (replyEmo && replyEmo !== "neutral") return replyEmo;
+  if (userEmo && userEmo !== "neutral") return userEmo;
+  return "warm";
 }
 let currentEmotion = { demo: "neutral", chat: "neutral" };
 let userEmotion = { demo: "neutral", chat: "neutral" };
@@ -3696,7 +3703,7 @@ async function speakWithClone(sentence, clone, language, token, prefetched) {
 async function chatSpeakReply(answer, clone, language, startedAt, serverEmotion) {
   lastReply.chat = answer;
   const replyEmo = EMOTIONS[serverEmotion] ? serverEmotion : emotionFor(answer);
-  setEmotion("chat", ["sad", "concerned"].includes(userEmotion.chat) ? userEmotion.chat : (replyEmo !== "neutral" ? replyEmo : userEmotion.chat));
+  setEmotion("chat", speakingEmotion(replyEmo, userEmotion.chat));
   const token = ++chatState.speakToken;
   // A new reply supersedes the old one entirely: its cloned
   // audio stops, its pending voice-note poll is torn down and a
@@ -4608,7 +4615,7 @@ async function demoSpeakReply(answer, startedAt, lang, skipBubbles, serverEmotio
   // Server emotion (reply field) wins over the client lexicon;
   // a sad/concerned visitor still gets the gentle face.
   const replyEmo = EMOTIONS[serverEmotion] ? serverEmotion : emotionFor(answer);
-  setEmotion("demo", ["sad", "concerned"].includes(userEmotion.demo) ? userEmotion.demo : (replyEmo !== "neutral" ? replyEmo : userEmotion.demo));
+  setEmotion("demo", speakingEmotion(replyEmo, userEmotion.demo));
   const token = ++demoState.speakToken;
   demoState.noVoice = false;
   // Instant: no artificial pause and no Maya captions;
@@ -4624,10 +4631,8 @@ async function demoSpeakReply(answer, startedAt, lang, skipBubbles, serverEmotio
     const sentence = sentences[i];
     if (token !== demoState.speakToken) return;
     if (i > 0 && !skipBubbles) demoBubble(sentence, false);
-    if (!EMOTIONS[serverEmotion]) {
-      const sentEmo = emotionFor(sentence);
-      if (sentEmo !== "neutral") setEmotion("demo", sentEmo);
-    }
+    { const sentEmo = emotionFor(sentence);
+      if (sentEmo !== "neutral") setEmotion("demo", sentEmo); }
     const current = prefetched;
     prefetched = voiceOn && i + 1 < sentences.length
       ? fetchDemoSentence(sentences[i + 1], lang).catch(() => null) : null;
@@ -6428,7 +6433,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 102;
+const SHELL_VERSION = 103;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

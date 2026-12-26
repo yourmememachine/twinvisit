@@ -4,17 +4,17 @@ import re
 
 EMO_WORDS = (
     ('angry',
-     'angry furious rage unfair injustice cheating scam hate terrible outrage disgusting'),
+     'angry mad furious rage unfair injustice cheating scam hate terrible outrage disgusting annoyed irritated'),
     ('sad',
-     'sad crying cry tears missing lonely grief died death funeral hurt pain sick ill hospital scared afraid worried anxiety'),
-    ('concerned',
-     'sorry problem trouble difficult hard struggle help worried concern unfortunately'),
+     'sad crying cry tears missing lonely grief died death funeral hurt pain sick ill hospital scared afraid worried anxiety upset unhappy'),
     ('playful',
      'haha lol funny joke laugh silly hilarious tease'),
     ('happy',
-     'happy great wonderful amazing love lovely beautiful congratulations yay excited joy glad fantastic awesome'),
+     'happy great wonderful amazing love lovely beautiful congratulations yay excited joy glad fantastic awesome smile smiling laugh laughing'),
     ('warm',
      'thank thanks welcome home family mother father grandmother grandfather love care miss'),
+    ('concerned',
+     'sorry problem trouble difficult hard struggle help worried concern unfortunately'),
     ('surprised',
      'wow really surprising surprise shocked unbelievable incredible'),
     ('thoughtful',
@@ -35,15 +35,13 @@ EMO_STRONG = {
 
 
 def emotion_for(text: str) -> str:
-    """Strong emotion only (v102 mirror of emotionFor): one strong
-    word or two distinct weaker hits, else neutral."""
+    """v103 mirror of emotionFor: one clear emotion word fires;
+    thoughtful (why/how) never changes the face alone."""
     t = " " + re.sub(r"[^a-z ]+", " ", (text or "").lower()) + " "
     for emotion, words in EMO_WORDS:
-        hits = [w for w in words.split() if f" {w} " in t]
-        if not hits:
+        if emotion == "thoughtful":
             continue
-        strong = EMO_STRONG.get(emotion, "").split()
-        if any(w in strong for w in hits) or len(hits) >= 2:
+        if any(f" {w} " in t for w in words.split()):
             return emotion
     return "neutral"
 

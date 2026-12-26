@@ -14,10 +14,10 @@ SW = (ROOT / "static" / "sw.js").read_text()
 
 
 def test_shell_v99():
-    assert "SHELL_VERSION = 102" in MAIN and "SHELL_VERSION = 102" in JS
-    assert "twinvisit-shell-v102" in SW
-    assert "/app.js?v=102" in SW and "/style.css?v=102" in SW
-    assert "/app.js?v=102" in HTML and "/style.css?v=102" in HTML
+    assert "SHELL_VERSION = 103" in MAIN and "SHELL_VERSION = 103" in JS
+    assert "twinvisit-shell-v103" in SW
+    assert "/app.js?v=103" in SW and "/style.css?v=103" in SW
+    assert "/app.js?v=103" in HTML and "/style.css?v=103" in HTML
 
 
 def test_emotion_class_actually_added():
@@ -77,4 +77,4 @@ def test_demo_chat_returns_emotion(client=None):
         assert r.status_code == 200, r.text
         assert r.json()["emotion"] == "playful"
         r2 = c.post("/api/demo/chat", json={"question": "I am sad"})
-        assert r2.json()["emotion"] in ("sad", "concerned", "neutral")  # v102 strong-only
+        assert r2.json()["emotion"] in ("sad", "concerned", "neutral")  # v103 clear emotion

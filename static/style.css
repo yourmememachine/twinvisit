@@ -1620,3 +1620,24 @@ body.demo-fullscreen #demo-stage.speaking #demo-avatar,
 .talk-stage.speaking .face-talk, .talk-avatar.speaking .face-talk {
   animation: none !important;
 }
+
+/* ===== v103 expressions visible: every expression layer masked
+   + z-index above base, below mouth(3)/blink(4). Warm smile is
+   the speaking default (JS speakingEmotion). No motion. ===== */
+.talk-avatar .face-smile, .talk-avatar .face-laugh,
+.talk-avatar .face-concern, .talk-avatar .face-angry,
+.talk-avatar .face-surprised, .talk-avatar .face-thinking,
+.talk-avatar .face-sad {
+  z-index: 2;
+  -webkit-mask-image: radial-gradient(ellipse 52% 36% at 50% 44%, #000 62%, transparent 82%);
+  mask-image: radial-gradient(ellipse 52% 36% at 50% 44%, #000 62%, transparent 82%);
+  transition: opacity .3s ease !important;
+  animation: none !important; transform: none !important;
+}
+.talk-stage.emo-warm .face-smile,
+.talk-stage.emo-happy .face-laugh, .talk-stage.emo-playful .face-laugh,
+.talk-stage.emo-concerned .face-concern,
+.talk-stage.emo-angry .face-angry,
+.talk-stage.emo-surprised .face-surprised,
+.talk-stage.emo-thoughtful .face-thinking,
+.talk-stage.emo-sad .face-sad { opacity: 1 !important; }
