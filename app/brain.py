@@ -1475,7 +1475,7 @@ def answer(clone_name: str, memories: list[str], question: str,
                 headlines and len(out.strip()) < 40 and "|" in out):
             logger.warning("brain %s returned snippet title; rejected", name)
             return False
-        if headlines and re.search(r"(can'?t assist|cannot assist|don'?t have|do not have|no information|not have access|no internet)", out, re.I):
+        if headlines and re.search(r"(can'?t assist|cannot assist|cannot provide|can'?t provide|don'?t have|do not have|no information|not have access|no internet|not available in the|no fresh|no specific|no active update|aren'?t available|isn'?t available)", out, re.I):
             logger.warning("brain %s refused despite live results; rejected", name)
             return False
         if (reply_language or "en-US").startswith("en"):
