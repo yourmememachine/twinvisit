@@ -3426,10 +3426,15 @@ def demo_image(request: Request, prompt: str = Query(default="", max_length=300)
                             detail="I can't make that image — try another description")
     import urllib.parse as _up
     url = ("https://image.pollinations.ai/prompt/" + _up.quote(clean)
-           + "?width=768&height=768&nologo=true")
-    try:
-        raw = brain._fetch_url(url, timeout=60)
-    except Exception:
+           + "?width=512&height=512&nologo=true")
+    raw = b""
+    for _try in range(2):
+        try:
+            raw = brain._fetch_url(url, timeout=90)
+            break
+        except Exception:
+            raw = b""
+    if not raw:
         raise HTTPException(status_code=503,
                             detail="Image generation is busy — try again in a moment")
     if raw[:3] == b"\xff\xd8\xff":
