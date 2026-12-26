@@ -46,8 +46,8 @@ _GEMINI_URL = (
 _GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 _DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 _DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
-_TIMEOUT = 24  # direct providers: _open halves it per proxy try;
-# 800-token demo answers need ~12s in some languages (v96)
+_TIMEOUT = 40  # direct providers: _open halves it per proxy try;
+# 1500-token stories need headroom (v100)
 _MAX_LLM_RESPONSE_BYTES = 1_000_000
 
 # Free headline feeds, no key needed: every category/region the
@@ -573,8 +573,38 @@ _SEARCH_TRIGGER_RE=re.compile(
     r"\b(who|what|when|where|why|how|which|tell me|explain|"
     r"describe|latest|current|today|news|weather|price|score|"
     r"how much)\b",re.I)
+
+# Whole-story requests (v100): detector across picker languages
+# (native script + common romanized forms) so Maya tells the
+# complete story in ONE reply, never stops mid-way.
+_STORY_RE=re.compile(
+    r"\b(story|stories|fairy\s?tale|bedtime\s+story|once upon|"
+    r"narrate|katha|kahani|kahaani|kadha|kadhai|kathe|"
+    r"cuento|historia|conto|geschichte|erz[aä]hl|"
+    r"histoire|racconte|storia|racconta|verhaal|"
+    r"opowie[sś][cć]|bajka|hikaye|masal|cerita|"
+    r"kwento|truyen|truyện)\b"
+    r"|కథ|कहानी|कथा|கதை|ਕਹਾਣੀ|کہانی|গল্প|কাহিনি|"
+    r"ಕಥೆ|കഥ|કથા|କାହାଣୀ|कथा|قصة|حكاية|قصہ|"
+    r"故事|講故事|讲故事|物語|お話|이야기|동화|"
+    r"сказк|рассказ|історі|казк|μύθο|παραμύθ|"
+    r"סיפור|מעשייה|เรื่องเล่า|นิทาน|"
+    r"história|historia|příběh|rozprávk|mese|"
+    r"poveste|basm|прича|бајк| приказк", re.I)
+def is_story_request(question:str)->bool:
+    return bool(_STORY_RE.search(question or ""))
+_STORY_RULE = (
+    " STORY RULE: this is a story request. Tell the COMPLETE "
+    "story in this single reply — full beginning, middle and "
+    "ending, proper length (at least eight sentences unless "
+    "they asked for a very short one). Never stop in the "
+    "middle, never end with a cliffhanger, never ask if they "
+    "want you to continue, never say 'to be continued'. "
+    "Finish with a clear ending sentence.")
+
 def should_search(question:str)->bool:
     q=(question or "").strip()
+    if is_story_request(q): return False
     # Personal/advice/conversational asks never search, even with
     # "tonight/today" in them (v96: dictionary-snippet hijack),
     # unless they explicitly ask news/weather/score/price/latest.
@@ -1179,7 +1209,7 @@ def _ask_helper(helper, system, question, down_attr,
     try:
         proc = subprocess.run(
             [sys.executable, helper], input=payload,
-            capture_output=True, text=True, timeout=15, env=env)
+            capture_output=True, text=True, timeout=30 if max_tokens>800 else 15, env=env)
         out = json.loads(proc.stdout or "{}")
         text = str(out.get("text") or "").strip()
         if text:
@@ -1427,7 +1457,7 @@ def answer(clone_name: str, memories: list[str], question: str,
     if topic:
         return topic
     cache_key=None
-    if not memories and not history and not summary and not should_search(question):
+    if not memories and not history and not summary and not should_search(question) and not is_story_request(question):
         cache_key=(re.sub(r"\s+"," ",question.lower().strip()),reply_language or "")
         hit=_QA_CACHE.get(cache_key)
         if hit and time.time()-hit[0]<3600: return hit[1]
@@ -1528,6 +1558,9 @@ def answer(clone_name: str, memories: list[str], question: str,
         system = _persona_prompt(clone_name, memories[:40], headlines,
                                  history, summary, demo=demo,
                                  reply_language=reply_language)
+    story = is_story_request(question)
+    if story:
+        system += _STORY_RULE
     _count = requested_count(question)
     if _count and is_news_question(question) and headlines and \
             (reply_language or "en-US").startswith("en"):
@@ -1538,9 +1571,9 @@ def answer(clone_name: str, memories: list[str], question: str,
     # Longer conversational demo answers (800 tokens, temp 0.7;
     # with an accuracy guard: factual/current/search-grounded and
     # news turns stay at temp 0.2 so warmth never buys invention.
-    gen_tokens = 800 if demo else 260
-    factual = bool(headlines) or should_search(question) or is_news_question(question)
-    gen_temp = 0.2 if factual else 0.7
+    gen_tokens = 1500 if story else (800 if demo else 260)
+    factual = not story and (bool(headlines) or should_search(question) or is_news_question(question))
+    gen_temp = 0.7 if story else (0.2 if factual else 0.7)
     order = (["gemini", "groq", "openrouter"] if which != "local"
              else ["gemini", "groq", "openrouter", "local"])
     if local_brain_enabled() and "local" not in order:
@@ -1548,6 +1581,12 @@ def answer(clone_name: str, memories: list[str], question: str,
     def _accept(out, name):
         """Gate one provider reply; True = ship it."""
         if not out:
+            return False
+        if story and (len(out.strip()) < 240 or re.search(
+                r"(to be continued|want me to continue|shall i continue|"
+                r"should i continue|continue\?\s*$|\.\.\.\s*$|…\s*$)",
+                out.strip(), re.I)):
+            logger.warning("brain %s unfinished story; rejected", name)
             return False
         if headlines:
             _bad = _unsupported_person_name(out, question, headlines)
@@ -1594,7 +1633,7 @@ def answer(clone_name: str, memories: list[str], question: str,
         for attempt in range(attempts):
             try:
                 if name == "local":
-                    out = _ask_local(system, question, local_timeout, max_tokens=160 if demo else 64)
+                    out = _ask_local(system, question, local_timeout, max_tokens=(700 if story else 160) if demo else (700 if story else 64))
                 elif name == "gemini":
                     if attempt == 0:
                         out = _ask_gemini(system, question,
@@ -1605,8 +1644,10 @@ def answer(clone_name: str, memories: list[str], question: str,
                         out = _ask_gemini(
                             system + f" Answer directly in {lang_name} "
                             f"({reply_language}), native script, "
-                            "conversational four to eight sentences, "
-                            "accurate. Proper names and "
+                            + ("complete story, beginning middle ending, "
+                               if story else
+                               "conversational four to eight sentences, ")
+                            + "accurate. Proper names and "
                             "technical terms may stay original.", question,
                             max_tokens=gen_tokens, temperature=0.2)
                 elif name == "openrouter":

@@ -75,10 +75,10 @@ def test_prompt_cross_checks_not_blind_exact_names():
 
 
 def test_shell_v95():
-    assert "SHELL_VERSION = 99" in (ROOT / "app/main.py").read_text()
-    assert "SHELL_VERSION = 99" in (ROOT / "static/app.js").read_text()
-    assert "twinvisit-shell-v99" in (ROOT / "static/sw.js").read_text()
-    assert "/app.js?v=99" in (ROOT / "static/index.html").read_text()
+    assert "SHELL_VERSION = 100" in (ROOT / "app/main.py").read_text()
+    assert "SHELL_VERSION = 100" in (ROOT / "static/app.js").read_text()
+    assert "twinvisit-shell-v100" in (ROOT / "static/sw.js").read_text()
+    assert "/app.js?v=100" in (ROOT / "static/index.html").read_text()
 
 
 def test_ground_snippets_entity_relevance():

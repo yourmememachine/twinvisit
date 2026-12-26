@@ -19,9 +19,9 @@ VOICE = (ROOT / "app/voice.py").read_text()
 
 
 def test_shell_v60_everywhere():
-    assert "SHELL_VERSION = 99" in MAIN and "SHELL_VERSION = 99" in JS
-    assert "twinvisit-shell-v99" in SW
-    assert "/app.js?v=99" in SW and "/app.js?v=99" in HTML
+    assert "SHELL_VERSION = 100" in MAIN and "SHELL_VERSION = 100" in JS
+    assert "twinvisit-shell-v100" in SW
+    assert "/app.js?v=100" in SW and "/app.js?v=100" in HTML
 
 
 def test_no_dictation_dead_end():

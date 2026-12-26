@@ -31,7 +31,7 @@ def test_clone_captions_off_by_default_toggle_kept():
 
 
 def test_shell_v60_everywhere():
-    assert "SHELL_VERSION = 99" in MAIN and "SHELL_VERSION = 99" in JS
-    assert "twinvisit-shell-v99" in SW
-    assert "/app.js?v=99" in SW and "/style.css?v=99" in SW
-    assert "/app.js?v=99" in HTML and "/style.css?v=99" in HTML
+    assert "SHELL_VERSION = 100" in MAIN and "SHELL_VERSION = 100" in JS
+    assert "twinvisit-shell-v100" in SW
+    assert "/app.js?v=100" in SW and "/style.css?v=100" in SW
+    assert "/app.js?v=100" in HTML and "/style.css?v=100" in HTML
