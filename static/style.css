@@ -1663,3 +1663,34 @@ body.demo-fullscreen #demo-stage.speaking #demo-avatar,
 #demo-avatar .face-smile, #demo-avatar .face-laugh,
 #demo-avatar .face-concern, #demo-emo { display: none !important; }
 #demo-avatar .face-base { opacity: 1 !important; }
+
+/* ===== v109 chat overlay visible (owner iPhone: typed, sent,
+   nothing showing). Root cause: fullscreen Maya hid the whole
+   .chat-scroll (display:none) that v108 bubbles render into.
+   Now the message list is a fixed overlay ABOVE the face
+   (stage z5) and ABOVE the iOS keyboard (--kb inset), below
+   composer/controls (z10). Empty = hidden, face untouched;
+   fine print/starters never cover her face. ===== */
+body.demo-fullscreen #view-demo .chat-scroll {
+  display: block;
+  position: fixed; left: 12px; right: 12px; z-index: 9;
+  bottom: calc(108px + var(--kb, 0px) + var(--safe-bottom, 0px));
+  max-height: min(40dvh, calc(100dvh - var(--kb, 0px) - 300px));
+  min-height: 0; overflow-y: auto;
+  -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+  padding: 2px 2px 6px; scrollbar-width: none;
+}
+body.demo-fullscreen #view-demo .chat-scroll::-webkit-scrollbar { display: none; }
+body.demo-typing.demo-fullscreen #view-demo .chat-scroll {
+  bottom: calc(96px + var(--kb, 0px) + var(--safe-bottom, 0px));
+}
+body.demo-fullscreen #view-demo .chat-scroll:has(#demo-messages:empty) { display: none; }
+body.demo-fullscreen #demo-scroll > .fine,
+body.demo-fullscreen #demo-starters { display: none !important; }
+body.demo-fullscreen #demo-messages { margin: 0; padding: 0; }
+body.demo-fullscreen #demo-messages li {
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .45);
+  background: rgba(22, 53, 54, .94);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+}
+body.demo-fullscreen #demo-messages li.me { background: var(--gold); }

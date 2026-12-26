@@ -6512,7 +6512,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 108;
+const SHELL_VERSION = 109;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */
@@ -6617,6 +6617,11 @@ function syncKeyboardInset() {
   const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
   document.documentElement.style.setProperty("--kb", kb + "px");
   document.body.classList.toggle("kb-open", kb > 80);
+  /* v109: keyboard moving the overlay must not strand the
+     newest bubble above/below the visible overlay region. */
+  const sc = document.getElementById("demo-scroll");
+  if (sc && document.getElementById("demo-messages")?.children.length)
+    requestAnimationFrame(() => { sc.scrollTop = sc.scrollHeight; });
 }
 (function trackKeyboard() {
   const vv = window.visualViewport;
