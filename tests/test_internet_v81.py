@@ -44,13 +44,13 @@ def test_answer_uses_live_context_and_snippet_fallback(monkeypatch):
     def fake_gemini(system,question):
         seen["system"]=system; return "India won by 2 wickets (26 Dec 2026, ESPN)."
     monkeypatch.setattr(brain,"_ask_gemini",fake_gemini)
-    out=brain.answer("Maya",[],"who won cricket today",demo=True,reply_language="en-US")
+    out=brain.answer("Maya",[],"latest cricket update today",demo=True,reply_language="en-US")
     assert "ESPN" in out and "Live internet results" in seen["system"]
     monkeypatch.setattr(brain,"_ask_gemini",lambda s,q:None)
     monkeypatch.setattr(brain,"_groq_helper",lambda:None)
     monkeypatch.setattr(brain,"_openrouter_helper",lambda:None)
     monkeypatch.setattr(brain,"local_brain_enabled",lambda:False)
-    out=brain.answer("Maya",[],"who won cricket today",demo=True,reply_language="en-US")
+    out=brain.answer("Maya",[],"latest cricket update today",demo=True,reply_language="en-US")
     assert "India won" in out and "could not" not in out
 
 def test_stream_and_fast_bubble():
