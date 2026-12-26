@@ -11,9 +11,9 @@ from app.main import _sniff_upload, _extract_upload_text
 
 
 def test_shell_114():
-    assert "SHELL_VERSION = 115" in MAIN
-    assert "SHELL_VERSION = 115" in JS
-    assert "twinvisit-shell-v115" in (ROOT / "static/sw.js").read_text()
+    assert "SHELL_VERSION = 116" in MAIN
+    assert "SHELL_VERSION = 116" in JS
+    assert "twinvisit-shell-v116" in (ROOT / "static/sw.js").read_text()
 
 
 def test_image_detector_broad():
@@ -48,5 +48,5 @@ def test_upload_ui_and_endpoint():
     assert 'id="demo-upload"' in HTML and 'id="demo-file"' in HTML
     assert "demoSendUpload" in JS and "upload-preview" in JS
     assert '"/api/demo/upload"' in MAIN
-    assert "_UPLOAD_MAX = 8 * 1024 * 1024" in MAIN
+    assert "_UPLOAD_MAX = 25 * 1024 * 1024" in MAIN
     assert "describe_image" in (ROOT / "app/brain.py").read_text()

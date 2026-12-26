@@ -4940,11 +4940,37 @@ function demoSend(textOverride, spokenOverride, opts) {
    typed question rides along, answer in her bubble. */
 let demoUploadFile = null;
 $("demo-upload").addEventListener("click", () => $("demo-file").click());
-$("demo-file").addEventListener("change", () => {
-  const f = $("demo-file").files && $("demo-file").files[0];
-  if (!f) return;
-  if (f.size > 8 * 1024 * 1024) {
-    demoBubble("That file is too big — 8MB max.", false);
+async function compressDemoImage(file) {
+  // iPhone photos are often 3-12MB (and HEIC): shrink to a
+  // 1600px JPEG on-device so upload is fast and never hits
+  // the server limit. Any failure falls back to the original.
+  if (!file.type.startsWith("image/") || file.size <= 1500 * 1024) return file;
+  try {
+    let bmp;
+    if (window.createImageBitmap) bmp = await createImageBitmap(file);
+    else {
+      const url = URL.createObjectURL(file);
+      bmp = await new Promise((res, rej) => { const i = new Image();
+        i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    }
+    const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bmp.width * scale));
+    canvas.height = Math.max(1, Math.round(bmp.height * scale));
+    canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    if (bmp.close) bmp.close();
+    const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.82));
+    if (!blob || blob.size >= file.size) return file;
+    return new File([blob], file.name.replace(/\.[^.]+$/, "") + ".jpg",
+                    { type: "image/jpeg" });
+  } catch (e) { return file; }
+}
+$("demo-file").addEventListener("change", async () => {
+  const picked = $("demo-file").files && $("demo-file").files[0];
+  if (!picked) return;
+  const f = await compressDemoImage(picked);
+  if (f.size > 25 * 1024 * 1024) {
+    demoBubble("That file is too big for Maya — try a smaller photo or file (25MB max).", false);
     $("demo-file").value = ""; return;
   }
   demoUploadFile = f;
@@ -4979,7 +5005,9 @@ async function demoSendUpload(question) {
     fd.append("language", picked);
     const res = await fetch("/api/demo/upload", { method: "POST", body: fd });
     const out = await res.json().catch(() => ({}));
-    answer = out.answer || out.detail || null;
+    answer = out.answer || (res.status === 413
+      ? "That photo was too big for Maya — try a smaller one."
+      : out.detail) || null;
   } catch (e) { /* fallback below */ }
   const finalAnswer = answer || "I couldn't read that file — try again.";
   showMayaReply(finalAnswer, thinkingLi);
@@ -6670,7 +6698,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 115;
+const SHELL_VERSION = 116;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

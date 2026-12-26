@@ -515,7 +515,7 @@ def test_chunked_oversized_body_gets_clean_413(client):
     res = client.post("/api/auth/login", content=chunks(),
                       headers={"Content-Type": "application/json"})
     assert res.status_code == 413
-    assert res.json()["detail"] == "Request body too large"
+    assert "too big for Maya" in res.json()["detail"]
 
 
 # ----- 12. consistency fixes -----

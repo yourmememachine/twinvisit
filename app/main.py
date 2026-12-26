@@ -439,6 +439,7 @@ _JSON_BODY_LIMIT = 64 * 1024
 _SAMPLE_BODY_LIMIT = 6 * 1024 * 1024
 _TRANSCRIBE_BODY_LIMIT = 9 * 1024 * 1024  # mic question + multipart overhead
 _VIDEO_BODY_LIMIT = 42 * 1024 * 1024  # 30s recording + multipart overhead
+_UPLOAD_BODY_LIMIT = 26 * 1024 * 1024  # Maya file/photo + multipart overhead (v116)
 
 
 # The one security-header list every response carries. It lives
@@ -523,6 +524,8 @@ class _RequestSizeLimitMiddleware:
             limit = _SAMPLE_BODY_LIMIT
         elif scope["method"] == "POST" and scope["path"] == "/api/transcribe":
             limit = _TRANSCRIBE_BODY_LIMIT
+        elif scope["method"] == "POST" and scope["path"] == "/api/demo/upload":
+            limit = _UPLOAD_BODY_LIMIT
         else:
             limit = _JSON_BODY_LIMIT
         # Header names are case-insensitive by spec, and not
@@ -603,7 +606,7 @@ class _RequestSizeLimitMiddleware:
 
     @staticmethod
     async def _too_large(send, path: str = ""):
-        body = b'{"detail":"Request body too large"}'
+        body = b'{"detail":"That file is too big for Maya \u2014 try a smaller photo or file (25MB max)."}'
         # The same security headers every other response carries
         # (see _SECURITY_HEADERS): a 413 is still an answer from
         # this origin, and it is exactly the answer an attacker
@@ -3343,7 +3346,7 @@ def ensure_face_bank(video, folder, windows=None, force=False) -> bool:
     return True
 
 
-SHELL_VERSION = 115
+SHELL_VERSION = 116
 
 
 @app.get("/api/build")
@@ -3657,7 +3660,7 @@ def demo_image(request: Request, prompt: str = Query(default="", max_length=300)
                              "Cache-Control": "private, max-age=3600"})
 
 
-_UPLOAD_MAX = 8 * 1024 * 1024
+_UPLOAD_MAX = 25 * 1024 * 1024
 def _sniff_upload(raw: bytes, name: str) -> str | None:
     """Magic-byte type for an upload (v114); extension alone
     never trusted. Returns a kind or None."""
@@ -3701,13 +3704,13 @@ async def demo_upload(request: Request, file: UploadFile = File(...),
                       question: str = Form(default=""),
                       language: str = Form(default="en-US")):
     """Maya reads an uploaded image/document (v114). The file is
-    used for this one answer and never stored. 8MB cap, magic
+    used for this one answer and never stored. 25MB cap, magic
     sniffing, rate limited."""
     _rate("demo_upload_ip", _client_key(request), 30, 3600)
     raw = await file.read(_UPLOAD_MAX + 1)
     if len(raw) > _UPLOAD_MAX:
         raise HTTPException(status_code=413,
-                            detail="That file is too big — 8MB max")
+                            detail="That file is too big for Maya — try a smaller photo or file (25MB max).")
     if not raw:
         raise HTTPException(status_code=400, detail="That file is empty")
     kind = _sniff_upload(raw, file.filename or "")
