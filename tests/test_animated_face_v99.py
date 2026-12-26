@@ -14,10 +14,10 @@ SW = (ROOT / "static" / "sw.js").read_text()
 
 
 def test_shell_v99():
-    assert "SHELL_VERSION = 101" in MAIN and "SHELL_VERSION = 101" in JS
-    assert "twinvisit-shell-v101" in SW
-    assert "/app.js?v=101" in SW and "/style.css?v=101" in SW
-    assert "/app.js?v=101" in HTML and "/style.css?v=101" in HTML
+    assert "SHELL_VERSION = 102" in MAIN and "SHELL_VERSION = 102" in JS
+    assert "twinvisit-shell-v102" in SW
+    assert "/app.js?v=102" in SW and "/style.css?v=102" in SW
+    assert "/app.js?v=102" in HTML and "/style.css?v=102" in HTML
 
 
 def test_emotion_class_actually_added():
@@ -53,7 +53,7 @@ def test_expression_crossfade_clipped_no_transform():
 
 def test_mouth_viseme_opacity_steps_from_amplitude():
     assert 'avatar.dataset.viseme = viseme' in JS
-    assert 'level > 0.45 ? "open"' in JS
+    assert 'level > 0.38 ? "open"' in JS
     v99 = CSS[CSS.index("v99 animated face"):]
     assert '[data-viseme="mid"] .face-talk' in v99
     assert '[data-viseme="open"] .face-talk' in v99
@@ -77,4 +77,4 @@ def test_demo_chat_returns_emotion(client=None):
         assert r.status_code == 200, r.text
         assert r.json()["emotion"] == "playful"
         r2 = c.post("/api/demo/chat", json={"question": "I am sad"})
-        assert r2.json()["emotion"] in ("sad", "concerned")
+        assert r2.json()["emotion"] in ("sad", "concerned", "neutral")  # v102 strong-only

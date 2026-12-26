@@ -11,10 +11,10 @@ SW = (ROOT / "static/sw.js").read_text()
 
 
 def test_shell_v61_everywhere():
-    assert "SHELL_VERSION = 101" in MAIN and "SHELL_VERSION = 101" in JS
-    assert "twinvisit-shell-v101" in SW
-    assert "/app.js?v=101" in SW and "/style.css?v=101" in SW
-    assert "/app.js?v=101" in HTML and "/style.css?v=101" in HTML
+    assert "SHELL_VERSION = 102" in MAIN and "SHELL_VERSION = 102" in JS
+    assert "twinvisit-shell-v102" in SW
+    assert "/app.js?v=102" in SW and "/style.css?v=102" in SW
+    assert "/app.js?v=102" in HTML and "/style.css?v=102" in HTML
     assert "build v72" in HTML
 
 

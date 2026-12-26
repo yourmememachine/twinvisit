@@ -2524,11 +2524,26 @@ const EMO_WORDS = [
   ["surprised", "wow really surprising surprise shocked unbelievable incredible"],
   ["thoughtful", "why how think meaning life future remember wonder question explain understand"],
 ];
+/* Expressions only on STRONG emotion (v102): one unmistakable
+   word, or two distinct weaker hits. Ordinary chat ("great",
+   "how", "thanks", "help") stays neutral — no face flicker. */
+const EMO_STRONG = {
+  angry: "angry furious rage outrage disgusting scam cheating",
+  sad: "sad crying tears grief funeral lonely died death",
+  concerned: "unfortunately worried anxiety scared afraid",
+  playful: "haha hilarious joke laugh funny",
+  happy: "happy wonderful fantastic congratulations yay joyful excited",
+  warm: "welcome home",
+  surprised: "wow shocked unbelievable surprising surprise",
+  thoughtful: "",
+};
 function emotionFor(text) {
   const t = " " + (text || "").toLowerCase().replace(/[^a-z ]+/g, " ") + " ";
   for (const [emo, words] of EMO_WORDS) {
-    /* Whole words/phrases only: "still" must not read as "ill". */
-    if (words.split(" ").some((w) => t.includes(" " + w + " "))) return emo;
+    const hits = words.split(" ").filter((w) => t.includes(" " + w + " "));
+    if (!hits.length) continue;
+    const strong = (EMO_STRONG[emo] || "").split(" ");
+    if (hits.some((w) => strong.includes(w)) || hits.length >= 2) return emo;
   }
   return "neutral";
 }
@@ -3014,45 +3029,47 @@ async function startElementMouth(bytes, audio) {
   const run = ++mouthRun;
   const avatar = mouthTarget();
   const video = $("chat-clone-video");
-  let levels = null;
-  try {
-    const Offline = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-    const buf = await new Offline(1, 1, 44100).decodeAudioData(bytes.slice(0));
-    const data = buf.getChannelData(0), step = Math.floor(buf.sampleRate * 0.04);
-    levels = [];
-    for (let i = 0; i < data.length; i += step) {
-      let sum = 0;
-      const end = Math.min(i + step, data.length);
-      for (let j = i; j < end; j++) sum += data[j] * data[j];
-      levels.push(Math.sqrt(sum / (end - i)));
-    }
-  } catch (e) { levels = null; }
-  if (run !== mouthRun) return;
-  const peak = levels ? Math.max(0.02, ...levels) : 0;
-  let open = false, changedAt = 0;
+  let levels = null, peak = 0, smooth = 0, open = false, changedAt = 0;
+  /* Start moving NOW from the playing clock; swap in the real
+     decoded amplitude when ready. Playback itself is never routed
+     through WebAudio (iOS-safe): we decode a COPY only. */
   const tick = () => {
     if (run !== mouthRun) return;
-    const t = audio.currentTime;
-    const level = levels ? (levels[Math.floor(t / 0.04)] || 0) / peak
-      : (Math.floor(t / 0.16) % 2 ? 0 : 1); // decode failed: steady rhythm
-    // the clone portrait renderer reads this variable
-    document.documentElement.style.setProperty("--mouth-level", audio.paused ? "0" : level.toFixed(3));
-    const want = !audio.paused && level > (open ? 0.12 : 0.22);
+    const t = audio.currentTime || 0;
+    const raw = audio.paused || audio.ended ? 0
+      : levels ? (levels[Math.floor(t / 0.03)] || 0) / peak
+      : (Math.floor(t / 0.14) % 2 ? 0.25 : 0.9); // pre-decode rhythm
+    smooth = raw > smooth ? raw : smooth * 0.55 + raw * 0.45; // fast attack, soft release
+    const level = Math.min(1, smooth);
+    document.documentElement.style.setProperty("--mouth-level", level.toFixed(3));
     if (avatar) {
-      const viseme = audio.paused || level <= 0.16 ? "closed"
-        : level > 0.45 ? "open" : "mid";
+      avatar.style.setProperty("--mouth-level", level.toFixed(3));
+      const viseme = level <= 0.10 ? "closed" : level > 0.38 ? "open" : "mid";
       if (avatar.dataset.viseme !== viseme) avatar.dataset.viseme = viseme;
     }
+    const want = level > (open ? 0.10 : 0.18);
     const now = performance.now();
-    if (want !== open && now - changedAt >= 90) { // no flicker
-      open = want;
-      changedAt = now;
+    if (want !== open && now - changedAt >= 70) {
+      open = want; changedAt = now;
       if (avatar) avatar.classList.toggle("mouth-pulse", open);
       if (video) video.classList.toggle("mouth-open", open);
     }
     amplitudeRaf = requestAnimationFrame(tick);
   };
   tick();
+  try {
+    const Offline = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    const buf = await new Offline(1, 1, 44100).decodeAudioData(bytes.slice(0));
+    const data = buf.getChannelData(0), step = Math.max(1, Math.floor(buf.sampleRate * 0.03));
+    const lv = [];
+    for (let i = 0; i < data.length; i += step) {
+      let sum = 0; const end = Math.min(i + step, data.length);
+      for (let j = i; j < end; j++) sum += data[j] * data[j];
+      lv.push(Math.sqrt(sum / (end - i)));
+    }
+    if (run !== mouthRun) return;
+    levels = lv; peak = Math.max(0.02, ...lv);
+  } catch (e) { /* rhythm fallback keeps lips moving */ }
 }
 function stopAmplitudeMouth() {
   mouthRun += 1;
@@ -3062,7 +3079,8 @@ function stopAmplitudeMouth() {
   for (const id of ["chat-clone-video", "chat-avatar", "demo-avatar"]) {
     const el = $(id);
     if (el) { el.classList.remove("mouth-open", "mouth-pulse");
-              delete el.dataset.viseme; }
+              el.style.setProperty("--mouth-level", "0");
+              el.dataset.viseme = "closed"; } // idle = lips closed
   }
 }
 
@@ -6410,7 +6428,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 101;
+const SHELL_VERSION = 102;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

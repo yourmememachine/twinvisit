@@ -1594,3 +1594,29 @@ body.clone-fullscreen #chat-diag { bottom: calc(288px + var(--safe-bottom, 0px))
 .talk-stage.emo-sad .talk-avatar {
   animation: none !important; transform: none !important;
 }
+
+/* ===== v102 lips: real-amplitude viseme, idle closed.
+   Talk frame masked to the mouth, ABOVE expression layers,
+   opacity from --mouth-level set on the avatar each frame.
+   No sway/bob/talk-layer timer animation (dancing). ===== */
+#demo-avatar .face-talk, #chat-avatar .face-talk {
+  z-index: 3; animation: none !important;
+  -webkit-mask-image: radial-gradient(ellipse 26% 13% at 50% 63%, #000 55%, transparent 78%);
+  mask-image: radial-gradient(ellipse 26% 13% at 50% 63%, #000 55%, transparent 78%);
+  opacity: calc(var(--mouth-level, 0) * 1.15) !important;
+  transform: none !important;
+}
+#demo-avatar[data-viseme="closed"] .face-talk,
+#chat-avatar[data-viseme="closed"] .face-talk { opacity: 0 !important; }
+#demo-avatar[data-viseme="mid"] .face-talk,
+#chat-avatar[data-viseme="mid"] .face-talk { opacity: .75 !important; }
+#demo-avatar[data-viseme="open"] .face-talk,
+#chat-avatar[data-viseme="open"] .face-talk { opacity: 1 !important; }
+#demo-avatar .face-blink, #chat-avatar .face-blink { z-index: 4; }
+body.demo-fullscreen #demo-stage.speaking #demo-avatar,
+.talk-stage.speaking .talk-avatar, .talk-avatar.speaking {
+  animation: none !important; transform: none !important;
+}
+.talk-stage.speaking .face-talk, .talk-avatar.speaking .face-talk {
+  animation: none !important;
+}

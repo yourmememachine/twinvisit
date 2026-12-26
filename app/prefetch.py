@@ -22,10 +22,28 @@ EMO_WORDS = (
 )
 
 
+EMO_STRONG = {
+    "angry": "angry furious rage outrage disgusting scam cheating",
+    "sad": "sad crying tears grief funeral lonely died death",
+    "concerned": "unfortunately worried anxiety scared afraid",
+    "playful": "haha hilarious joke laugh funny",
+    "happy": "happy wonderful fantastic congratulations yay joyful excited",
+    "warm": "welcome home",
+    "surprised": "wow shocked unbelievable surprising surprise",
+    "thoughtful": "",
+}
+
+
 def emotion_for(text: str) -> str:
+    """Strong emotion only (v102 mirror of emotionFor): one strong
+    word or two distinct weaker hits, else neutral."""
     t = " " + re.sub(r"[^a-z ]+", " ", (text or "").lower()) + " "
     for emotion, words in EMO_WORDS:
-        if any(f" {w} " in t for w in words.split()):
+        hits = [w for w in words.split() if f" {w} " in t]
+        if not hits:
+            continue
+        strong = EMO_STRONG.get(emotion, "").split()
+        if any(w in strong for w in hits) or len(hits) >= 2:
             return emotion
     return "neutral"
 
