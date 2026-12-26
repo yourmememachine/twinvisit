@@ -60,25 +60,38 @@ def _join_digits(heard: list, want: list) -> list:
     return out
 
 
+THRESHOLD = 0.6
+
+
 def match(phrase: str, transcript: str) -> tuple:
-    """(matched, score). Needs every number and 3 of 4 words, in order."""
+    """(matched, score). The number must be heard exactly; the words
+    around it may be misheard ("weights" for "waits"). Text before or
+    after the phrase does not matter. See docs/consent-measurement.md."""
     want = _tokens(phrase)
     heard = _join_digits(_tokens(transcript), want)
-    pos, hits, numbers_ok = 0, 0, True
-    for token in want:
-        found = None
-        for j in range(pos, len(heard)):
-            if heard[j] == token or (
-                    not token.isdigit()
-                    and difflib.SequenceMatcher(None, token, heard[j]).ratio() >= 0.75):
-                found = j
-                break
-        if found is None:
-            numbers_ok = numbers_ok and not token.isdigit()
-        else:
-            hits, pos = hits + 1, found + 1
-    score = hits / len(want) if want else 0.0
-    return (bool(want) and numbers_ok and score >= 0.8), round(score, 2)
+    spots = [i for i, t in enumerate(want) if t.isdigit()]
+    if not spots:  # not a generated phrase: every word, in order
+        it = iter(heard)
+        ok = bool(want) and all(w in it for w in want)
+        return ok, 1.0 if ok else 0.0
+    n, best = spots[0], 0.0
+    for k, token in enumerate(heard):
+        if token != want[n]:
+            continue
+        total = 0.0
+        for words, window in ((want[:n], heard[max(0, k - 4):k]),
+                              (want[n + 1:], heard[k + 1:k + 5])):
+            pos = 0
+            for word in words:
+                found = [(difflib.SequenceMatcher(None, word, "".join(window[i:j])).ratio(), j)
+                         for i in range(pos, len(window))
+                         for j in (i + 1, i + 2) if j <= len(window)]
+                ratio, end = max(found, default=(0.0, pos))
+                total += ratio
+                if ratio >= 0.5:
+                    pos = end
+        best = max(best, total / max(1, len(want) - 1))
+    return best >= THRESHOLD, round(best, 2)
 
 
 def check(audio: bytes, phrase: str) -> tuple:

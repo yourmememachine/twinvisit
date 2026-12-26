@@ -1395,7 +1395,6 @@ body.demo-fullscreen #demo-talk.continuous-on, body.clone-fullscreen #chat-talk.
   background: #C84B3C; border-color: #C84B3C; color: #fff;
 }
 
-#demo-status.reading-reply { max-height: 30vh; overflow-y: auto; white-space: pre-wrap; }
 /* "Ask my clone" shares the caption style: never clip the answer. */
 #ask-answer { height: auto; max-height: none; overflow: visible; }
 .demo-topbar select { max-width: 120px; }

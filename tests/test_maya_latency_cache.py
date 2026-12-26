@@ -16,10 +16,10 @@ WORKER = (ROOT / "app" / "clone_worker.py").read_text()
 
 
 def test_shell_v60_everywhere():
-    assert "twinvisit-shell-v71" in SW
-    assert "/app.js?v=71" in SW and "/style.css?v=71" in SW
-    assert "SHELL_VERSION = 71" in JS
-    assert "SHELL_VERSION = 71" in MAIN
+    assert "twinvisit-shell-v72" in SW
+    assert "/app.js?v=72" in SW and "/style.css?v=72" in SW
+    assert "SHELL_VERSION = 72" in JS
+    assert "SHELL_VERSION = 72" in MAIN
 
 
 def test_no_stale_shell_trap():
@@ -52,7 +52,7 @@ def test_resident_local_brain_and_demo_voice_warm():
     assert "warm_demo_voice" in VOICE
     # Demo female voices load at worker warmup, not first sentence.
     assert "for lang in DEMO_VOICES" in WORKER
-    assert '"en": "piper/en/en_US/amy/medium/en_US-amy-medium.onnx"' in WORKER
+    assert '"en": "piper/en/en_US/hfc_female/medium/en_US-hfc_female-medium.onnx"' in WORKER
     # First-sentence voice starts server-side with the answer.
     assert "request_demo_voice" in MAIN.split("/api/demo/chat")[1][:9000]
 

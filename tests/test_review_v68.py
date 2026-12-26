@@ -164,4 +164,4 @@ def test_maya_voice_language_gate():
 
 
 def test_shell_v68_pinned():
-    assert main.SHELL_VERSION == 70
+    assert main.SHELL_VERSION == 72

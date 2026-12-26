@@ -98,8 +98,11 @@ def test_append_event_no_retry_inside_transaction(monkeypatch):
 
 
 def test_verify_safe_word_rollbacks_pinned():
-    body = MAIN[MAIN.index("def verify_safe_word"):]
-    body = body[:body.index("\n# ---------- code-switching")]
+    import ast
+    source = (Path(__file__).resolve().parents[1] / "app/routes_safeword.py").read_text()
+    node = next(n for n in ast.walk(ast.parse(source))
+                if isinstance(n, ast.FunctionDef) and n.name == "verify_safe_word")
+    body = ast.get_source_segment(source, node)
     assert body.count("except BaseException:") == 2
     assert body.count("conn.rollback()") == 2
     assert body.count('conn.execute("BEGIN IMMEDIATE")') == 2

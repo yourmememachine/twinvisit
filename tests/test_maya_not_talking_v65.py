@@ -3,9 +3,9 @@ ROOT=Path(__file__).resolve().parent.parent
 JS=(ROOT/"static/app.js").read_text(); SW=(ROOT/"static/sw.js").read_text()
 MAIN=(ROOT/"app/main.py").read_text(); HTML=(ROOT/"static/index.html").read_text()
 def test_shell_v65():
-    assert "SHELL_VERSION = 71" in MAIN and "SHELL_VERSION = 71" in JS
-    assert "twinvisit-shell-v71" in SW and "/app.js?v=71" in SW and "/app.js?v=71" in HTML
-    assert "build v71" in HTML
+    assert "SHELL_VERSION = 72" in MAIN and "SHELL_VERSION = 72" in JS
+    assert "twinvisit-shell-v72" in SW and "/app.js?v=72" in SW and "/app.js?v=72" in HTML
+    assert "build v72" in HTML
 def test_listen_never_strips_unlocked_src():
     # v64 root: listenOnce removeAttribute("src") re-locked iOS element
     assert 'unlockedAudio.removeAttribute("src")' not in JS

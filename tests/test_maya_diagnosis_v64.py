@@ -4,9 +4,9 @@ ROOT=Path(__file__).resolve().parent.parent
 JS=(ROOT/"static/app.js").read_text(); SW=(ROOT/"static/sw.js").read_text()
 MAIN=(ROOT/"app/main.py").read_text(); HTML=(ROOT/"static/index.html").read_text()
 def test_shell_v64():
-    assert "SHELL_VERSION = 71" in MAIN and "SHELL_VERSION = 71" in JS
-    assert "twinvisit-shell-v71" in SW and "/app.js?v=71" in SW and "/app.js?v=71" in HTML
-    assert "build v71" in HTML
+    assert "SHELL_VERSION = 72" in MAIN and "SHELL_VERSION = 72" in JS
+    assert "twinvisit-shell-v72" in SW and "/app.js?v=72" in SW and "/app.js?v=72" in HTML
+    assert "build v72" in HTML
 def test_strict_language_rule():
     for lang in ("te-IN","hi-IN","es-ES"):
         r=brain._strict_language_rule(lang)

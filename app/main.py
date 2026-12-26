@@ -3333,7 +3333,7 @@ def ensure_face_bank(video, folder, windows=None, force=False) -> bool:
     return True
 
 
-SHELL_VERSION = 71
+SHELL_VERSION = 72
 
 
 @app.get("/api/build")
@@ -5003,39 +5003,6 @@ class CapsuleBody(BaseModel):
         return v
 
 
-class CapsulePatch(BaseModel):
-    recipient_id: int | None = Field(default=None)
-    kind: str | None = Field(default=None, max_length=20)
-    text: str | None = Field(default=None, min_length=1, max_length=1000)
-    language: str | None = Field(default=None, max_length=20)
-    deliver_at: str | None = Field(default=None, max_length=40)
-    tz_offset_minutes: int | None = Field(default=None, ge=-840, le=840)
-    tz_name: str | None = Field(default=None, max_length=64)
-
-    @field_validator("tz_name")
-    @classmethod
-    def _clean_tz(cls, v):
-        return _clean_tz_name(v)
-
-    @field_validator("text")
-    @classmethod
-    def _clean_long(cls, v):
-        return _require_non_blank(_clean_text(v, strip=True, multiline=True)) if v is not None else v
-
-    @field_validator("deliver_at")
-    @classmethod
-    def _clean(cls, v):
-        return _require_non_blank(_clean_text(v, strip=True)) if v is not None else v
-
-    @field_validator("language")
-    @classmethod
-    def _clean_language(cls, v):
-        if v is None:
-            return v
-        v = _clean_text(v, strip=True)
-        if not languages.is_allowed(v):
-            raise ValueError("Unsupported language")
-        return v
 
 
 def _capsule_recipient_check(owner: dict, recipient_id):
@@ -5127,222 +5094,10 @@ def _own_capsule(capsule_id: int, user: dict) -> dict:
     return dict(row)
 
 
-@app.patch("/api/capsules/{capsule_id}")
-def patch_capsule(capsule_id: int, body: CapsulePatch, user: dict = Depends(auth.current_user)):
-    _own_capsule(capsule_id, user)
-    # The delivered and due checks run HERE, on the connection
-    # that writes the update — not on short-lived connections
-    # that close before the write opens. A delivery landing (or
-    # the delivery moment passing) between a check on one
-    # connection and an update on another would let a letter
-    # that is already out the door be edited; what the write
-    # acts on is what the write just saw (the same discipline
-    # the room writes follow). The update computation below
-    # reads this same fresh row, so a timezone-only change is
-    # derived from the stored instant as it stands now, not as
-    # it stood when the request began.
-    conn = db.connect()
-    try:
-        # BEGIN IMMEDIATE: the write lock is taken before the
-        # checks read, not upgraded to at the update. Under the
-        # deferred opening the module defaults to, the delivered
-        # and due reads above ran outside any transaction, and a
-        # delivery landing between them and the update was edited
-        # after it had already gone out. Holding the lock from
-        # the first read makes check and update one serial step:
-        # a delivery now either lands first (and the checks see
-        # it) or waits for this patch to finish.
-        conn.execute("BEGIN IMMEDIATE")
-        fresh = conn.execute("SELECT * FROM capsules WHERE id = ?", (capsule_id,)).fetchone()
-        if fresh is None:
-            # Gone since the ownership check above — the capsule
-            # was deleted in between. The same 404 a missing
-            # capsule gets (see patch_clone's identical guard).
-            raise HTTPException(status_code=404, detail="Capsule not found")
-        capsule = dict(fresh)
-        delivered = conn.execute(
-            "SELECT 1 FROM capsule_deliveries WHERE capsule_id = ?", (capsule_id,)
-        ).fetchone()
-        if delivered is not None:
-            raise HTTPException(status_code=409, detail="That capsule has already been delivered and can no longer be changed")
-        if capsule["deliver_at_utc"] <= _fmt_utc(datetime.now(timezone.utc)):
-            # Its moment has arrived, opened or not: the letter is
-            # effectively sent, and editing a sent letter would
-            # rewrite what the recipient is about to read.
-            raise HTTPException(status_code=409, detail="That capsule's delivery time has passed and it can no longer be changed")
-        updates = {k: v for k, v in body.model_dump().items() if v is not None}
-        if "recipient_id" in body.model_fields_set:
-            _capsule_recipient_check(user, body.recipient_id)
-            updates["recipient_id"] = body.recipient_id
-        if "tz_name" in body.model_fields_set:
-            # An explicit null CLEARS the zone: the capsule falls
-            # back to its fixed offset for any later re-parse. An
-            # absent field leaves the stored zone alone.
-            # model_fields_set is what tells the two apart —
-            # model_dump() shows null for both.
-            updates["tz_name"] = body.tz_name
-        if not updates:
-            raise HTTPException(status_code=422, detail="Nothing to update")
-        if "kind" in updates and updates["kind"] not in CAPSULE_KINDS:
-            raise HTTPException(status_code=422, detail="Unknown capsule kind")
-        if "deliver_at" in updates or "tz_offset_minutes" in updates or "tz_name" in updates:
-            offset = updates.get("tz_offset_minutes", capsule["tz_offset_minutes"])
-            zone = updates.get("tz_name", capsule.get("tz_name"))
-            raw = updates.get("deliver_at")
-            fold = 0
-            if raw is None:
-                # A timezone-only change: the moment the owner picked
-                # is a wall-clock time ("9:00 on her birthday"), so the
-                # stored UTC instant must move with the zone instead of
-                # staying pinned to the old zone's reading of it. Read
-                # the wall time back out of the stored instant in the
-                # OLD zone (or the old fixed offset), then let the
-                # parse below read it in the new one — the same code
-                # path a fresh deliver_at takes, gap rule included.
-                stored = datetime.strptime(
-                    capsule["deliver_at_utc"], "%Y-%m-%d %H:%M:%S"
-                ).replace(tzinfo=timezone.utc)
-                old_zone = capsule.get("tz_name")
-                if old_zone:
-                    wall = stored.astimezone(ZoneInfo(old_zone))
-                else:
-                    wall = stored.astimezone(
-                        timezone(timedelta(minutes=capsule["tz_offset_minutes"]))
-                    )
-                raw = wall.strftime("%Y-%m-%dT%H:%M:%S")
-                # The wall time alone does not say WHICH
-                # occurrence of a repeated hour the stored
-                # instant sat in; the fold does. Carry it into
-                # the re-parse, or a second-occurrence capsule
-                # slides an hour earlier on a zone-only change.
-                fold = wall.fold
-            when = _parse_deliver_at(raw, offset, zone, fold=fold)
-            if when <= datetime.now(timezone.utc):
-                raise HTTPException(status_code=422, detail="Delivery time must be in the future")
-            updates["deliver_at_utc"] = _fmt_utc(when)
-            updates.pop("deliver_at", None)
-        if "text" in updates:
-            updates["text"] = updates["text"].strip()
-        cols = ", ".join(f"{k} = ?" for k in updates)
-        conn.execute(f"UPDATE capsules SET {cols} WHERE id = ?", (*updates.values(), capsule_id))
-        conn.commit()
-        row = conn.execute("SELECT * FROM capsules WHERE id = ?", (capsule_id,)).fetchone()
-        if row is None:
-            # Deleted between the commit and this re-read: there
-            # is nothing to answer with but the same 404 a
-            # missing capsule gets (see patch_clone).
-            raise HTTPException(status_code=404, detail="Capsule not found")
-    finally:
-        conn.close()
-    return _capsule_dict(row)
 
 
-@app.delete("/api/capsules/{capsule_id}")
-def delete_capsule(capsule_id: int, user: dict = Depends(auth.current_user)):
-    capsule = _own_capsule(capsule_id, user)
-    conn = db.connect()
-    try:
-        # BEGIN IMMEDIATE: the delivered check and the delete
-        # are one serial step. On the deferred opening the
-        # module defaults to, the check read held no lock, and
-        # an inbox fetch recording the first delivery in the
-        # gap between the check and the delete was removed
-        # along with the capsule — a letter already out the
-        # door, called back. Holding the lock from the check
-        # makes the delivery either land first (and the check
-        # sees it) or wait for the delete to finish.
-        conn.execute("BEGIN IMMEDIATE")
-        delivered = conn.execute(
-            "SELECT 1 FROM capsule_deliveries WHERE capsule_id = ?", (capsule_id,)
-        ).fetchone()
-        if delivered is not None:
-            # Once even one recipient has received it, the letter
-            # is out in the world and cannot be called back.
-            raise HTTPException(status_code=409, detail="That capsule has already been delivered and can no longer be deleted")
-        # Before any delivery the owner can always retract —
-        # even after the delivery time has passed, as long as
-        # nobody has actually received it (delivery is recorded
-        # per recipient when the inbox is fetched). An unopened
-        # due capsule is still the owner's to take back.
-        conn.execute("DELETE FROM capsule_deliveries WHERE capsule_id = ?", (capsule_id,))
-        conn.execute("DELETE FROM capsules WHERE id = ?", (capsule_id,))
-        conn.commit()
-    finally:
-        conn.close()
-    return {"ok": True}
 
 
-@app.get("/api/capsules/inbox")
-def capsule_inbox(
-    limit: int = Query(100, ge=1, le=500),
-    offset: int = Query(0, ge=0),
-    user: dict = Depends(auth.current_user),
-):
-    """The recipient's view: capsules whose time has arrived,
-    addressed to them directly or to a circle they belong to.
-    Fetching marks them delivered — for this recipient only.
-    A capsule is never visible here before its time.
-
-    Delivery re-checks the circle at the moment of delivery, for
-    BOTH addressing shapes: a capsule written while two people
-    were connected is not delivered after either of them removes
-    the connection. Removal is immediate, and a future-dated
-    letter does not outlive the relationship it was written in."""
-    now = _fmt_utc(datetime.now(timezone.utc))
-    conn = db.connect()
-    try:
-        # BEGIN IMMEDIATE: the read and the delivery recording
-        # are one serial step. On the deferred opening the
-        # read held no lock, so a capsule deleted in the gap
-        # reached the delivery insert as a foreign-key failure
-        # (INSERT OR IGNORE does not suppress those) and the
-        # whole fetch answered as a conflict. Under the write
-        # lock the deletion either committed before the read —
-        # and the capsule simply is not listed — or waits
-        # until the delivery is recorded, which is exactly the
-        # order delete_capsule's own lock assumes. A capsule
-        # is therefore only ever reported delivered with its
-        # delivery row standing.
-        conn.execute("BEGIN IMMEDIATE")
-        # The two addressing shapes are gated separately, so the
-        # circle-wide branch never scans platform-wide: directly
-        # addressed capsules still prove the accepted connection
-        # with an EXISTS, while circle-wide capsules are first
-        # restricted to owners inside the CALLER's accepted
-        # circle (owner_id IN ...) — the same delivery rule, but
-        # the query only ever touches capsules from people the
-        # caller is actually connected to.
-        rows = conn.execute(
-            "SELECT c.*, u.email AS owner_email, u.display_name AS owner_name, "
-            "cl.name AS clone_name FROM capsules c "
-            "JOIN users u ON u.id = c.owner_id JOIN clones cl ON cl.id = c.clone_id "
-            "WHERE c.deliver_at_utc <= ? AND cl.status = 'active' AND ("
-            "  (c.recipient_id = ? AND EXISTS("
-            "    SELECT 1 FROM connections cn WHERE cn.status = 'accepted' AND "
-            "    ((cn.requester_id = c.owner_id AND cn.addressee_id = ?) OR "
-            "     (cn.requester_id = ? AND cn.addressee_id = c.owner_id))))"
-            "  OR (c.recipient_id IS NULL AND c.owner_id IN ("
-            "    SELECT requester_id FROM connections "
-            "    WHERE addressee_id = ? AND status = 'accepted' "
-            "    UNION SELECT addressee_id FROM connections "
-            "    WHERE requester_id = ? AND status = 'accepted')))"
-            " ORDER BY c.deliver_at_utc ASC LIMIT ? OFFSET ?",
-            (now, user["id"], user["id"], user["id"], user["id"], user["id"], limit, offset),
-        ).fetchall()
-        out = []
-        for row in rows:
-            conn.execute(
-                "INSERT OR IGNORE INTO capsule_deliveries (capsule_id, user_id) VALUES (?, ?)",
-                (row["id"], user["id"]),
-            )
-            item = _capsule_dict(row, delivered=True)
-            item["from"] = {"id": row["owner_id"], "email": row["owner_email"], "display_name": row["owner_name"]}
-            item["clone_name"] = row["clone_name"]
-            out.append(item)
-        conn.commit()
-    finally:
-        conn.close()
-    return {"capsules": out}
 
 
 # ---------- family vault & safe-word ----------
@@ -5574,42 +5329,10 @@ def check_conversation_pass(token: str, user_id: int, clone_id: int) -> bool:
         conn.close()
 
 
-class SafeWordSetBody(BaseModel):
-    # New safe-words are at least 8 characters: the word is the
-    # only check between a circle member and the clone, and a
-    # short word is a guessable one. The minimum applies at SET
-    # time only — a word stored under the old 4-character minimum
-    # keeps working until its owner chooses a new one.
-    safe_word: str = Field(min_length=8, max_length=80)
-    current_password: str = Field(max_length=128)
-
-    @field_validator("safe_word")
-    @classmethod
-    def _clean_word(cls, v):
-        return _require_non_blank(_clean_text(v, strip=True))
-
-    @field_validator("current_password")
-    @classmethod
-    def _clean_pw(cls, v):
-        return _clean_text(v)
 
 
-class SafeWordRemoveBody(BaseModel):
-    current_password: str = Field(max_length=128)
-
-    @field_validator("current_password")
-    @classmethod
-    def _clean_pw(cls, v):
-        return _clean_text(v)
 
 
-class SafeWordVerifyBody(BaseModel):
-    safe_word: str = Field(max_length=80)
-
-    @field_validator("safe_word")
-    @classmethod
-    def _clean_word(cls, v):
-        return _clean_text(v, strip=True)
 
 
 def _require_current_password(user: dict, password: str) -> None:
@@ -5640,91 +5363,8 @@ def _end_open_rooms_for_clone(conn, clone_id: int, ended_by: int) -> None:
         _make_summary(conn, fresh, ended_by)
 
 
-@app.put("/api/clones/{clone_id}/safe-word")
-def set_safe_word(clone_id: int, body: SafeWordSetBody, request: Request, user: dict = Depends(auth.current_user)):
-    _rate("safeword_set_user", str(user["id"]), 10, 3600)
-    _own_clone(clone_id, user)
-    _require_current_password(user, body.current_password)
-    conn = db.connect()
-    try:
-        # BEGIN IMMEDIATE: the rotation is one serial step. The
-        # steps below already share this connection and commit
-        # together, but on the deferred opening the module
-        # defaults to, the write lock arrived only with the
-        # first write — the guarantee should be the
-        # transaction's shape, not the accident of the hash
-        # update happening to be its first statement (the same
-        # opening the other multi-step writes use).
-        conn.execute("BEGIN IMMEDIATE")
-        conn.execute(
-            "UPDATE clones SET safe_word_hash = ? WHERE id = ?",
-            (auth.hash_password(body.safe_word.strip()), clone_id),
-        )
-        # Changing the word retires every pass it already earned,
-        # and ends every open room (see the helper): a guest
-        # inside a live room is evicted at rotation, not at the
-        # next join.
-        conn.execute("DELETE FROM conversation_passes WHERE clone_id = ?", (clone_id,))
-        _end_open_rooms_for_clone(conn, clone_id, user["id"])
-        conn.commit()
-        row = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
-    finally:
-        conn.close()
-    # The owner hears that the word changed: the safe-word is
-    # the family's key to this clone, and a silent change by
-    # anyone holding the account would otherwise be invisible.
-    # Best-effort — the change already happened either way.
-    mailer.send_notice(
-        user["email"],
-        f"Safe-word set for {row['name']}",
-        f"The family safe-word for your TwinVisit clone "
-        f"{row['name']} was just set or changed. Passes earned "
-        "under the old word were retired and any open rooms "
-        "were ended.\n\n"
-        "If this was not you, sign in and change the word "
-        "again — and reset your password if you do not "
-        "recognise this at all.\n",
-    )
-    return _clone_dict(row)
 
 
-@app.post("/api/clones/{clone_id}/safe-word/remove")
-def remove_safe_word(clone_id: int, body: SafeWordRemoveBody, user: dict = Depends(auth.current_user)):
-    _own_clone(clone_id, user)
-    _require_current_password(user, body.current_password)
-    conn = db.connect()
-    try:
-        # BEGIN IMMEDIATE: removing the word is the same
-        # rotation as setting it (see set_safe_word) — the hash
-        # clear, the pass retirement and the room endings are
-        # one serial step under the write lock.
-        conn.execute("BEGIN IMMEDIATE")
-        conn.execute("UPDATE clones SET safe_word_hash = NULL WHERE id = ?", (clone_id,))
-        conn.execute("DELETE FROM conversation_passes WHERE clone_id = ?", (clone_id,))
-        # Removing the word is a gate change too: rooms that were
-        # opened under it end, so nobody keeps a session the new
-        # (absent) word never vetted.
-        _end_open_rooms_for_clone(conn, clone_id, user["id"])
-        conn.commit()
-        row = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
-    finally:
-        conn.close()
-    # The owner hears that the word was removed, for the same
-    # reason as a change: the clone's family gate just changed
-    # shape, and silently. Best-effort.
-    mailer.send_notice(
-        user["email"],
-        f"Safe-word removed for {row['name']}",
-        f"The family safe-word for your TwinVisit clone "
-        f"{row['name']} was just removed. Passes earned under "
-        "it were retired and any open rooms were ended; your "
-        "circle can now talk to this clone without the word "
-        "until you set a new one.\n\n"
-        "If this was not you, sign in and set a new word — "
-        "and reset your password if you do not recognise "
-        "this at all.\n",
-    )
-    return _clone_dict(row)
 
 
 def _safeword_failure_count(conn, clone_id: int, user_id: int, now: float) -> int:
@@ -5758,200 +5398,6 @@ def _notify_safeword_cap(owner_email: str, clone_name: str, cap: int) -> None:
     )
 
 
-@app.post("/api/clones/{clone_id}/safe-word/verify")
-def verify_safe_word(clone_id: int, body: SafeWordVerifyBody, request: Request, user: dict = Depends(auth.current_user)):
-    """A circle member proves they know the family's word for this
-    clone. Success returns a conversation pass (see the pass
-    policy at the end of this docstring). Every failure — wrong
-    word, no word set is not a failure (see below) — gets the
-    same generic message.
-
-    Failed tries are counted per (clone, member) in the database
-    — 5 per 15 minutes — not in process memory: a counter that
-    resets when the server restarts would hand a fresh set of
-    guesses to whoever was mid-guess at every restart. When the
-    fifth failure lands, the clone's owner is emailed a notice
-    (once per trip of the cap; further tries are refused until
-    the window passes, so the count cannot climb past it). Each
-    try reserves its failure slot before the word is checked, so
-    a parallel burst cannot slip extra guesses past the cap in
-    the gap between counting and recording.
-
-    The word is judged against the hash as it stands when the
-    try is reserved — re-read under the write lock, not taken
-    from the snapshot the guards read — and judged once more at
-    the mint if the hash moved while the check itself ran: an
-    owner's rotation takes effect for a try already in flight,
-    not just for the next one.
-
-    Pass policy: the pass authorises JOINING a room. It does not
-    time-box the conversation itself — once a guest is in, the
-    call is bounded by the room, which either side can end at any
-    time. A pass that expires while its holder is already inside
-    a room does not cut the call off; it only means the NEXT join
-    needs a fresh proof of the word. A member holds at most ONE
-    live pass per clone: minting a new pass retires that member's
-    earlier passes for the clone, so passes cannot pile up — a
-    leaked or forgotten token stops working the moment the member
-    proves the word again."""
-    _rate("safeword_verify_ip", _client_key(request), 20, 900)
-    conn = db.connect()
-    try:
-        clone = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
-    finally:
-        conn.close()
-    if clone is None:
-        raise HTTPException(status_code=404, detail="Clone not found")
-    if clone["user_id"] != user["id"]:
-        _require_connection(clone["user_id"], user)
-        _require_active(dict(clone))
-    judged_hash = clone["safe_word_hash"]
-    required = bool(judged_hash)
-    failures = 0
-    owner = None
-    if required:
-        now = time.time()
-        cap = ratelimit.limit_for("safeword_verify", 5)
-        # The failure slot is RESERVED before the word is
-        # checked, in one conditional insert that lands only
-        # while the counted failures are below the cap. The
-        # earlier shape — count on one connection, check the
-        # word, then record the failure on another — let a
-        # parallel burst all read the same pre-insert count and
-        # every guess be checked before any failure landed, so
-        # the cap bounded nothing under concurrency (the same
-        # hole the password-confirm throttle closed the same
-        # way). The reservation row IS the failure record if the
-        # word is wrong; a correct word deletes it again with
-        # the rest of the episode, which is what keeps a success
-        # from ever counting.
-        conn = db.connect()
-        try:
-            # BEGIN IMMEDIATE: the write lock is held from the
-            # prune onward, so the prune, the conditional insert
-            # and the count below are one serial step — the
-            # guarantee is the transaction's shape, not the
-            # accident of the prune being its first write.
-            conn.execute("BEGIN IMMEDIATE")
-            # The clone is re-read inside the reservation, and
-            # the word is judged against THIS row's hash, not
-            # the snapshot the guards read above: a rotation
-            # that landed in between must not leave the request
-            # proving itself against a word the owner has
-            # already replaced. A clone deleted in the gap gets
-            # the same 404 its snapshot guard gives — not a
-            # foreign-key crash on the reservation insert below.
-            fresh = conn.execute(
-                "SELECT * FROM clones WHERE id = ?", (clone_id,)
-            ).fetchone()
-            if fresh is None:
-                raise HTTPException(status_code=404, detail="Clone not found")
-            if fresh["user_id"] != user["id"]:
-                _require_active(dict(fresh))
-            if fresh["safe_word_hash"]:
-                judged_hash = fresh["safe_word_hash"]
-                clone = fresh
-                conn.execute(
-                    "DELETE FROM safeword_failures WHERE clone_id = ? AND user_id = ? "
-                    "AND failed_at <= ?",
-                    (clone_id, user["id"], now - 900),
-                )
-                cur = conn.execute(
-                    "INSERT INTO safeword_failures (clone_id, user_id, failed_at) "
-                    "SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM safeword_failures "
-                    "WHERE clone_id = ? AND user_id = ? AND failed_at > ?) < ?",
-                    (clone_id, user["id"], now, clone_id, user["id"], now - 900, cap),
-                )
-                if cur.rowcount == 0:
-                    conn.commit()
-                    raise HTTPException(
-                        status_code=429,
-                        detail="Too many safe-word attempts. Please wait and try again.",
-                    )
-                failures = _safeword_failure_count(conn, clone_id, user["id"], now)
-                owner = conn.execute(
-                    "SELECT email FROM users WHERE id = ?", (clone["user_id"],)
-                ).fetchone()
-            else:
-                # The word was REMOVED in the gap: there is no
-                # word to judge and nothing to reserve against.
-                # No reservation is made, and the request
-                # continues as the no-word case below — the same
-                # answer a fresh request gets now that no word
-                # is set.
-                required = False
-            conn.commit()
-        except BaseException:
-            # Explicit rollback: HTTPExceptions raised under
-            # BEGIN IMMEDIATE must not rely on close-time rollback
-            # to release the write lock.
-            conn.rollback()
-            raise
-        finally:
-            conn.close()
-        if required and not auth.verify_password(body.safe_word.strip(), judged_hash):
-            if failures == cap and owner is not None:
-                _notify_safeword_cap(owner["email"], clone["name"], cap)
-            raise HTTPException(status_code=403, detail=_SAFE_WORD_FAILED)
-    token = secrets.token_urlsafe(32)
-    expires = datetime.now(timezone.utc) + timedelta(minutes=_PASS_TTL_MINUTES)
-    conn = db.connect()
-    try:
-        conn.execute("BEGIN IMMEDIATE")
-        if required:
-            # The mint re-reads the clone under the write lock
-            # before the episode is cleared and the pass written:
-            # the word check above runs outside any transaction,
-            # and a rotation that landed while it ran must not
-            # let the pass mint under the word it replaced. If
-            # the hash moved, the presented word is judged once
-            # more, against the current hash, here — a word that
-            # fails that judgement takes the ordinary failure
-            # exit, its reservation standing as the failure
-            # record; a word that passes it was proved against
-            # the word now in force, and mints.
-            fresh = conn.execute(
-                "SELECT * FROM clones WHERE id = ?", (clone_id,)
-            ).fetchone()
-            if fresh is None:
-                raise HTTPException(status_code=404, detail="Clone not found")
-            if fresh["user_id"] != user["id"]:
-                _require_active(dict(fresh))
-            if fresh["safe_word_hash"] != judged_hash and (
-                not fresh["safe_word_hash"]
-                or not auth.verify_password(body.safe_word.strip(), fresh["safe_word_hash"])
-            ):
-                if failures == cap and owner is not None:
-                    _notify_safeword_cap(owner["email"], fresh["name"], cap)
-                raise HTTPException(status_code=403, detail=_SAFE_WORD_FAILED)
-            # A correct word ends the guessing episode: the
-            # member's failure count for this clone starts over
-            # — the reservation this try made goes with the
-            # rest. The clear and the mint are one write, so a
-            # pass never stands alongside the failures it was
-            # supposed to erase.
-            conn.execute(
-                "DELETE FROM safeword_failures WHERE clone_id = ? AND user_id = ?",
-                (clone_id, user["id"]),
-            )
-        # One live pass per member per clone: the new pass
-        # replaces any earlier ones this member holds for this
-        # clone, in the same write as the mint.
-        conn.execute(
-            "DELETE FROM conversation_passes WHERE clone_id = ? AND user_id = ?",
-            (clone_id, user["id"]),
-        )
-        conn.execute(
-            "INSERT INTO conversation_passes (token_hash, user_id, clone_id, expires_at) VALUES (?, ?, ?, ?)",
-            (_hash_pass_token(token), user["id"], clone_id, expires.strftime("%Y-%m-%d %H:%M:%S")),
-        )
-        conn.commit()
-    except BaseException:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
-    return {"pass_token": token, "required": required, "expires_in_minutes": _PASS_TTL_MINUTES}
 
 
 # ---------- code-switching segments ----------
@@ -7118,45 +6564,6 @@ def list_room_summaries(user: dict = Depends(auth.current_user)):
 CHECKIN_WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 
-class CheckinBody(BaseModel):
-    clone_id: int
-    recipient_id: int
-    weekday: int = Field(ge=0, le=6)
-    local_time: str = Field(max_length=5)
-    tz_offset_minutes: int = Field(default=0, ge=-840, le=840)
-    # Optional IANA zone name; when present, "today" and the local
-    # clock are read in that zone (DST-safe) instead of the offset.
-    tz_name: str | None = Field(default=None, max_length=64)
-    template_text: str = Field(min_length=1, max_length=1000)
-    language: str = Field(default=languages.DEFAULT_LANGUAGE, max_length=20)
-
-    @field_validator("tz_name")
-    @classmethod
-    def _clean_tz(cls, v):
-        return _clean_tz_name(v)
-
-    @field_validator("local_time")
-    @classmethod
-    def _clean_time(cls, v):
-        v = _clean_text(v, strip=True)
-        try:
-            parsed = datetime.strptime(v, "%H:%M")
-        except ValueError:
-            raise ValueError("Time must be HH:MM")
-        return parsed.strftime("%H:%M")
-
-    @field_validator("template_text")
-    @classmethod
-    def _clean_text_field(cls, v):
-        return _require_non_blank(_clean_text(v, strip=True, multiline=True))
-
-    @field_validator("language")
-    @classmethod
-    def _clean_language(cls, v):
-        v = _clean_text(v, strip=True)
-        if not languages.is_allowed(v):
-            raise ValueError("Unsupported language")
-        return v
 
 
 def _checkin_dict(row, due_today: bool = False, time_reached: bool = False,
@@ -7170,181 +6577,12 @@ def _checkin_dict(row, due_today: bool = False, time_reached: bool = False,
     return item
 
 
-@app.post("/api/checkins", status_code=201)
-def create_checkin(body: CheckinBody, request: Request, user: dict = Depends(auth.current_user)):
-    _rate("checkin_user", str(user["id"]), 60, 3600)
-    clone = _own_clone(body.clone_id, user)
-    # The same active gate capsules apply: a check-in is the
-    # clone speaking on a schedule, and a draft clone has not
-    # completed its consent recording.
-    _require_active(clone)
-    conn = db.connect()
-    try:
-        target = conn.execute("SELECT id FROM users WHERE id = ?", (body.recipient_id,)).fetchone()
-    finally:
-        conn.close()
-    if target is None or not are_connected(user["id"], body.recipient_id):
-        # One answer for "no such account" and "not in your
-        # circle" (see create_room).
-        raise HTTPException(status_code=422, detail="That person cannot be added")
-    conn = db.connect()
-    try:
-        # The circle gate is re-verified HERE, on the connection
-        # that writes the check-in: the check above ran on a
-        # connection that has since closed, and a connection
-        # removed in between must not slip a plan through on a
-        # stale read (the same re-verification create_room
-        # does). The refusal is the same one the pre-check gives.
-        # BEGIN IMMEDIATE makes the re-verification and the
-        # insert one serial step: on the deferred opening the
-        # module defaults to, the re-verification read held no
-        # lock, and a removal landing between it and the insert
-        # still slipped a plan through — the conditional
-        # insert's WHERE guards the quota counts atomically,
-        # but not the link it was gated on. Under the write
-        # lock the removal either lands first (and the
-        # re-verification sees it) or waits for the plan to
-        # exist.
-        conn.execute("BEGIN IMMEDIATE")
-        # The clone is re-read HERE too, under the write lock,
-        # for the same reason the link is: the pre-check read it
-        # on a connection that has since closed, and a clone
-        # deleted in between would reach the conditional insert
-        # and surface as a foreign-key conflict, while one
-        # switched off in between would not surface at all. The
-        # answers are the pre-check's own: 404 for a clone that
-        # is gone, the active gate's 409 for one that was
-        # switched off.
-        _require_active(_own_clone_on(conn, body.clone_id, user))
-        link = _connection_between(conn, user["id"], body.recipient_id)
-        if link is None or link["status"] != "accepted":
-            raise HTTPException(status_code=422, detail="That person cannot be added")
-        # Stored-row quotas, enforced by the same conditional
-        # insert as talks and memories: the rate limit above
-        # slows creation, but without a stored cap a patient
-        # account could accumulate plans without bound, and
-        # every due-list read walks the whole table. Two caps:
-        # per clone (as before) and per account, so the total
-        # the due list can ever be asked to load is bounded too.
-        cur = conn.execute(
-            "INSERT INTO checkins (owner_id, clone_id, recipient_id, weekday, local_time, "
-            "tz_offset_minutes, tz_name, template_text, language) "
-            "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? "
-            "WHERE (SELECT COUNT(*) FROM checkins WHERE clone_id = ?) < ? "
-            "AND (SELECT COUNT(*) FROM checkins WHERE owner_id = ?) < ?",
-            (user["id"], body.clone_id, body.recipient_id, body.weekday, body.local_time,
-             body.tz_offset_minutes, body.tz_name, body.template_text.strip(), body.language,
-             body.clone_id, max_checkins_per_clone(),
-             user["id"], max_checkins_per_account()),
-        )
-        if cur.rowcount == 0:
-            per_clone = conn.execute(
-                "SELECT COUNT(*) FROM checkins WHERE clone_id = ?", (body.clone_id,)
-            ).fetchone()[0]
-            if per_clone >= max_checkins_per_clone():
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"Check-in limit reached ({max_checkins_per_clone()} per clone). Delete some check-ins first.",
-                )
-            raise HTTPException(
-                status_code=409,
-                detail=f"Check-in limit reached ({max_checkins_per_account()} per account). Delete some check-ins first.",
-            )
-        conn.commit()
-        row = conn.execute("SELECT * FROM checkins WHERE id = ?", (cur.lastrowid,)).fetchone()
-    finally:
-        conn.close()
-    return _checkin_dict(row)
 
 
-@app.get("/api/checkins")
-def list_checkins(
-    limit: int = Query(100, ge=1, le=500),
-    offset: int = Query(0, ge=0),
-    user: dict = Depends(auth.current_user),
-):
-    conn = db.connect()
-    try:
-        rows = conn.execute(
-            "SELECT * FROM checkins WHERE owner_id = ? ORDER BY weekday ASC, local_time ASC "
-            "LIMIT ? OFFSET ?",
-            (user["id"], limit, offset),
-        ).fetchall()
-    finally:
-        conn.close()
-    return {"checkins": [_checkin_dict(r) for r in rows]}
 
 
-@app.get("/api/checkins/due")
-def due_checkins(
-    limit: int = Query(100, ge=1, le=500),
-    offset: int = Query(0, ge=0),
-    user: dict = Depends(auth.current_user),
-):
-    """Check-ins whose weekday is today in the timezone stored
-    with each check-in. ``time_reached`` says whether today's
-    planned clock time has arrived there yet."""
-    now_utc = datetime.now(timezone.utc)
-    conn = db.connect()
-    try:
-        # The hygiene filter runs in SQL now, not over the whole
-        # table in Python: only plans whose recipient is still in
-        # the owner's circle and whose clone is still active can
-        # be due (checked the same way the capsule inbox checks
-        # at delivery time — a departed person's plan is not due,
-        # and listing it would keep it in front of the owner
-        # forever). The account's stored cap bounds what this
-        # loads. The weekday/clock test itself stays in Python
-        # below: it is per-row timezone work SQL cannot do.
-        rows = conn.execute(
-            "SELECT c.* FROM checkins c "
-            "JOIN clones cl ON cl.id = c.clone_id AND cl.user_id = c.owner_id "
-            "AND cl.status = 'active' "
-            "WHERE c.owner_id = ? AND EXISTS ("
-            "SELECT 1 FROM connections WHERE status = 'accepted' AND "
-            "((requester_id = c.owner_id AND addressee_id = c.recipient_id) "
-            "OR (requester_id = c.recipient_id AND addressee_id = c.owner_id))"
-            ") ORDER BY c.local_time ASC LIMIT ?",
-            (user["id"], max_checkins_per_account()),
-        ).fetchall()
-    finally:
-        conn.close()
-    due = []
-    for row in rows:
-        # "Today" is read in the check-in's own timezone: the
-        # stored IANA zone when one is set (so the weekday and the
-        # clock follow daylight saving), the fixed offset
-        # otherwise (rows written before zones existed).
-        if row["tz_name"]:
-            try:
-                local_now = now_utc.astimezone(ZoneInfo(row["tz_name"]))
-            except Exception:
-                local_now = now_utc + timedelta(minutes=row["tz_offset_minutes"])
-        else:
-            local_now = now_utc + timedelta(minutes=row["tz_offset_minutes"])
-        if local_now.weekday() != row["weekday"]:
-            continue
-        reached = local_now.strftime("%H:%M") >= row["local_time"]
-        due.append(_checkin_dict(row, due_today=True, time_reached=reached,
-                                 local_date=local_now.date().isoformat()))
-    return {"checkins": due[offset:offset + limit]}
 
 
-@app.delete("/api/checkins/{checkin_id}")
-def delete_checkin(checkin_id: int, user: dict = Depends(auth.current_user)):
-    conn = db.connect()
-    try:
-        row = conn.execute("SELECT * FROM checkins WHERE id = ?", (checkin_id,)).fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail="Check-in not found")
-        if row["owner_id"] != user["id"]:
-            # Same 404 as missing (see _own_clone).
-            raise HTTPException(status_code=404, detail="Check-in not found")
-        conn.execute("DELETE FROM checkins WHERE id = ?", (checkin_id,))
-        conn.commit()
-    finally:
-        conn.close()
-    return {"ok": True}
 
 
 # ---------- plans & payments ----------
@@ -7356,6 +6594,18 @@ def _upgrade_detail(what: str) -> str:
 
 
 app.include_router(billing_routes.build(_rate))
+
+
+from . import routes_capsules  # noqa: E402
+app.include_router(routes_capsules.build(sys.modules[__name__]))
+
+
+from . import routes_checkins  # noqa: E402
+app.include_router(routes_checkins.build(sys.modules[__name__]))
+
+
+from . import routes_safeword  # noqa: E402
+app.include_router(routes_safeword.build(sys.modules[__name__]))
 
 
 # ---------- frontend ----------

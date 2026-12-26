@@ -4512,7 +4512,6 @@ async function demoSpeakReply(answer, startedAt, lang) {
   setEmotion("demo", ["sad", "concerned"].includes(userEmotion.demo) ? userEmotion.demo : (emotionFor(answer) !== "neutral" ? emotionFor(answer) : userEmotion.demo));
   const token = ++demoState.speakToken;
   demoState.noVoice = false;
-  $("demo-status").classList.remove("reading-reply");
   // Instant: no artificial pause and no Maya captions;
   // first clause is fetched/played first below.
   if (token !== demoState.speakToken) return;
@@ -4535,12 +4534,10 @@ async function demoSpeakReply(answer, startedAt, lang) {
     try { bytes = current ? await current : null; } catch (e) { bytes = null; }
     if (token !== demoState.speakToken) return;
     if (demoState.noVoice) {
-      // No Maya voice for this language: her words, on screen.
-      sentences.slice(i + 1).forEach((rest) => demoBubble(rest, false));
+      // No Maya voice for this language. A status line, never her words.
       setDemoMode("idle");
-      $("demo-status").classList.add("reading-reply");
-      $("demo-status").textContent = answer;
-      await chatSleep(Math.min(12000, 2000 + answer.length * 60)); // reading time
+      $("demo-status").textContent = "Maya has no voice for this language yet.";
+      await chatSleep(4000);
       if (token === demoState.speakToken) scheduleRelisten("demo");
       return;
     }
@@ -6322,7 +6319,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 71;
+const SHELL_VERSION = 72;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

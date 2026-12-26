@@ -84,10 +84,12 @@ def test_gate_matches_the_installed_voices():
     assert voice.CLONE_FAST_LANGUAGES == have
 
 
-def test_page_shows_words_when_maya_has_no_voice():
+def test_no_maya_voice_means_a_status_line_never_her_words():
     js = Path("static/app.js").read_text()
-    block = js.split("if (demoState.noVoice) {")[1].split("return;")[0]
-    assert 'textContent = answer' in block and "speechSynthesis" not in block
+    block = js.split("if (demoState.noVoice) {")[1].split("return;\n")[0]
+    assert "has no voice for this language" in block
+    assert "answer" not in block and "demoBubble" not in block
+    assert "speechSynthesis" not in block
 
 
 @FF
