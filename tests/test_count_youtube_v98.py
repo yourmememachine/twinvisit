@@ -25,5 +25,5 @@ def test_youtube_parse(monkeypatch):
     assert out and "Telugu Song One" in out[0]
     assert "youtube.com/watch?v=abcdefghijk" in out[0]
     assert brain.should_search("search youtube for telugu songs")
-def test_shell_v98():
-    assert "SHELL_VERSION = 98" in (ROOT/"app/main.py").read_text()
+def test_shell_v99():
+    assert "SHELL_VERSION = 99" in (ROOT/"app/main.py").read_text()

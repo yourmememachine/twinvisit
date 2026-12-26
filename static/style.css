@@ -1536,3 +1536,40 @@ body.clone-fullscreen #chat-diag { bottom: calc(288px + var(--safe-bottom, 0px))
   *, *::before, *::after { animation: none !important; transition: none !important; }
   html { scroll-behavior: auto; }
 }
+
+/* ===== v99 animated face, checked: blink + expression crossfade
+   + mouth viseme ONLY. No head tilt, breathing, float, sway or
+   scale (owner rejected dancing). Expression frames are clipped
+   to the face region so hair/body/background never jump (laugh/
+   concern frames are not registered outside the face); life is
+   opacity crossfade inside that clip. Mouth talk layer stays
+   clipped to the mouth; viseme steps change opacity only. */
+.talk-avatar .face-smile, .talk-avatar .face-laugh,
+.talk-avatar .face-concern {
+  -webkit-mask-image: radial-gradient(ellipse 47% 31% at 50% 45%, #000 60%, transparent 79%);
+  mask-image: radial-gradient(ellipse 47% 31% at 50% 45%, #000 60%, transparent 79%);
+  transition: opacity .35s ease !important;
+}
+.talk-stage.emo-happy .face-smile, .talk-stage.emo-warm .face-smile,
+.talk-stage.emo-playful .face-laugh,
+.talk-stage.emo-concerned .face-concern,
+.talk-stage.emo-sad .face-concern { opacity: 1 !important; }
+.talk-avatar .face-talk {
+  transition: opacity .07s linear !important;
+}
+#demo-avatar[data-viseme="closed"] .face-talk,
+#chat-avatar[data-viseme="closed"] .face-talk { opacity: 0 !important; }
+#demo-avatar[data-viseme="mid"] .face-talk,
+#chat-avatar[data-viseme="mid"] .face-talk { opacity: .55 !important; }
+#demo-avatar[data-viseme="open"] .face-talk,
+#chat-avatar[data-viseme="open"] .face-talk { opacity: 1 !important; }
+#demo-avatar .face-blink, #chat-avatar .face-blink {
+  transition: opacity .05s linear !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .talk-avatar .face-smile, .talk-avatar .face-laugh,
+  .talk-avatar .face-concern, .talk-avatar .face-talk,
+  #demo-avatar .face-blink, #chat-avatar .face-blink {
+    transition: none !important;
+  }
+}

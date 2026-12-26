@@ -3,8 +3,8 @@ from app import languages
 ROOT = Path(__file__).resolve().parent.parent
 
 def test_shell86():
-    assert "SHELL_VERSION = 98" in (ROOT/"app/main.py").read_text()
-    assert "twinvisit-shell-v98" in (ROOT/"static/sw.js").read_text()
+    assert "SHELL_VERSION = 99" in (ROOT/"app/main.py").read_text()
+    assert "twinvisit-shell-v99" in (ROOT/"static/sw.js").read_text()
 
 def test_picker_wins_typed_english():
     assert languages.resolve("What is gravity?", spoken_language="en-US",

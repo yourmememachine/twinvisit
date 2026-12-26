@@ -3,8 +3,8 @@ from app import brain
 ROOT = Path(__file__).resolve().parent.parent
 
 def test_shell85():
-    assert "SHELL_VERSION = 98" in (ROOT/"app/main.py").read_text()
-    assert "twinvisit-shell-v98" in (ROOT/"static/sw.js").read_text()
+    assert "SHELL_VERSION = 99" in (ROOT/"app/main.py").read_text()
+    assert "twinvisit-shell-v99" in (ROOT/"static/sw.js").read_text()
 
 def test_cloud_science_answers_pass_gate():
     # Correct Gemini answers the old common-word quota rejected.

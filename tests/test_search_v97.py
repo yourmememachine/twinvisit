@@ -55,8 +55,8 @@ def test_grounding_preserved():
         "John Ternus is the CEO.", q, kept) == "John Ternus"
 
 def test_shell_v97():
-    assert "SHELL_VERSION = 98" in (ROOT / "app/main.py").read_text()
-    assert "twinvisit-shell-v98" in (ROOT / "static/sw.js").read_text()
+    assert "SHELL_VERSION = 99" in (ROOT / "app/main.py").read_text()
+    assert "twinvisit-shell-v99" in (ROOT / "static/sw.js").read_text()
 
 def test_news_topic():
     assert brain.news_topic("Latest news about OpenAI") == "openai"

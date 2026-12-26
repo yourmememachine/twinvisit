@@ -2452,7 +2452,7 @@ function clearMouthPulse(id) {
   const timer = mouthPulseTimers.get(id);
   if (timer) { clearTimeout(timer); mouthPulseTimers.delete(id); }
   const el = $(id);
-  if (el) el.classList.remove("mouth-pulse");
+  if (el) { el.classList.remove("mouth-pulse"); delete el.dataset.viseme; }
 }
 function pulseMouth(id, word) {
   const vowels = word ? (word.match(/[aeiouy]/gi) || []).length : 1;
@@ -2533,6 +2533,7 @@ function emotionFor(text) {
 let currentEmotion = { demo: "neutral", chat: "neutral" };
 let userEmotion = { demo: "neutral", chat: "neutral" };
 function setEmotion(which, emo) {
+  if (!EMOTIONS[emo]) emo = "neutral";
   currentEmotion[which] = emo;
   const stage = $(which + "-stage");
   if (!stage) return;
@@ -2542,6 +2543,7 @@ function setEmotion(which, emo) {
   if (which === "chat" && typeof bankSetExpression === "function")
     bankSetExpression(emo);
   Object.keys(EMOTIONS).forEach((e) => stage.classList.remove("emo-" + e));
+  stage.classList.add("emo-" + emo);
   const label = $(which + "-emo");
   if (label) {
     label.textContent = EMOTIONS[emo].label;
@@ -3034,6 +3036,11 @@ async function startElementMouth(bytes, audio) {
     // the clone portrait renderer reads this variable
     document.documentElement.style.setProperty("--mouth-level", audio.paused ? "0" : level.toFixed(3));
     const want = !audio.paused && level > (open ? 0.12 : 0.22);
+    if (avatar) {
+      const viseme = audio.paused || level <= 0.16 ? "closed"
+        : level > 0.45 ? "open" : "mid";
+      if (avatar.dataset.viseme !== viseme) avatar.dataset.viseme = viseme;
+    }
     const now = performance.now();
     if (want !== open && now - changedAt >= 90) { // no flicker
       open = want;
@@ -3052,7 +3059,8 @@ function stopAmplitudeMouth() {
   document.documentElement.style.setProperty("--mouth-level", "0");
   for (const id of ["chat-clone-video", "chat-avatar", "demo-avatar"]) {
     const el = $(id);
-    if (el) el.classList.remove("mouth-open", "mouth-pulse");
+    if (el) { el.classList.remove("mouth-open", "mouth-pulse");
+              delete el.dataset.viseme; }
   }
 }
 
@@ -3665,9 +3673,10 @@ async function speakWithClone(sentence, clone, language, token, prefetched) {
   return speakSentenceCloned(sentence, clone, token, language, prefetched);
 }
 
-async function chatSpeakReply(answer, clone, language, startedAt) {
+async function chatSpeakReply(answer, clone, language, startedAt, serverEmotion) {
   lastReply.chat = answer;
-  setEmotion("chat", ["sad", "concerned"].includes(userEmotion.chat) ? userEmotion.chat : (emotionFor(answer) !== "neutral" ? emotionFor(answer) : userEmotion.chat));
+  const replyEmo = EMOTIONS[serverEmotion] ? serverEmotion : emotionFor(answer);
+  setEmotion("chat", ["sad", "concerned"].includes(userEmotion.chat) ? userEmotion.chat : (replyEmo !== "neutral" ? replyEmo : userEmotion.chat));
   const token = ++chatState.speakToken;
   // A new reply supersedes the old one entirely: its cloned
   // audio stops, its pending voice-note poll is torn down and a
@@ -3810,7 +3819,7 @@ async function chatSend(textOverride, spokenLanguage) {
     try { localStorage.setItem("twinvisit-talk-" + clone.id, String(res.session_id)); } catch (e) {}
     chatState.lang = res.language || chatState.lang;
     if (res.billing) renderPlan(res.billing);
-    await chatSpeakReply(res.answer, clone, res.language, startedAt);
+    await chatSpeakReply(res.answer, clone, res.language, startedAt, res.emotion);
     renderPastTalks();
   } catch (e) {
     setChatMode("idle");
@@ -4574,9 +4583,12 @@ async function fetchDemoSentence(sentence, lang) {
   return null;
 }
 
-async function demoSpeakReply(answer, startedAt, lang, skipBubbles) {
+async function demoSpeakReply(answer, startedAt, lang, skipBubbles, serverEmotion) {
   lastReply.demo = answer;
-  setEmotion("demo", ["sad", "concerned"].includes(userEmotion.demo) ? userEmotion.demo : (emotionFor(answer) !== "neutral" ? emotionFor(answer) : userEmotion.demo));
+  // Server emotion (reply field) wins over the client lexicon;
+  // a sad/concerned visitor still gets the gentle face.
+  const replyEmo = EMOTIONS[serverEmotion] ? serverEmotion : emotionFor(answer);
+  setEmotion("demo", ["sad", "concerned"].includes(userEmotion.demo) ? userEmotion.demo : (replyEmo !== "neutral" ? replyEmo : userEmotion.demo));
   const token = ++demoState.speakToken;
   demoState.noVoice = false;
   // Instant: no artificial pause and no Maya captions;
@@ -4592,8 +4604,10 @@ async function demoSpeakReply(answer, startedAt, lang, skipBubbles) {
     const sentence = sentences[i];
     if (token !== demoState.speakToken) return;
     if (i > 0 && !skipBubbles) demoBubble(sentence, false);
-    const sentEmo = emotionFor(sentence);
-    if (sentEmo !== "neutral") setEmotion("demo", sentEmo);
+    if (!EMOTIONS[serverEmotion]) {
+      const sentEmo = emotionFor(sentence);
+      if (sentEmo !== "neutral") setEmotion("demo", sentEmo);
+    }
     const current = prefetched;
     prefetched = voiceOn && i + 1 < sentences.length
       ? fetchDemoSentence(sentences[i + 1], lang).catch(() => null) : null;
@@ -4679,7 +4693,7 @@ function demoSend(textOverride, spokenOverride) {
     (picked !== "en-US" ? picked : detected);
   learnFromDemoText(text, lang);
   return (async () => {
-    let answer = null, answerLang = lang;
+    let answer = null, answerLang = lang, answerEmotion = null;
     try {
       const ctl = new AbortController();
       const killer = setTimeout(() => ctl.abort(), 16000); // fast fallback bubble, never silent
@@ -4700,11 +4714,13 @@ function demoSend(textOverride, spokenOverride) {
             try { const ev = JSON.parse(line);
               if (ev.type === "clause" && thinkingLi) thinkingLi.textContent = ev.text;
               if (ev.type === "done") { answer = ev.answer;
+                answerEmotion = ev.emotion || null;
                 answerLang = ev.language || lang || "en-US";
                 if (thinkingLi && answer) thinkingLi.textContent = answer; }
             } catch (e) {}
           } }
       } else if (res.ok) { const out = await res.json(); answer = out.answer;
+        answerEmotion = out.emotion || null;
         answerLang = out.language || lang || detectLanguage(text) || "en-US"; }
     } catch (e) { /* localized fallback below */ }
     const finalAnswer = answer || demoReply(text, answerLang);
@@ -4714,7 +4730,7 @@ function demoSend(textOverride, spokenOverride) {
     if (demoHistory.length > 24) demoHistory.splice(0, demoHistory.length - 24);
     // Answer + voice + next mic turn all follow the asked language.
     demoMemory.language = picked; // picker stays as the user set it
-    await demoSpeakReply(finalAnswer, Date.now(), answerLang, !!answer);
+    await demoSpeakReply(finalAnswer, Date.now(), answerLang, !!answer, answerEmotion);
     scheduleRelisten("demo", 500);
   })();
 }
@@ -6392,7 +6408,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 98;
+const SHELL_VERSION = 99;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

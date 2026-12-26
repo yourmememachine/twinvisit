@@ -3343,7 +3343,7 @@ def ensure_face_bank(video, folder, windows=None, force=False) -> bool:
     return True
 
 
-SHELL_VERSION = 98
+SHELL_VERSION = 99
 
 
 @app.get("/api/build")
@@ -3741,7 +3741,14 @@ def demo_chat(body: DemoChatBody, request: Request):
         threading.Thread(target=voice.request_demo_voice, args=(first,),
                          kwargs={"lang": reply_language, "emotion": emotion},
                          daemon=True).start()
+    _emo = prefetch.emotion_for(answer)
+    if ("joke" in q or "laugh" in q) and _emo not in ("sad", "concerned"):
+        _emo = "playful"  # "Why did the phone..." is not thoughtful
+    elif _emo == "neutral" and q.startswith(
+            ("hello", "hi", "hey", "thanks", "thank")):
+        _emo = "warm"
     return {"answer": answer, "language": reply_language,
+            "emotion": _emo,
             "source": source, "brain_configured": brain.configured(),
             "guest": _demo_user(request) is None,
             "seconds_remaining": None, "warning": False}
@@ -4820,6 +4827,7 @@ def chat_with_clone(
         billing.debit_talk(user["id"], billing.estimate_talk_seconds(answer))
     return {
         "answer": answer,
+        "emotion": prefetch.emotion_for(answer),
         "language": language,
         "matched": matched,
         "memory_id": memory_id,
