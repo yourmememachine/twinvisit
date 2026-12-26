@@ -1712,3 +1712,6 @@ body.demo-fullscreen #demo-messages li.me { background: var(--gold); }
 }
 #demo-avatar[data-viseme="closed"] .face-talk,
 #chat-avatar[data-viseme="closed"] .face-talk { opacity: 0 !important; }
+
+.chat-list .upload-preview { max-height: 220px; object-fit: cover; }
+.chat-list .img-note { opacity: .75; font-style: italic; }

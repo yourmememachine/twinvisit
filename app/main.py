@@ -3343,7 +3343,7 @@ def ensure_face_bank(video, folder, windows=None, force=False) -> bool:
     return True
 
 
-SHELL_VERSION = 113
+SHELL_VERSION = 114
 
 
 @app.get("/api/build")
@@ -3627,13 +3627,19 @@ def demo_image(request: Request, prompt: str = Query(default="", max_length=300)
         raise HTTPException(status_code=400,
                             detail="I can't make that image — try another description")
     import urllib.parse as _up
-    url = ("https://image.pollinations.ai/prompt/" + _up.quote(clean)
-           + "?width=512&height=512&nologo=true")
+    _q = _up.quote(clean)
+    _urls = [
+        f"https://image.pollinations.ai/prompt/{_q}?width=512&height=512&nologo=true",
+        f"https://image.pollinations.ai/prompt/{_q}?width=512&height=512&nologo=true&model=flux&seed=7",
+        f"https://image.pollinations.ai/prompt/{_q}?width=512&height=512&nologo=true&model=turbo&seed=11",
+    ]
     raw = b""
-    for _try in range(2):
+    for _url in _urls:
         try:
-            raw = brain._fetch_url(url, timeout=90)
-            break
+            raw = brain._fetch_url(_url, timeout=60)
+            if raw[:3] == b"\xff\xd8\xff" or raw[:8] == b"\x89PNG\r\n\x1a\n":
+                break
+            raw = b""
         except Exception:
             raw = b""
     if not raw:
@@ -3650,6 +3656,89 @@ def demo_image(request: Request, prompt: str = Query(default="", max_length=300)
                     headers={"X-Content-Type-Options": "nosniff",
                              "Cache-Control": "private, max-age=3600"})
 
+
+_UPLOAD_MAX = 8 * 1024 * 1024
+def _sniff_upload(raw: bytes, name: str) -> str | None:
+    """Magic-byte type for an upload (v114); extension alone
+    never trusted. Returns a kind or None."""
+    ext = (name or "").rsplit(".", 1)[-1].lower() if "." in (name or "") else ""
+    if raw[:3] == b"\xff\xd8\xff": return "image/jpeg"
+    if raw[:8] == b"\x89PNG\r\n\x1a\n": return "image/png"
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP": return "image/webp"
+    if raw[:6] in (b"GIF87a", b"GIF89a"): return "image/gif"
+    if raw[:5] == b"%PDF-": return "pdf"
+    if raw[:4] == b"PK\x03\x04" and ext == "docx": return "docx"
+    if ext in ("txt", "md", "csv") and b"\x00" not in raw[:4096]:
+        return "text"
+    return None
+
+def _extract_upload_text(kind: str, raw: bytes) -> str:
+    if kind == "text":
+        return raw.decode("utf-8", "replace")[:20000]
+    if kind == "docx":
+        import io as _io, zipfile as _zf
+        try:
+            with _zf.ZipFile(_io.BytesIO(raw)) as z:
+                xml = z.read("word/document.xml").decode("utf-8", "replace")
+            xml = re.sub(r"</w:p>", "\n", xml)
+            return re.sub(r"<[^>]+>", "", xml)[:20000]
+        except Exception:
+            return ""
+    if kind == "pdf":
+        import subprocess as _sp, tempfile as _tf
+        try:
+            with _tf.NamedTemporaryFile(suffix=".pdf", delete=True) as f:
+                f.write(raw); f.flush()
+                out = _sp.run(["pdftotext", "-layout", f.name, "-"],
+                              capture_output=True, timeout=30)
+            return out.stdout.decode("utf-8", "replace")[:20000]
+        except Exception:
+            return ""
+    return ""
+
+@app.post("/api/demo/upload")
+async def demo_upload(request: Request, file: UploadFile = File(...),
+                      question: str = Form(default=""),
+                      language: str = Form(default="en-US")):
+    """Maya reads an uploaded image/document (v114). The file is
+    used for this one answer and never stored. 8MB cap, magic
+    sniffing, rate limited."""
+    _rate("demo_upload_ip", _client_key(request), 30, 3600)
+    raw = await file.read(_UPLOAD_MAX + 1)
+    if len(raw) > _UPLOAD_MAX:
+        raise HTTPException(status_code=413,
+                            detail="That file is too big — 8MB max")
+    if not raw:
+        raise HTTPException(status_code=400, detail="That file is empty")
+    kind = _sniff_upload(raw, file.filename or "")
+    if kind is None:
+        raise HTTPException(
+            status_code=415,
+            detail="I can read images, PDF, Word, and text files")
+    q = " ".join((question or "").split())[:1000] or \
+        "What is in this file? Read it and tell me."
+    lang = language if re.fullmatch(r"[A-Za-z-]{2,12}", language or "") else "en-US"
+    if kind.startswith("image/"):
+        answer = await run_in_threadpool(
+            brain.describe_image, raw, kind, q, lang)
+        if not answer:
+            raise HTTPException(
+                status_code=503,
+                detail="I couldn't read that image — try again in a moment")
+        return {"answer": answer, "language": lang, "kind": kind}
+    text = _extract_upload_text(kind, raw).strip()
+    if not text:
+        raise HTTPException(
+            status_code=422,
+            detail="I couldn't read any text in that file")
+    prompt = (f"{q}\n\n--- file contents ---\n{text}\n"
+              "--- end of file ---\nAnswer using the file contents.")
+    answer = await run_in_threadpool(
+        brain.answer, "Maya", [], prompt, None, "", True, 0, lang)
+    if not answer:
+        answer = ("Here's what I read from your file:\n\n"
+                  + text[:3000])
+    return {"answer": answer, "language": lang, "kind": kind}
 
 @app.get("/api/demo/voice-audio/{key}")
 def demo_voice_audio(key: str):

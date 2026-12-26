@@ -618,13 +618,17 @@ _IMAGE_RE=re.compile(
     r"\b(generate|create|draw|make|paint|design|show me|give me)\b"
     r"[^.?!]{0,40}\b(image|picture|photo|illustration|artwork|"
     r"drawing|painting|poster|logo)\b"
-    r"|\b(image|picture|photo|illustration) of\b",re.I)
+    r"|\b(image|picture|photo|illustration) of\b"
+    r"|^(please\s+)?(draw|paint|sketch|illustrate)\s+(me\s+)?(an?|the|some)?\s*\w",re.I)
 def is_resume_request(question:str)->bool:
     return bool(_RESUME_RE.search(question or ""))
 def is_document_request(question:str)->bool:
     return is_resume_request(question) or bool(_DOCUMENT_RE.search(question or ""))
 def is_image_request(question:str)->bool:
-    return bool(_IMAGE_RE.search(question or ""))
+    q=question or ""
+    if re.search(r"\bhow\s+(to|do|can)\b[^.?!]{0,30}\b(draw|paint|sketch)\b",q,re.I):
+        return False
+    return bool(_IMAGE_RE.search(q))
 def image_prompt(question:str)->str:
     q=re.sub(r"^\s*(please\s+)?(generate|create|draw|make|paint|design|"
              r"show me|give me)\s+(me\s+)?(an?|the)?\s*"
@@ -1297,6 +1301,37 @@ def _ask_gemini(system: str, question: str,
         .get("parts", [])
     )
     text = "".join(p.get("text", "") for p in parts).strip()
+    return text or None
+
+
+def describe_image(raw: bytes, mime: str, question: str,
+                   reply_language: str = "en-US") -> str | None:
+    """Maya reads an uploaded image (v114) via the free vision
+    brain; bytes are used for this answer only, never stored."""
+    if not _gemini_key() or not raw:
+        return None
+    import base64 as _b64
+    model = os.environ.get("TWINVISIT_GEMINI_MODEL", _DEFAULT_GEMINI_MODEL)
+    lang = (reply_language or "en-US")
+    out = _post_json(
+        _GEMINI_URL.format(model=model),
+        {"systemInstruction": {"parts": [{"text":
+            "You are Maya, a TwinVisit demo twin. Look at the image "
+            "the user uploaded and answer their question about it "
+            "directly and completely, reading any text in it exactly. "
+            f"Answer in the language {lang}. Never invent details "
+            "that are not visible."}]},
+         "contents": [{"role": "user", "parts": [
+             {"text": (question or "What is in this image?")[:1000]},
+             {"inline_data": {"mime_type": mime,
+                              "data": _b64.b64encode(raw).decode()}}]}],
+         "generationConfig": {"maxOutputTokens": 1200,
+                              "temperature": 0.2}},
+        {"x-goog-api-key": _gemini_key() or ""},
+    )
+    parts = (out.get("candidates", [{}])[0]
+             .get("content", {}).get("parts", []))
+    text = "".join(x.get("text", "") for x in parts).strip()
     return text or None
 
 

@@ -4624,6 +4624,16 @@ function renderMayaBubble(li, text) {
     img.className = "maya-img";
     img.alt = shown || "Generated image";
     img.loading = "lazy";
+    const note = document.createElement("span");
+    note.className = "bubble-text img-note";
+    note.textContent = "Making your image…";
+    li.appendChild(note);
+    img.addEventListener("load", () => note.remove());
+    img.addEventListener("error", () => {
+      if (!img.dataset.retried) { img.dataset.retried = "1";
+        img.src = imgMatch[0] + "&retry=1"; }
+      else note.textContent = "Image couldn't load — ask again.";
+    });
     img.src = imgMatch[0];
     li.appendChild(img);
   }
@@ -4926,8 +4936,65 @@ function demoSend(textOverride, spokenOverride, opts) {
     } else setDemoMode("idle"); // text only, no voice, no relisten
   })();
 }
-$("demo-send").addEventListener("click", () => demoSend());
-$("demo-text").addEventListener("keydown", (ev) => { if (ev.key === "Enter") demoSend(); });
+/* Upload a file/image for Maya to read (v114): preview bubble,
+   typed question rides along, answer in her bubble. */
+let demoUploadFile = null;
+$("demo-upload").addEventListener("click", () => $("demo-file").click());
+$("demo-file").addEventListener("change", () => {
+  const f = $("demo-file").files && $("demo-file").files[0];
+  if (!f) return;
+  if (f.size > 8 * 1024 * 1024) {
+    demoBubble("That file is too big — 8MB max.", false);
+    $("demo-file").value = ""; return;
+  }
+  demoUploadFile = f;
+  const li = demoBubble("", true);
+  li.textContent = "";
+  if (f.type.startsWith("image/")) {
+    const img = document.createElement("img");
+    img.className = "maya-img upload-preview";
+    img.alt = f.name;
+    img.src = URL.createObjectURL(f);
+    li.appendChild(img);
+  }
+  const cap = document.createElement("span");
+  cap.className = "bubble-text";
+  cap.textContent = "📎 " + f.name + " — ask Maya about it, then Send";
+  li.appendChild(cap);
+  $("demo-text").focus();
+});
+async function demoSendUpload(question) {
+  const f = demoUploadFile; demoUploadFile = null;
+  $("demo-file").value = "";
+  clearDemoTyping(); forceClearInput("demo-text");
+  if (question) demoBubble(question, true);
+  setDemoMode("thinking");
+  const thinkingLi = demoBubble("Maya is reading your file…", false);
+  const picked = $("demo-language") ? $("demo-language").value : "en-US";
+  let answer = null;
+  try {
+    const fd = new FormData();
+    fd.append("file", f);
+    fd.append("question", question || "");
+    fd.append("language", picked);
+    const res = await fetch("/api/demo/upload", { method: "POST", body: fd });
+    const out = await res.json().catch(() => ({}));
+    answer = out.answer || out.detail || null;
+  } catch (e) { /* fallback below */ }
+  const finalAnswer = answer || "I couldn't read that file — try again.";
+  showMayaReply(finalAnswer, thinkingLi);
+  demoHistory.push({ role: "you", text: question || ("[file] " + f.name) });
+  demoHistory.push({ role: "maya", text: finalAnswer });
+  setDemoMode("idle");
+}
+$("demo-send").addEventListener("click", () => {
+  if (demoUploadFile) demoSendUpload($("demo-text").value.trim());
+  else demoSend();
+});
+$("demo-text").addEventListener("keydown", (ev) => { if (ev.key === "Enter") {
+  if (demoUploadFile) demoSendUpload($("demo-text").value.trim());
+  else demoSend();
+} });
 $("demo-text").addEventListener("input", () => {
   if (demoState.mode === "speaking" || demoState.mode === "thinking") { clearDemoTyping(); return; }
   setDemoMode("listening");
@@ -6603,7 +6670,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 113;
+const SHELL_VERSION = 114;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */
