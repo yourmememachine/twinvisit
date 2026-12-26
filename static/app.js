@@ -2549,9 +2549,8 @@ function emotionFor(text) {
 }
 function speakingEmotion(replyEmo, userEmo) {
   /* Default warm smile while speaking; clear emotions win. */
-  if (["sad", "concerned"].includes(userEmo)) return userEmo;
+  if (userEmo && userEmo !== "neutral") return userEmo; // asked/felt emotion shows
   if (replyEmo && replyEmo !== "neutral") return replyEmo;
-  if (userEmo && userEmo !== "neutral") return userEmo;
   return "warm";
 }
 let currentEmotion = { demo: "neutral", chat: "neutral" };
@@ -4631,8 +4630,10 @@ async function demoSpeakReply(answer, startedAt, lang, skipBubbles, serverEmotio
     const sentence = sentences[i];
     if (token !== demoState.speakToken) return;
     if (i > 0 && !skipBubbles) demoBubble(sentence, false);
-    { const sentEmo = emotionFor(sentence);
-      if (sentEmo !== "neutral") setEmotion("demo", sentEmo); }
+    if (!userEmotion.demo || userEmotion.demo === "neutral") {
+      const sentEmo = emotionFor(sentence);
+      if (sentEmo !== "neutral") setEmotion("demo", sentEmo);
+    }
     const current = prefetched;
     prefetched = voiceOn && i + 1 < sentences.length
       ? fetchDemoSentence(sentences[i + 1], lang).catch(() => null) : null;
