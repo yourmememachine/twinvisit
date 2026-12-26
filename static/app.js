@@ -2354,6 +2354,7 @@ if ("speechSynthesis" in window) {
    freely. If a reply still never starts, the call screen shows a
    one-tap "Tap to hear voice" button instead of staying silent. */
 let voiceOn = true;
+let typedVoiceOn = false; // v110: typed messaging is text-only by default
 let callTimerId = null;
 let speechPrimed = false;
 let audioCtx = null;
@@ -2492,6 +2493,18 @@ function setVoiceOn(on) {
     clearMouthPulse("chat-clone-video");
   }
   if (on) primeSpeech();
+}
+function setTypedVoiceOn(on) {
+  typedVoiceOn = !!on;
+  [["demo-typed-voice"], ["chat-typed-voice"]].forEach(([id]) => {
+    const btn = $(id); if (!btn) return;
+    btn.setAttribute("aria-pressed", typedVoiceOn ? "true" : "false");
+    btn.classList.toggle("off", !typedVoiceOn);
+    setCallBtn(btn, typedVoiceOn ? "\u{1F50A}" : "\u{1F507}",
+               typedVoiceOn ? "Typed voice on" : "Typed voice off");
+  });
+  try { localStorage.setItem("twinvisit-typed-voice", typedVoiceOn ? "1" : "0"); } catch (e) {}
+  if (typedVoiceOn) primeSpeech();
 }
 function showHearButton(which) {
   const btn = $(which + "-hear");
@@ -3836,8 +3849,9 @@ function forceClearInput(id) {
   catch (e) { /* value already cleared */ }
 }
 
-async function chatSend(textOverride, spokenLanguage) {
-  primeSpeech(); // inside the tap: unlocks voice on iPhone Safari
+async function chatSend(textOverride, spokenLanguage, opts) {
+  const speakReply = !!(opts && opts.voice) || typedVoiceOn;
+  if (speakReply) primeSpeech();
   $("chat-error").textContent = "";
   const clone = cloneById($("chat-clone-select").value);
   if (!clone) { $("chat-error").textContent = "Create your clone first — it takes a minute."; return; }
@@ -3867,7 +3881,8 @@ async function chatSend(textOverride, spokenLanguage) {
     try { localStorage.setItem("twinvisit-talk-" + clone.id, String(res.session_id)); } catch (e) {}
     chatState.lang = res.language || chatState.lang;
     if (res.billing) renderPlan(res.billing);
-    await chatSpeakReply(res.answer, clone, res.language, startedAt, res.emotion);
+    if (speakReply) await chatSpeakReply(res.answer, clone, res.language, startedAt, res.emotion);
+    else { chatBubble(res.answer, false); setChatMode("idle"); }
     renderPastTalks();
   } catch (e) {
     setChatMode("idle");
@@ -4353,8 +4368,8 @@ function continuousLoop(which) {
       if (!continuousOn(which)) return;
       sent = true;
       st.noSpeechStreak = 0;
-      if (which === "demo") demoSend(t, l);
-      else chatSend(t, l || chatState.lang);
+      if (which === "demo") demoSend(t, l, { voice: true });
+      else chatSend(t, l || chatState.lang, { voice: true });
       /* demoSpeakReply/chatSpeakReply schedule the 500ms
          relisten after the reply audio has fully ended. */
     },
@@ -4775,8 +4790,9 @@ function interruptDemo() {
   return true;
 }
 
-function demoSend(textOverride, spokenOverride) {
-  primeSpeech(); // inside the tap: unlocks voice on iPhone Safari
+function demoSend(textOverride, spokenOverride, opts) {
+  const speakReply = !!(opts && opts.voice) || typedVoiceOn; // v110 typed = silent
+  if (speakReply) primeSpeech();
   const text = (textOverride !== undefined ? textOverride : $("demo-text").value).trim();
   if (!text) return;
   clearDemoTyping();
@@ -4834,8 +4850,10 @@ function demoSend(textOverride, spokenOverride) {
     if (demoHistory.length > 24) demoHistory.splice(0, demoHistory.length - 24);
     // Answer + voice + next mic turn all follow the asked language.
     demoMemory.language = picked; // picker stays as the user set it
-    await demoSpeakReply(finalAnswer, Date.now(), answerLang, !!answer, answerEmotion);
-    scheduleRelisten("demo", 500);
+    if (speakReply) {
+      await demoSpeakReply(finalAnswer, Date.now(), answerLang, !!answer, answerEmotion);
+      scheduleRelisten("demo", 500);
+    } else setDemoMode("idle"); // text only, no voice, no relisten
   })();
 }
 $("demo-send").addEventListener("click", () => demoSend());
@@ -6348,6 +6366,9 @@ $("demo-mute").addEventListener("click", () => {
 $("chat-mute").addEventListener("click", () => {
   if (!micMuted) stopHandsFree("chat"); setMicMuted(!micMuted); });
 $("demo-voice").addEventListener("click", () => setVoiceOn(!voiceOn));
+$("demo-typed-voice").addEventListener("click", () => setTypedVoiceOn(!typedVoiceOn));
+$("chat-typed-voice").addEventListener("click", () => setTypedVoiceOn(!typedVoiceOn));
+try { if (localStorage.getItem("twinvisit-typed-voice") === "1") setTypedVoiceOn(true); } catch (e) {}
 $("chat-voice").addEventListener("click", () => setVoiceOn(!voiceOn));
 $("chat-end").addEventListener("click", () => {
   stopHandsFree("chat");
@@ -6512,7 +6533,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 109;
+const SHELL_VERSION = 110;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */
