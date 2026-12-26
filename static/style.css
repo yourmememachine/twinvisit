@@ -1211,9 +1211,7 @@ body.demo-fullscreen #demo-stage.thinking #demo-avatar,
    crossfade movement. Mouth viseme layer clipped to mouth
    region, blink clipped to eye region; everything else frozen. */
 .talk-avatar .face-smile, .talk-avatar .face-laugh,
-.talk-avatar .face-concern, .talk-avatar .face-angry,
-.talk-avatar .face-surprised, .talk-avatar .face-thinking,
-.talk-avatar .face-sad {
+.talk-avatar .face-concern {
   opacity: 0 !important; animation: none !important;
   transform: none !important; transition: none !important;
 }
@@ -1552,13 +1550,11 @@ body.clone-fullscreen #chat-diag { bottom: calc(288px + var(--safe-bottom, 0px))
   mask-image: radial-gradient(ellipse 47% 31% at 50% 45%, #000 60%, transparent 79%);
   transition: opacity .35s ease !important;
 }
-.talk-stage.emo-warm .face-smile,
-.talk-stage.emo-happy .face-laugh, .talk-stage.emo-playful .face-laugh,
-.talk-stage.emo-concerned .face-concern,
-.talk-stage.emo-angry .face-angry,
-.talk-stage.emo-surprised .face-surprised,
-.talk-stage.emo-thoughtful .face-thinking,
-.talk-stage.emo-sad .face-sad { opacity: 1 !important; }
+.talk-stage.emo-warm .face-smile, .talk-stage.emo-happy .face-smile,
+.talk-stage.emo-surprised .face-smile,
+.talk-stage.emo-playful .face-laugh,
+.talk-stage.emo-concerned .face-concern, .talk-stage.emo-sad .face-concern,
+.talk-stage.emo-angry .face-concern { opacity: 1 !important; }
 .talk-avatar .face-talk {
   transition: opacity .07s linear !important;
 }
@@ -1573,19 +1569,15 @@ body.clone-fullscreen #chat-diag { bottom: calc(288px + var(--safe-bottom, 0px))
 }
 @media (prefers-reduced-motion: reduce) {
   .talk-avatar .face-smile, .talk-avatar .face-laugh,
-  .talk-avatar .face-concern, .talk-avatar .face-angry,
-  .talk-avatar .face-surprised, .talk-avatar .face-thinking,
-  .talk-avatar .face-sad, .talk-avatar .face-talk,
+  .talk-avatar .face-concern, .talk-avatar .face-talk,
   #demo-avatar .face-blink, #chat-avatar .face-blink {
     transition: none !important;
   }
 }
 
-/* ===== v101 stronger expressions: angry/surprised/thinking/sad
-   same-face frames + happy uses laugh. Opacity crossfade ONLY:
+/* ===== v101 stronger expressions: REMOVED in v105 (previous
+   v99 smile/laugh/concern set restored at owner request). Opacity crossfade ONLY:
    no tilt, bounce, nod, gaze or drawn cartoon eyes. ===== */
-.talk-avatar .face-angry, .talk-avatar .face-surprised,
-.talk-avatar .face-thinking, .talk-avatar .face-sad { opacity: 0; }
 .talk-stage.emo-playful .talk-avatar,
 .talk-stage.emo-thoughtful .talk-avatar,
 .talk-stage.emo-concerned .talk-avatar,
@@ -1621,23 +1613,31 @@ body.demo-fullscreen #demo-stage.speaking #demo-avatar,
   animation: none !important;
 }
 
-/* ===== v103 expressions visible: every expression layer masked
+/* ===== v103/v105 expressions visible: previous expression layers masked
    + z-index above base, below mouth(3)/blink(4). Warm smile is
    the speaking default (JS speakingEmotion). No motion. ===== */
 .talk-avatar .face-smile, .talk-avatar .face-laugh,
-.talk-avatar .face-concern, .talk-avatar .face-angry,
-.talk-avatar .face-surprised, .talk-avatar .face-thinking,
-.talk-avatar .face-sad {
+.talk-avatar .face-concern {
   z-index: 2;
   -webkit-mask-image: radial-gradient(ellipse 52% 36% at 50% 44%, #000 62%, transparent 82%);
   mask-image: radial-gradient(ellipse 52% 36% at 50% 44%, #000 62%, transparent 82%);
   transition: opacity .3s ease !important;
   animation: none !important; transform: none !important;
 }
-.talk-stage.emo-warm .face-smile,
-.talk-stage.emo-happy .face-laugh, .talk-stage.emo-playful .face-laugh,
-.talk-stage.emo-concerned .face-concern,
-.talk-stage.emo-angry .face-angry,
-.talk-stage.emo-surprised .face-surprised,
-.talk-stage.emo-thoughtful .face-thinking,
-.talk-stage.emo-sad .face-sad { opacity: 1 !important; }
+.talk-stage.emo-warm .face-smile, .talk-stage.emo-happy .face-smile,
+.talk-stage.emo-surprised .face-smile,
+.talk-stage.emo-playful .face-laugh,
+.talk-stage.emo-concerned .face-concern, .talk-stage.emo-sad .face-concern,
+.talk-stage.emo-angry .face-concern { opacity: 1 !important; }
+
+/* ===== v105 previous expressions restored (owner request):
+   ONLY the v99 set — smile / laugh / concern. The v101
+   angry/surprised/thinking/sad frames are removed; those
+   emotions map onto the previous set (angry/sad->concern,
+   surprised->smile, thoughtful->base). Lips (v102) and
+   voice (v104) unchanged. No motion. ===== */
+.talk-stage.emo-warm .face-smile, .talk-stage.emo-happy .face-smile,
+.talk-stage.emo-surprised .face-smile,
+.talk-stage.emo-playful .face-laugh,
+.talk-stage.emo-concerned .face-concern, .talk-stage.emo-sad .face-concern,
+.talk-stage.emo-angry .face-concern { opacity: 1 !important; }

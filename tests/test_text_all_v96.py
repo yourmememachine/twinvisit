@@ -40,6 +40,6 @@ def test_clause_streaming_kept():
     assert "fetchDemoSentence(sentences[i + 1], lang)" in js
 
 def test_shell_v96():
-    assert "SHELL_VERSION = 104" in (ROOT / "app/main.py").read_text()
-    assert "SHELL_VERSION = 104" in (ROOT / "static/app.js").read_text()
-    assert "twinvisit-shell-v104" in (ROOT / "static/sw.js").read_text()
+    assert "SHELL_VERSION = 105" in (ROOT / "app/main.py").read_text()
+    assert "SHELL_VERSION = 105" in (ROOT / "static/app.js").read_text()
+    assert "twinvisit-shell-v105" in (ROOT / "static/sw.js").read_text()
