@@ -631,7 +631,12 @@ def _search_one(kind:str,query:str)->list[str]:
                 headers={"User-Agent":"Mozilla/5.0 TwinVisit/1.0",
                          "Accept-Language":"en-US"})
             with _open(req,14) as res:
-                raw=res.read(2*1024*1024).decode("utf-8","replace")
+                try:
+                    raw=res.read(2*1024*1024).decode("utf-8","replace")
+                except Exception as exc:  # IncompleteRead: use partial
+                    raw=(getattr(exc,"partial",b"") or b"").decode(
+                        "utf-8","replace")
+                    if not raw: raise
             day=time.strftime("%d %b %Y"); out=[]; seen=set()
             for m in re.finditer(
                     r'"videoRenderer":\{"videoId":"([\w-]{11})".*?'
