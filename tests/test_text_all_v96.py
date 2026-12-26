@@ -20,13 +20,13 @@ def test_demo_longer_conversational_with_accuracy_guard(monkeypatch):
     monkeypatch.setattr(brain, "local_brain_enabled", lambda: False)
     out = brain.answer("Maya", [], "I feel lonely lately, talk with me",
                        demo=True, reply_language="en-US")
-    assert out and seen["max_tokens"] == 800
+    assert out and seen["max_tokens"] == 2000
     assert seen["temperature"] == 0.7
-    assert "four to eight sentences" in seen["system"]
+    assert "no short cutoff" in seen["system"]
     assert "full paragraphs" in seen["system"]
     brain.answer("Maya", [], "who is the CEO of Netflix today",
                  demo=True, reply_language="en-US")
-    assert seen["temperature"] == 0.2 and seen["max_tokens"] == 800
+    assert seen["temperature"] == 0.2 and seen["max_tokens"] == 2000
 
 def test_all_26_picker_languages_present():
     assert len(languages.LANGUAGES) == 26
@@ -37,9 +37,9 @@ def test_all_26_picker_languages_present():
 def test_clause_streaming_kept():
     js = (ROOT / "static/app.js").read_text()
     assert "function splitClauses(text)" in js
-    assert "fetchDemoSentence(sentences[i + 1], lang)" in js
+    assert "queueClause(i + 3)" in js
 
 def test_shell_v96():
-    assert "SHELL_VERSION = 107" in (ROOT / "app/main.py").read_text()
-    assert "SHELL_VERSION = 107" in (ROOT / "static/app.js").read_text()
-    assert "twinvisit-shell-v107" in (ROOT / "static/sw.js").read_text()
+    assert "SHELL_VERSION = 108" in (ROOT / "app/main.py").read_text()
+    assert "SHELL_VERSION = 108" in (ROOT / "static/app.js").read_text()
+    assert "twinvisit-shell-v108" in (ROOT / "static/sw.js").read_text()

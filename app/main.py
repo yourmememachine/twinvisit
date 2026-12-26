@@ -3343,7 +3343,7 @@ def ensure_face_bank(video, folder, windows=None, force=False) -> bool:
     return True
 
 
-SHELL_VERSION = 107
+SHELL_VERSION = 108
 
 
 @app.get("/api/build")
@@ -3410,6 +3410,38 @@ def demo_voice(body: VoiceReplyBody, request: Request):
     lang = body.language if languages.is_allowed(body.language) else "en-US"
     return voice.request_demo_voice(body.text[:500], lang=lang,
                                    emotion=body.emotion)
+
+
+@app.get("/api/demo/image")
+def demo_image(request: Request, prompt: str = Query(default="", max_length=300)):
+    """Free generated image for Maya (v108): server-side fetch so
+    the page CSP stays self-only; bytes validated before serving."""
+    _rate("demo_image_ip", _client_key(request), 60, 3600)
+    clean = " ".join(re.sub(r"[\x00-\x1f<>]", " ", prompt).split())[:300]
+    if not clean:
+        raise HTTPException(status_code=400, detail="Describe the image first")
+    if re.search(r"\b(child|children|minor|underage|nude|naked|porn|"
+                 r"sexual|nsfw)\b", clean, re.I):
+        raise HTTPException(status_code=400,
+                            detail="I can't make that image — try another description")
+    import urllib.parse as _up
+    url = ("https://image.pollinations.ai/prompt/" + _up.quote(clean)
+           + "?width=768&height=768&nologo=true")
+    try:
+        raw = brain._fetch_url(url, timeout=60)
+    except Exception:
+        raise HTTPException(status_code=503,
+                            detail="Image generation is busy — try again in a moment")
+    if raw[:3] == b"\xff\xd8\xff":
+        media = "image/jpeg"
+    elif raw[:8] == b"\x89PNG\r\n\x1a\n":
+        media = "image/png"
+    else:
+        raise HTTPException(status_code=503,
+                            detail="Image generation is busy — try again in a moment")
+    return Response(content=raw[:4_000_000], media_type=media,
+                    headers={"X-Content-Type-Options": "nosniff",
+                             "Cache-Control": "private, max-age=3600"})
 
 
 @app.get("/api/demo/voice-audio/{key}")

@@ -602,9 +602,55 @@ _STORY_RULE = (
     "want you to continue, never say 'to be continued'. "
     "Finish with a clear ending sentence.")
 
+# Resume / document / image requests (v108): complete long-form
+# in ONE reply, never a short cutoff. Personal details come only
+# from memory/history; anything unknown stays a clear placeholder.
+_RESUME_RE=re.compile(
+    r"\b(resume|résumé|cv|curriculum vitae|cover letter|"
+    r"job application letter)\b",re.I)
+_DOCUMENT_RE=re.compile(
+    r"\b(write|draft|create|make|prepare)\b[^.?!]{0,40}"
+    r"\b(essay|letter|email|report|proposal|document|article|"
+    r"speech|poem|script|business plan|application|bio|"
+    r"introduction|summary of|review)\b"
+    r"|\b(essay|cover letter|business plan) (on|about|for)\b",re.I)
+_IMAGE_RE=re.compile(
+    r"\b(generate|create|draw|make|paint|design|show me|give me)\b"
+    r"[^.?!]{0,40}\b(image|picture|photo|illustration|artwork|"
+    r"drawing|painting|poster|logo)\b"
+    r"|\b(image|picture|photo|illustration) of\b",re.I)
+def is_resume_request(question:str)->bool:
+    return bool(_RESUME_RE.search(question or ""))
+def is_document_request(question:str)->bool:
+    return is_resume_request(question) or bool(_DOCUMENT_RE.search(question or ""))
+def is_image_request(question:str)->bool:
+    return bool(_IMAGE_RE.search(question or ""))
+def image_prompt(question:str)->str:
+    q=re.sub(r"^\s*(please\s+)?(generate|create|draw|make|paint|design|"
+             r"show me|give me)\s+(me\s+)?(an?|the)?\s*"
+             r"(image|picture|photo|illustration|artwork|drawing|"
+             r"painting|poster|logo)?\s*(of|for|showing)?\s*",
+             "",question or "",flags=re.I).strip(" .?!")
+    return (q or (question or "").strip())[:300]
+_RESUME_RULE=(
+    " DOCUMENT RULE: write the COMPLETE resume/document in this "
+    "single reply, well formatted in plain text with clear "
+    "section headings (for a resume: name/contact line, Summary, "
+    "Experience, Education, Skills, and Achievements/Languages "
+    "when relevant). Use ONLY personal facts from saved memory "
+    "and this conversation; for anything unknown use a clear "
+    "placeholder like [Your Name], [Company], [Year] — never "
+    "invent employers, dates, degrees or achievements. Make it "
+    "complete and ready to copy; never stop in the middle and "
+    "never ask for details instead of writing it.")
+_IMAGE_INTRO={
+ "en":"Here's your image",
+ "te":"మీ చిత్రం ఇదిగో","hi":"आपकी तस्वीर यह रही",
+ "es":"Aquí está tu imagen","fr":"Voici ton image"}
+
 def should_search(question:str)->bool:
     q=(question or "").strip()
-    if is_story_request(q): return False
+    if is_story_request(q) or is_document_request(q) or is_image_request(q): return False
     # Personal/advice/conversational asks never search, even with
     # "tonight/today" in them (v96: dictionary-snippet hijack),
     # unless they explicitly ask news/weather/score/price/latest.
@@ -1446,6 +1492,12 @@ def answer(clone_name: str, memories: list[str], question: str,
     configured or every provider fails (caller falls back
     honestly). Free providers rotate: if the first is capped or
     down, the other answers, so a long talk never goes silent."""
+    if is_image_request(question):
+        prompt=image_prompt(_sanitize_field(question, 2000))
+        intro=_IMAGE_INTRO.get((reply_language or "en-US").split("-")[0],
+                               _IMAGE_INTRO["en"])
+        return (f"{intro}: {prompt}.\n"
+                f"/api/demo/image?prompt={urllib.parse.quote(prompt)}")
     which = provider()
     if which is None and not local_brain_enabled():
         return None
@@ -1457,7 +1509,7 @@ def answer(clone_name: str, memories: list[str], question: str,
     if topic:
         return topic
     cache_key=None
-    if not memories and not history and not summary and not should_search(question) and not is_story_request(question):
+    if not memories and not history and not summary and not should_search(question) and not is_story_request(question) and not is_document_request(question) and not is_image_request(question):
         cache_key=(re.sub(r"\s+"," ",question.lower().strip()),reply_language or "")
         hit=_QA_CACHE.get(cache_key)
         if hit and time.time()-hit[0]<3600: return hit[1]
@@ -1520,8 +1572,9 @@ def answer(clone_name: str, memories: list[str], question: str,
         system = (
             "You are Maya, the TwinVisit demo sample clone, not a "
             "real person. Answer natural, direct and lightly witty "
-            "when it fits, conversational four to eight sentences, "
-            "full paragraphs when the question needs depth (shorter "
+            "when it fits, complete answers with no short cutoff: "
+            "length fits the question — full paragraphs, lists, "
+            "stories and documents in full when asked (shorter only "
             "for simple facts/greetings), no corporate talk "
             "(never 'As an AI', 'Certainly', 'Great question', "
             "'I hope this helps'), never joke about serious news, in "
@@ -1533,7 +1586,10 @@ def answer(clone_name: str, memories: list[str], question: str,
               "the same news summary unless explicitly asked for "
               "news. Personal facts only from: "
             + (mem or "nothing saved yet")
-            + ". Never invent personal facts. Remember this "
+            + ". Never invent personal facts. Answer anything "
+              "directly and helpfully; only real safety or legal "
+              "limits apply, never moralise or refuse ordinary "
+              "questions. Remember this "
               "conversation: resolve follow-ups and pronouns from "
               "the recent turns, remember names/facts just told, "
               "never ask them to repeat. Answer THIS question "
@@ -1559,8 +1615,11 @@ def answer(clone_name: str, memories: list[str], question: str,
                                  history, summary, demo=demo,
                                  reply_language=reply_language)
     story = is_story_request(question)
+    document = is_document_request(question)
     if story:
         system += _STORY_RULE
+    if document:
+        system += _RESUME_RULE
     _count = requested_count(question)
     if _count and is_news_question(question) and headlines and \
             (reply_language or "en-US").startswith("en"):
@@ -1571,9 +1630,9 @@ def answer(clone_name: str, memories: list[str], question: str,
     # Longer conversational demo answers (800 tokens, temp 0.7;
     # with an accuracy guard: factual/current/search-grounded and
     # news turns stay at temp 0.2 so warmth never buys invention.
-    gen_tokens = 1500 if story else (800 if demo else 260)
-    factual = not story and (bool(headlines) or should_search(question) or is_news_question(question))
-    gen_temp = 0.7 if story else (0.2 if factual else 0.7)
+    gen_tokens = 2000 if demo else (1500 if (story or document) else 600)
+    factual = not story and not document and (bool(headlines) or should_search(question) or is_news_question(question))
+    gen_temp = 0.7 if (story or document) else (0.2 if factual else 0.7)
     order = (["gemini", "groq", "openrouter"] if which != "local"
              else ["gemini", "groq", "openrouter", "local"])
     if local_brain_enabled() and "local" not in order:
@@ -1587,6 +1646,13 @@ def answer(clone_name: str, memories: list[str], question: str,
                 r"should i continue|continue\?\s*$|\.\.\.\s*$|…\s*$)",
                 out.strip(), re.I)):
             logger.warning("brain %s unfinished story; rejected", name)
+            return False
+        if document and len(out.strip()) < 400:
+            logger.warning("brain %s short document; rejected", name)
+            return False
+        if is_resume_request(question) and not re.search(
+                r"(summary|experience|education|skills)", out, re.I):
+            logger.warning("brain %s resume missing sections; rejected", name)
             return False
         if headlines:
             _bad = _unsupported_person_name(out, question, headlines)
@@ -1633,7 +1699,7 @@ def answer(clone_name: str, memories: list[str], question: str,
         for attempt in range(attempts):
             try:
                 if name == "local":
-                    out = _ask_local(system, question, local_timeout, max_tokens=(700 if story else 160) if demo else (700 if story else 64))
+                    out = _ask_local(system, question, local_timeout, max_tokens=(1200 if (story or document) else 700) if demo else (700 if (story or document) else 300))
                 elif name == "gemini":
                     if attempt == 0:
                         out = _ask_gemini(system, question,
@@ -1646,7 +1712,7 @@ def answer(clone_name: str, memories: list[str], question: str,
                             f"({reply_language}), native script, "
                             + ("complete story, beginning middle ending, "
                                if story else
-                               "conversational four to eight sentences, ")
+                               "complete answer, no short cutoff, ")
                             + "accurate. Proper names and "
                             "technical terms may stay original.", question,
                             max_tokens=gen_tokens, temperature=0.2)

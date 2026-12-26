@@ -4545,10 +4545,49 @@ function setDemoMode(mode) {
   }[mode] || "Here with you";
 }
 
+/* Full text reply always shown (v108): Maya's complete answer
+   sits in her bubble while she speaks — this is chat text, not
+   a caption overlay. Generated images render inside the bubble;
+   long documents get a Copy button. */
+function renderMayaBubble(li, text) {
+  li.textContent = "";
+  const imgMatch = String(text).match(/\/api\/demo\/image\?prompt=[^\s]+/);
+  const shown = String(text).replace(/\s*\/api\/demo\/image\?prompt=[^\s]+/, "").trim();
+  const span = document.createElement("span");
+  span.className = "bubble-text";
+  span.textContent = shown;
+  li.appendChild(span);
+  if (imgMatch) {
+    const img = document.createElement("img");
+    img.className = "maya-img";
+    img.alt = shown || "Generated image";
+    img.loading = "lazy";
+    img.src = imgMatch[0];
+    li.appendChild(img);
+  }
+  if (shown.length > 600) {
+    const copy = document.createElement("button");
+    copy.type = "button"; copy.className = "bubble-copy";
+    copy.textContent = "Copy";
+    copy.addEventListener("click", () => {
+      if (navigator.clipboard) navigator.clipboard.writeText(shown);
+      copy.textContent = "Copied";
+      setTimeout(() => { copy.textContent = "Copy"; }, 1600);
+    });
+    li.appendChild(copy);
+  }
+  const sc = $("demo-scroll");
+  if (sc) requestAnimationFrame(() => { sc.scrollTop = sc.scrollHeight; });
+  return li;
+}
+function showMayaReply(text, li) {
+  return renderMayaBubble(li || demoBubble("", false), text);
+}
 function demoBubble(text, mine) {
   const li = document.createElement("li");
-  if (mine) li.className = "me";
+  li.className = mine ? "me" : "maya";
   const span = document.createElement("span");
+  span.className = "bubble-text";
   span.textContent = text;
   li.appendChild(span);
   appendTranscript($("demo-messages"), li, true);
@@ -4637,6 +4676,13 @@ async function fetchDemoSentenceRetry(sentence, lang) {
 }
 async function demoSpeakReply(answer, startedAt, lang, skipBubbles, serverEmotion) {
   lastReply.demo = answer;
+  // Voice never reads URLs; a long document is spoken as a short
+  // intro while the full text stays on screen (stories in full).
+  answer = String(answer).replace(/\s*\/api\/demo\/image\?prompt=[^\s]+/g, "").trim();
+  if (answer.length > 2500 && /(summary|experience|education|skills)/i.test(answer)) {
+    const intro = splitClauses(answer).slice(0, 2).join(" ");
+    answer = intro + " The full text is on your screen — tap Copy to keep it.";
+  }
   // Server emotion (reply field) wins over the client lexicon;
   // a sad/concerned visitor still gets the gentle face.
   const replyEmo = EMOTIONS[serverEmotion] ? serverEmotion : emotionFor(answer);
@@ -4770,11 +4816,11 @@ function demoSend(textOverride, spokenOverride) {
             const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
             if (!line.trim()) continue;
             try { const ev = JSON.parse(line);
-              if (ev.type === "clause" && thinkingLi) thinkingLi.textContent = ev.text;
+              if (ev.type === "clause" && thinkingLi) showMayaReply(ev.text, thinkingLi);
               if (ev.type === "done") { answer = ev.answer;
                 answerEmotion = ev.emotion || null;
                 answerLang = ev.language || lang || "en-US";
-                if (thinkingLi && answer) thinkingLi.textContent = answer; }
+                if (thinkingLi && answer) showMayaReply(answer, thinkingLi); }
             } catch (e) {}
           } }
       } else if (res.ok) { const out = await res.json(); answer = out.answer;
@@ -4782,7 +4828,7 @@ function demoSend(textOverride, spokenOverride) {
         answerLang = out.language || lang || detectLanguage(text) || "en-US"; }
     } catch (e) { /* localized fallback below */ }
     const finalAnswer = answer || demoReply(text, answerLang);
-    if (thinkingLi) { if (answer) thinkingLi.textContent = finalAnswer; else thinkingLi.remove(); }
+    if (thinkingLi) { if (answer) showMayaReply(finalAnswer, thinkingLi); else thinkingLi.remove(); }
     demoHistory.push({ role: "you", text });
     demoHistory.push({ role: "maya", text: finalAnswer });
     if (demoHistory.length > 24) demoHistory.splice(0, demoHistory.length - 24);
@@ -6466,7 +6512,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 107;
+const SHELL_VERSION = 108;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

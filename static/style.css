@@ -500,6 +500,20 @@ body.chat-view.kb-open main { padding-bottom: calc(8px + var(--safe-bottom)); }
   background: var(--card); color: var(--ivory);
   justify-content: flex-start; animation: page-in 220ms ease-out;
   overflow-wrap: anywhere;
+  white-space: pre-wrap; text-align: left;
+}
+.chat-list li.maya { align-self: flex-start; }
+.chat-list .bubble-text { white-space: pre-wrap; }
+.chat-list .maya-img {
+  display: block; max-width: 100%; width: 320px; height: auto;
+  border-radius: 14px; margin-top: 10px;
+  border: 1px solid var(--border-soft);
+}
+.chat-list .bubble-copy {
+  display: block; margin-top: 10px; padding: 6px 14px;
+  border-radius: 999px; border: 1px solid var(--gold);
+  background: transparent; color: var(--gold);
+  font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
 }
 .chat-list li.me {
   align-self: flex-end;

@@ -16,15 +16,15 @@ def test_detector_all_languages():
     assert not is_story_request("what is the news today")
 
 def test_tokens_story_only():
-    assert "gen_tokens = 1500 if story else (800 if demo else 260)" in BRAIN
+    assert "gen_tokens = 2000 if demo else (1500 if (story or document) else 600)" in BRAIN
     assert "COMPLETE" in BRAIN and "to be continued" in BRAIN
     assert "unfinished story; rejected" in BRAIN
 
 def test_voice_clause_stream_long():
     # long reply spoken clause by clause, next prefetched
     assert "const sentences = splitClauses(answer);" in JS
-    assert "fetchDemoSentence(sentences[i + 1], lang)" in JS
+    assert "queueClause(i + 3)" in JS
 
 def test_shell_v100():
-    assert "SHELL_VERSION = 107" in (ROOT/"app/main.py").read_text()
-    assert "twinvisit-shell-v107" in (ROOT/"static/sw.js").read_text()
+    assert "SHELL_VERSION = 108" in (ROOT/"app/main.py").read_text()
+    assert "twinvisit-shell-v108" in (ROOT/"static/sw.js").read_text()
