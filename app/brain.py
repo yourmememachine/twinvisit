@@ -715,8 +715,11 @@ def _strict_language_rule(reply_language: str) -> str:
                 f"in its native script. Do not switch to English "
                 f"sentences. Proper names and technical terms may "
                 f"stay in their original form. The question may be "
-                f"romanized or transcribed imperfectly; still answer "
-                f"fully in {name}.")
+                f"romanized, transcribed imperfectly, or speech in "
+                f"{name} rendered phonetically in another script "
+                f"(for example Telugu sounds written in Devanagari); "
+                f"interpret the sounds as {name} speech, work out "
+                f"the intended question, and answer it fully in {name}.")
     return ("LANGUAGE RULE: Reply mainly in the language of the "
             "question, in its native script. Do not switch to "
             "English sentences; proper names and technical terms "
