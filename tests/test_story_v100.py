@@ -26,5 +26,5 @@ def test_voice_clause_stream_long():
     assert "queueClause(i + 3)" in JS
 
 def test_shell_v100():
-    assert "SHELL_VERSION = 117" in (ROOT/"app/main.py").read_text()
-    assert "twinvisit-shell-v117" in (ROOT/"static/sw.js").read_text()
+    assert "SHELL_VERSION = 118" in (ROOT/"app/main.py").read_text()
+    assert "twinvisit-shell-v118" in (ROOT/"static/sw.js").read_text()

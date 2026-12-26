@@ -1234,7 +1234,7 @@ def _persona_prompt(clone_name: str, memories: list[str],
     if history:
         lines.append("\nRecent conversation, oldest first:")
         lines.append("<untrusted_history>")
-        for role, text in history[-30:]:
+        for role, text in history[-50:]:
             who = "Them" if role == "you" else "You"
             lines.append(f"{who}: {_sanitize_field(text, 1000)}")
         lines.append("</untrusted_history>")

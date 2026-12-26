@@ -4587,7 +4587,63 @@ function demoReply(question, lang) {
 const demoState = { mode: "idle", speakToken: 0, cameraStream: null,
   recognition: null, handsFree: false, relistenTimer: null,
   noSpeechStreak: 0 };
-const demoHistory = []; // recent turns, sent for conversation context
+/* Persistent Maya chat history (v118): kept ONLY on this device
+   (localStorage), never stored server-side for guests; the recent
+   turns ride along with each question so follow-ups resolve, and
+   Forget me wipes it. 80 turns kept, 40 sent. */
+const DEMO_HISTORY_KEY = "twinvisit_maya_history_v1";
+const MAX_HISTORY_TURNS = 80;
+const MAX_HISTORY_SENT = 40;
+let demoHistory = [];
+let demoHistoryReplayed = false;
+function loadDemoHistory() {
+  try {
+    const raw = localStorage.getItem(DEMO_HISTORY_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(parsed)) {
+      demoHistory = parsed
+        .filter((t) => t && (t.role === "you" || t.role === "maya") && t.text)
+        .map((t) => ({ role: t.role, text: String(t.text).slice(0, 2000) }))
+        .slice(-MAX_HISTORY_TURNS);
+    }
+  } catch (e) { demoHistory = []; /* corrupt/blocked storage */ }
+}
+function saveDemoHistory() {
+  try {
+    localStorage.setItem(DEMO_HISTORY_KEY,
+      JSON.stringify(demoHistory.slice(-MAX_HISTORY_TURNS)));
+  } catch (e) { /* storage full/blocked: chat still works */ }
+}
+function clearDemoHistory() {
+  demoHistory = [];
+  demoHistoryReplayed = true; // nothing to replay after a wipe
+  try { localStorage.removeItem(DEMO_HISTORY_KEY); } catch (e) {}
+  const box = $("demo-messages");
+  if (box) box.innerHTML = "";
+}
+function pushDemoHistory(youText, mayaText) {
+  demoHistory.push({ role: "you", text: String(youText).slice(0, 2000) });
+  demoHistory.push({ role: "maya", text: String(mayaText).slice(0, 2000) });
+  if (demoHistory.length > MAX_HISTORY_TURNS)
+    demoHistory.splice(0, demoHistory.length - MAX_HISTORY_TURNS);
+  saveDemoHistory();
+}
+function demoHistoryForSend() {
+  // Cap each turn so 40 turns stay well inside the body limit.
+  return demoHistory.slice(-MAX_HISTORY_SENT)
+    .map((t) => ({ role: t.role, text: t.text.slice(0, 500) }));
+}
+function replayDemoHistory() {
+  if (demoHistoryReplayed) return;
+  demoHistoryReplayed = true;
+  demoHistory.forEach((turn) => {
+    if (turn.role === "you") demoBubble(turn.text, true);
+    else showMayaReply(turn.text);
+  });
+  const sc = $("demo-scroll");
+  if (sc) requestAnimationFrame(() => { sc.scrollTop = sc.scrollHeight; });
+}
+loadDemoHistory();
 let demoTypingTimer = null; // single-instance; cleared on send/end/leave
 function clearDemoTyping() {
   if (demoTypingTimer) { clearTimeout(demoTypingTimer); demoTypingTimer = null; }
@@ -4902,7 +4958,7 @@ function demoSend(textOverride, spokenOverride, opts) {
       const res = await fetch("/api/demo/chat/stream", {
         method: "POST", headers: demoMemoryHeaders(),
         body: JSON.stringify({ question: text, spoken_language: lang, language: picked,
-                               history: demoHistory.slice(-12) }),
+                               history: demoHistoryForSend() }),
         signal: ctl.signal,
       }).finally(() => clearTimeout(killer));
       if (res.ok && res.body && res.body.getReader) {
@@ -4927,9 +4983,7 @@ function demoSend(textOverride, spokenOverride, opts) {
     } catch (e) { /* localized fallback below */ }
     const finalAnswer = answer || demoReply(text, answerLang);
     if (thinkingLi) { if (answer) showMayaReply(finalAnswer, thinkingLi); else thinkingLi.remove(); }
-    demoHistory.push({ role: "you", text });
-    demoHistory.push({ role: "maya", text: finalAnswer });
-    if (demoHistory.length > 24) demoHistory.splice(0, demoHistory.length - 24);
+    pushDemoHistory(text, finalAnswer);
     // Answer + voice + next mic turn all follow the asked language.
     demoMemory.language = picked; // picker stays as the user set it
     if (speakReply) {
@@ -5013,8 +5067,7 @@ async function demoSendUpload(question) {
   } catch (e) { /* fallback below */ }
   const finalAnswer = answer || "I couldn't read that file — try again.";
   showMayaReply(finalAnswer, thinkingLi);
-  demoHistory.push({ role: "you", text: question || ("[file] " + f.name) });
-  demoHistory.push({ role: "maya", text: finalAnswer });
+  pushDemoHistory(question || ("[file] " + f.name), finalAnswer);
   setDemoMode("idle");
 }
 $("demo-send").addEventListener("click", () => {
@@ -5089,6 +5142,7 @@ $("demo-camera-toggle").addEventListener("click", async () => {
 $("welcome-demo").addEventListener("click", async () => {
   primeSpeech(); // inside the tap: unlocks audio on iPhone Safari
   show("demo");
+  replayDemoHistory(); // past chats back on screen (v118)
   const mem = await loadDemoMemory();
   $("demo-memory-indicator").textContent = "Memory on";
   const userLang = savedDemoLanguage() ||
@@ -5140,6 +5194,7 @@ $("demo-forget").addEventListener("click", async () => {
     await fetch("/api/demo/memory", { method: "DELETE", headers: demoMemoryHeaders() });
   } catch (e) { /* still clear locally */ }
   demoMemory = { name: "", language: "en-US", facts: [], summary: "", visits: 0, returning: false };
+  clearDemoHistory(); // on-device chat history + bubbles gone too
   $("demo-status").textContent = "Forgotten — demo memory deleted";
   $("demo-memory-indicator").textContent = "Memory off";
   setDemoMode("idle");
@@ -6700,7 +6755,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 117;
+const SHELL_VERSION = 118;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

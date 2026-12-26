@@ -3346,7 +3346,7 @@ def ensure_face_bank(video, folder, windows=None, force=False) -> bool:
     return True
 
 
-SHELL_VERSION = 117
+SHELL_VERSION = 118
 
 
 @app.get("/api/build")
@@ -3897,7 +3897,7 @@ class DemoChatBody(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
     spoken_language: str | None = Field(default=None, max_length=20)
     language: str | None = Field(default=None, max_length=20)
-    history: list[dict] = Field(default_factory=list, max_length=24)
+    history: list[dict] = Field(default_factory=list, max_length=40)
 
 
 
@@ -4008,7 +4008,7 @@ def demo_chat(body: DemoChatBody, request: Request):
         answer = None  # never an English canned line in another voice
     source = "instant" if answer else "fallback"
     history = []
-    for turn in (body.history or [])[-12:]:
+    for turn in (body.history or [])[-40:]:
         if isinstance(turn, dict) and turn.get("text"):
             history.append((str(turn.get("role") or "you")[:12],
                             str(turn["text"])[:500]))

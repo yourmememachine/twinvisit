@@ -3,9 +3,9 @@ ROOT = Path(__file__).resolve().parent.parent
 JS = (ROOT / "static/app.js").read_text()
 
 def test_shell88_everywhere():
-    assert "SHELL_VERSION = 117" in (ROOT/"app/main.py").read_text()
-    assert "SHELL_VERSION = 117" in JS
-    assert "twinvisit-shell-v117" in (ROOT/"static/sw.js").read_text()
+    assert "SHELL_VERSION = 118" in (ROOT/"app/main.py").read_text()
+    assert "SHELL_VERSION = 118" in JS
+    assert "twinvisit-shell-v118" in (ROOT/"static/sw.js").read_text()
     html = (ROOT/"static/index.html").read_text()
     assert "/app.js?v=109" in html and "/style.css?v=109" in html
 
