@@ -39,7 +39,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
@@ -3334,7 +3334,7 @@ def ensure_face_bank(video, folder, windows=None, force=False) -> bool:
     return True
 
 
-SHELL_VERSION = 80
+SHELL_VERSION = 81
 
 
 @app.get("/api/build")
@@ -3733,6 +3733,27 @@ def demo_chat(body: DemoChatBody, request: Request):
             "source": source, "brain_configured": brain.configured(),
             "guest": _demo_user(request) is None,
             "seconds_remaining": None, "warning": False}
+
+
+@app.post("/api/demo/chat/stream")
+def demo_chat_stream(body: DemoChatBody, request: Request):
+    """NDJSON: thinking event immediately (<0.1s first response),
+    then answer clauses as soon as the brain returns; first-clause
+    voice is prefetched inside demo_chat. Full cloud answer still
+    takes as long as the provider takes — stated honestly."""
+    import json as _json
+    def gen():
+        yield _json.dumps({"type": "thinking"}) + "\n"
+        out = demo_chat(body, request)
+        answer = out.get("answer") or ""
+        first = prefetch.first_clause(answer)
+        if first:
+            yield _json.dumps({"type": "clause", "text": first,
+                               "language": out.get("language")}) + "\n"
+        yield _json.dumps({"type": "done", **out}) + "\n"
+    return StreamingResponse(gen(), media_type="application/x-ndjson",
+                             headers={"Cache-Control": "no-store",
+                                      "X-Accel-Buffering": "no"})
 
 
 # ---------- talk lines ----------

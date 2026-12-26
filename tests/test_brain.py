@@ -119,6 +119,8 @@ def test_groq_brain_and_news_headlines_in_prompt(client, monkeypatch):
 
     monkeypatch.setenv("GROQ_API_KEY", "test-key-not-real")
     monkeypatch.setattr(brain, "_post_json", fake_post)
+    monkeypatch.setattr(brain, "_gemini_key", lambda: None)
+    monkeypatch.setattr(brain, "web_search", lambda q, limit=6: [])
     monkeypatch.setattr(brain, "fetch_headlines",
                         lambda limit=12: ["Summit reaches trade deal — leaders sign"])
     tok = _register(client, "a@example.com")
@@ -128,7 +130,7 @@ def test_groq_brain_and_news_headlines_in_prompt(client, monkeypatch):
     assert out["source"] == "brain"
     assert "summit" in out["answer"].lower()
     assert "api.groq.com" in seen["url"]
-    assert "Today's headlines" in seen["system"]
+    assert "Live internet results" in seen["system"]
     assert "Summit reaches trade deal" in seen["system"]
 
 
@@ -159,5 +161,5 @@ def test_news_detection_and_rss_parse(monkeypatch):
     monkeypatch.setattr(brain, "_fetch_url", lambda url, timeout=8: rss)
     brain._NEWS_CACHE.update(at=0.0, headlines=[])
     headlines = brain.fetch_headlines()
-    assert headlines[0] == "Big story — Details here"
-    assert "Second story" in headlines
+    assert headlines[0].endswith("Big story — Details here") and "BBC" in headlines[0]
+    assert any("Second story" in h for h in headlines)

@@ -4501,7 +4501,7 @@ async function fetchDemoSentence(sentence, lang) {
   return null;
 }
 
-async function demoSpeakReply(answer, startedAt, lang) {
+async function demoSpeakReply(answer, startedAt, lang, skipBubbles) {
   lastReply.demo = answer;
   setEmotion("demo", ["sad", "concerned"].includes(userEmotion.demo) ? userEmotion.demo : (emotionFor(answer) !== "neutral" ? emotionFor(answer) : userEmotion.demo));
   const token = ++demoState.speakToken;
@@ -4510,7 +4510,7 @@ async function demoSpeakReply(answer, startedAt, lang) {
   // first clause is fetched/played first below.
   if (token !== demoState.speakToken) return;
   const sentences = splitClauses(answer);
-  if (sentences.length) demoBubble(sentences[0], false); // answer visible before voice loads
+  if (sentences.length && !skipBubbles) demoBubble(sentences[0], false); // answer visible before voice loads
   let prefetched = sentences.length && voiceOn
     ? fetchDemoSentence(sentences[0], lang).catch(() => null) : null;
   if (token !== demoState.speakToken) return;
@@ -4518,7 +4518,7 @@ async function demoSpeakReply(answer, startedAt, lang) {
   for (let i = 0; i < sentences.length; i++) {
     const sentence = sentences[i];
     if (token !== demoState.speakToken) return;
-    if (i > 0) demoBubble(sentence, false);
+    if (i > 0 && !skipBubbles) demoBubble(sentence, false);
     const sentEmo = emotionFor(sentence);
     if (sentEmo !== "neutral") setEmotion("demo", sentEmo);
     const current = prefetched;
@@ -4593,6 +4593,8 @@ function demoSend(textOverride, spokenOverride) {
   userEmotion.demo = emotionFor(text);
   setEmotion("demo", userEmotion.demo);
   demoBubble(text, true);
+  setDemoMode("thinking");
+  const thinkingLi = demoBubble("Maya is thinking…", false); // <0.1s first response
   const picked = $("demo-language") ? $("demo-language").value : "en-US";
   // Romanized Telugu/Hindi typed with picker on English must still
   // answer in that language: detection wins, picker is fallback.
@@ -4600,31 +4602,44 @@ function demoSend(textOverride, spokenOverride) {
   const lang = spokenOverride ||
     (detected !== "en-US" ? detected : picked);
   learnFromDemoText(text, lang);
-  setDemoMode("thinking");
-  const thinkingLi = demoBubble("Maya is thinking…", false);
   return (async () => {
     let answer = null, answerLang = lang;
     try {
       const ctl = new AbortController();
       const killer = setTimeout(() => ctl.abort(), 16000); // fast fallback bubble, never silent
-      const res = await fetch("/api/demo/chat", {
+      const res = await fetch("/api/demo/chat/stream", {
         method: "POST", headers: demoMemoryHeaders(),
         body: JSON.stringify({ question: text, spoken_language: lang,
                                history: demoHistory.slice(-12) }),
         signal: ctl.signal,
       }).finally(() => clearTimeout(killer));
-      if (res.ok) { const out = await res.json(); answer = out.answer;
+      if (res.ok && res.body && res.body.getReader) {
+        const reader = res.body.getReader(); const dec = new TextDecoder();
+        let buf = "";
+        for (;;) { const { done, value } = await reader.read(); if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let nl; while ((nl = buf.indexOf("\n")) >= 0) {
+            const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
+            if (!line.trim()) continue;
+            try { const ev = JSON.parse(line);
+              if (ev.type === "clause" && thinkingLi) thinkingLi.textContent = ev.text;
+              if (ev.type === "done") { answer = ev.answer;
+                answerLang = ev.language || lang || "en-US";
+                if (thinkingLi && answer) thinkingLi.textContent = answer; }
+            } catch (e) {}
+          } }
+      } else if (res.ok) { const out = await res.json(); answer = out.answer;
         answerLang = out.language || lang || detectLanguage(text) || "en-US"; }
     } catch (e) { /* localized fallback below */ }
-    if (thinkingLi) thinkingLi.remove();
     const finalAnswer = answer || demoReply(text, answerLang);
+    if (thinkingLi) { if (answer) thinkingLi.textContent = finalAnswer; else thinkingLi.remove(); }
     demoHistory.push({ role: "you", text });
     demoHistory.push({ role: "maya", text: finalAnswer });
     if (demoHistory.length > 24) demoHistory.splice(0, demoHistory.length - 24);
     // Answer + voice + next mic turn all follow the asked language.
     demoMemory.language = answerLang;
     if ($("demo-language")) $("demo-language").value = answerLang;
-    await demoSpeakReply(finalAnswer, Date.now(), answerLang);
+    await demoSpeakReply(finalAnswer, Date.now(), answerLang, !!answer);
     scheduleRelisten("demo", 500);
   })();
 }
@@ -6298,7 +6313,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 80;
+const SHELL_VERSION = 81;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

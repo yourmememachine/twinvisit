@@ -32,6 +32,7 @@ import os
 import re
 import threading
 import time
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
@@ -45,7 +46,7 @@ _GEMINI_URL = (
 _GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 _DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 _DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
-_TIMEOUT = 25
+_TIMEOUT = 12
 _MAX_LLM_RESPONSE_BYTES = 1_000_000
 
 # Free headline feeds, no key needed. World + Canada (owner is in
@@ -164,6 +165,7 @@ def configured() -> bool:
 
 def _brain_env_value(name: str) -> str | None:
     """Owner key from hidden_files/brain.env (0600, never logged)."""
+    if os.environ.get("TWINVISIT_BRAIN_ENV","").strip()=="0": return None
     try:
         from pathlib import Path
         path = Path(__file__).resolve().parent.parent / "hidden_files" / "brain.env"
@@ -309,8 +311,7 @@ def topic_answer(question: str, language: str = "en-US") -> str | None:
         if tmpl:
             return tmpl.format(name=name, price=float(cached_file))
         return (f"{name} is trading at about ${float(cached_file):,.0f} "
-                "US dollars right now. That is the live spot price I "
-                "just checked. Want the latest crypto news too?")
+                f"US dollars right now ({time.strftime('%d %b %Y')}, Coinbase). ")
     now = time.time()
     cached = _CRYPTO_CACHE.get(symbol)
     if cached and now - cached[0] < 60:
@@ -330,8 +331,7 @@ def topic_answer(question: str, language: str = "en-US") -> str | None:
     if tmpl:
         return tmpl.format(name=name, price=price)
     return (f"{name} is trading at about ${price:,.0f} US dollars "
-            "right now. That is the live spot price I just checked. "
-            "Want the latest crypto news too?")
+            f"right now ({time.strftime('%d %b %Y')}, Coinbase).")
 
 
 def _sanitize_field(value, max_length: int) -> str:
@@ -352,15 +352,152 @@ def _sanitize_field(value, max_length: int) -> str:
     return text[:max_length]
 
 
+def _proxy_candidates():
+    """Stable egress first: per-exec proxy tokens expire and 407
+    for the long-lived server (root cause of dead cloud brain)."""
+    import ssl as _ssl
+    from pathlib import Path as _P
+    out=[]
+    if _P("/run/hatch/egress-tls/ca-bundle.pem").exists():
+        out.append(("http://hatch-egress-proxy:3128","/run/hatch/egress-tls/ca-bundle.pem"))
+    proxy=None
+    try:
+        for line in (_P(__file__).resolve().parent.parent/"hidden_files"/"proxy.env").read_text().splitlines():
+            if "=" in line:
+                k,v=line.split("=",1)
+                if k.strip() in ("https_proxy","HTTPS_PROXY") and v.strip(): proxy=v.strip()
+    except Exception: pass
+    proxy=proxy or os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY")
+    if proxy: out.append((proxy,None))
+    out.append((None,None)); return out
+
+def _open(req, timeout):
+    import ssl as _ssl
+    last=None
+    for proxy_url,cafile in _proxy_candidates():
+        handlers=[urllib.request.ProxyHandler({"https":proxy_url,"http":proxy_url} if proxy_url else {})]
+        if cafile: handlers.append(urllib.request.HTTPSHandler(context=_ssl.create_default_context(cafile=cafile)))
+        try: return urllib.request.build_opener(*handlers).open(req,timeout=timeout)
+        except Exception as exc: last=exc
+    raise last
+
 def _fetch_url(url: str, timeout: float = 8) -> bytes:
     if not url.lower().startswith("https://"):
-        raise ValueError("news feeds must be https")
-    req = urllib.request.Request(url, headers={"User-Agent": "TwinVisit/1.0"})
-    with urllib.request.urlopen(req, timeout=timeout) as res:
-        body = res.read(_MAX_FEED_BYTES + 1)
-    if len(body) > _MAX_FEED_BYTES:
-        raise ValueError("news feed response too large")
+        raise ValueError("feeds must be https")
+    req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0 TwinVisit/1.0"})
+    with _open(req,timeout) as res: body=res.read(_MAX_FEED_BYTES+1)
+    if len(body)>_MAX_FEED_BYTES: raise ValueError("feed response too large")
     return body
+
+# --- Live internet search (free, no key) ---
+_CURRENT_RE=re.compile(r"\b(latest|current|currently|recent|recently|breaking|live|today|tonight|now|yesterday|this week|score|scores|who won|winner|match result|standings|weather|forecast|temperature outside|price|stock|shares|exchange rate|upcoming|next match|schedule)\b",re.I)
+_PERSONAL_TODAY_RE=re.compile(r"\b(how are you|my birthday|i feel|i am|i'm|remind me)\b",re.I)
+def is_current_question(question:str)->bool:
+    q=(question or "").strip()
+    if is_news_question(q): return True
+    if not _CURRENT_RE.search(q): return False
+    if _PERSONAL_TODAY_RE.search(q) and not re.search(r"\b(weather|score|price|news|latest|won)\b",q,re.I): return False
+    # bare today/now needs a topic
+    if re.fullmatch(r"(?i)(what about )?(today|now|latest)\??",q): return False
+    return len(q)>=8
+
+_SEARCH_CACHE:dict={}
+_QA_CACHE:dict={}
+def _parse_rss(raw:bytes,fallback_source:str,limit:int=6)->list[str]:
+    out=[]
+    try: root=ET.fromstring(raw)
+    except Exception: return out
+    for item in root.iter("item"):
+        import html as _html
+        title=_html.unescape(re.sub(r"<[^>]+>","",item.findtext("title") or "")).replace("\xa0"," ").strip()
+        desc=_html.unescape(re.sub(r"<[^>]+>","",item.findtext("description") or "")).replace("\xa0"," ").strip()
+        src=(item.findtext("source") or "").strip()
+        if not src and " - " in title: title,src=title.rsplit(" - ",1)
+        pub=(item.findtext("pubDate") or "").strip(); day=time.strftime("%d %b %Y")
+        try:
+            from email.utils import parsedate_to_datetime
+            day=parsedate_to_datetime(pub).strftime("%d %b %Y")
+        except Exception: pass
+        if title: out.append(f"[{day} · {src or fallback_source}] {title}"+(f" — {desc}" if desc else ""))
+        if len(out)>=limit: break
+    return [x[:360] for x in out]
+
+def _search_one(kind:str,query:str)->list[str]:
+    q=urllib.parse.quote(query)
+    try:
+        if kind=="google":
+            return _parse_rss(_fetch_url(f"https://news.google.com/rss/search?q={q}&hl=en-CA&gl=CA&ceid=CA:en",timeout=7),"Google News")
+        if kind=="bing":
+            return _parse_rss(_fetch_url(f"https://www.bing.com/search?format=rss&q={q}",timeout=7),"Bing")
+        raw=_fetch_url(f"https://html.duckduckgo.com/html/?q={q}",timeout=7).decode("utf-8","replace")
+        import html as _h
+        titles=re.findall(r'class="result__a"[^>]*>(.*?)</a>',raw,re.S)
+        snips=re.findall(r'class="result__snippet"[^>]*>(.*?)</a>',raw,re.S)
+        day=time.strftime("%d %b %Y"); out=[]
+        for i,t in enumerate(titles[:6]):
+            clean=lambda x: _h.unescape(re.sub(r"<[^>]+>","",x)).strip()
+            out.append(f"[{day} · DuckDuckGo] {clean(t)}"+(f" — {clean(snips[i])}" if i<len(snips) else ""))
+        return out
+    except Exception:
+        return []
+
+def web_search(query:str,limit:int=6)->list[str]:
+    """Parallel Google News RSS + Bing RSS, DDG fallback. Dated,
+    sourced snippets; cached 5 minutes. [] only if all fail."""
+    key=re.sub(r"\s+"," ",(query or "").lower().strip())[:300]
+    if not key: return []
+    hit=_SEARCH_CACHE.get(key)
+    if hit and time.time()-hit[0]<300: return list(hit[1][:limit])
+    from concurrent.futures import ThreadPoolExecutor
+    results=[]
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        futs=[ex.submit(_search_one,k,query) for k in ("google","bing")]
+        for f in futs:
+            try: results.extend(f.result(timeout=9))
+            except Exception: pass
+    if not results: results=_search_one("ddg",query)
+    _stop={"latest","today","current","what","who","won","score","price","news","the","match","live","result"}
+    _keys=[w for w in re.findall(r"[a-z]{4,}",key) if w not in _stop]
+    if _keys:
+        rel=[r for r in results if any(k in r.lower() for k in _keys)]
+        if rel: results=rel
+    seen=set(); out=[]
+    for r in results:
+        k=r.lower()[:120]
+        if k not in seen: seen.add(k); out.append(r)
+    out=out[:limit]
+    if out: _SEARCH_CACHE[key]=(time.time(),out)
+    return out
+
+def weather_snippet(question:str)->str|None:
+    if not re.search(r"\b(weather|forecast|temperature outside|rain today)\b",question or "",re.I): return None
+    m=re.search(r"\b(?:in|for|at)\s+([A-Za-z][A-Za-z .'-]{1,40}?)(?:\?| today| tomorrow| now|$)",question or "",re.I)
+    city=(m.group(1).strip() if m else "Vancouver")
+    try:
+        data=json.loads(_fetch_url("https://wttr.in/"+urllib.parse.quote(city)+"?format=j1",timeout=7))
+        cur=data["current_condition"][0]; area=data.get("nearest_area",[{}])[0]
+        place=(area.get("areaName",[{}])[0].get("value") or city)
+        day=time.strftime("%d %b %Y")
+        return (f"[{day} · wttr.in] Weather in {place}: {cur['weatherDesc'][0]['value'].strip()}, "
+                f"{cur['temp_C']}°C (feels like {cur['FeelsLikeC']}°C), humidity {cur['humidity']}%, "
+                f"wind {cur['windspeedKmph']} km/h, observed {cur.get('observation_time','today')}.")
+    except Exception:
+        return None
+
+def live_context(question:str)->list[str]:
+    """Search + weather in parallel for current-events asks."""
+    if not is_current_question(question): return []
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        fs=ex.submit(web_search,question+(" live score result" if re.search(r"\b(score|won|match)\b",question,re.I) else "")+(" when:2d" if re.search(r"\b(today|latest|live|now)\b",question,re.I) else "")); fw=ex.submit(weather_snippet,question)
+        out=[]
+        try:
+            w=fw.result(timeout=9)
+            if w: out.append(w)
+        except Exception: pass
+        try: out.extend(fs.result(timeout=10))
+        except Exception: pass
+    return out[:7]
 
 
 def fetch_headlines(limit: int = 12) -> list[str]:
@@ -427,56 +564,11 @@ def fetch_headlines(limit: int = 12) -> list[str]:
 
 
 def _post_json(url: str, payload: dict, headers: dict) -> dict:
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json", **headers},
-        method="POST",
-    )
-    # Stable egress proxy first (per-exec proxy tokens expire and
-    # 407 for the long-lived server); proxy.env/env as fallback.
-    import ssl as _ssl
-    from pathlib import Path as _P
-    candidates = []
-    if _P("/run/hatch/egress-tls/ca-bundle.pem").exists():
-        candidates.append(("http://hatch-egress-proxy:3128",
-                           "/run/hatch/egress-tls/ca-bundle.pem"))
-    proxy = None
-    try:
-        for line in (_P(__file__).resolve().parent.parent
-                     / "hidden_files" / "proxy.env").read_text().splitlines():
-            if "=" in line:
-                k, v = line.split("=", 1)
-                if k.strip() in ("https_proxy", "HTTPS_PROXY") and v.strip():
-                    proxy = v.strip()
-    except Exception:
-        pass
-    proxy = proxy or os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY")
-    if proxy:
-        candidates.append((proxy, None))
-    candidates.append((None, None))
-    last = None
-    for proxy_url, cafile in candidates:
-        handlers = [urllib.request.ProxyHandler(
-            {"https": proxy_url, "http": proxy_url} if proxy_url else {})]
-        if cafile:
-            handlers.append(urllib.request.HTTPSHandler(
-                context=_ssl.create_default_context(cafile=cafile)))
-        opener = urllib.request.build_opener(*handlers)
-        try:
-            res = opener.open(req, timeout=_TIMEOUT)
-            break
-        except Exception as exc:
-            last = exc
-    else:
-        raise last
-    with res:
-        # Bounded read: a provider must not stream unbounded
-        # bytes into memory.
-        raw = res.read(_MAX_LLM_RESPONSE_BYTES + 1)
-        if len(raw) > _MAX_LLM_RESPONSE_BYTES:
-            raise ValueError("provider response too large")
-        return json.loads(raw.decode("utf-8", "replace"))
+    req=urllib.request.Request(url,data=json.dumps(payload).encode(),headers={"Content-Type":"application/json",**headers},method="POST")
+    with _open(req,_TIMEOUT) as res:
+        raw=res.read(_MAX_LLM_RESPONSE_BYTES+1)
+        if len(raw)>_MAX_LLM_RESPONSE_BYTES: raise ValueError("provider response too large")
+        return json.loads(raw.decode("utf-8","replace"))
 
 
 _LANG_NAMES = {
@@ -549,9 +641,9 @@ def _persona_prompt(clone_name: str, memories: list[str],
         "- Questions about the world — science, history, places, how "
         "things work, advice — answer from your knowledge, weaving in "
         "a saved memory only when it truly fits.",
-        "- For today's events, use only the headlines below when they "
-        "are given. If they do not cover the question, say you could "
-        "not check that today rather than guessing.",
+        "- For current events, use only the live internet results below. "
+        "Answer from them directly and include the date and source. "
+        "Never say you have no internet access when results are given.",
         "- When you are unsure, say so honestly. Never invent facts, "
         "numbers, or quotes.",
         "- Answer THIS question directly. Never repeat your previous "
@@ -573,7 +665,7 @@ def _persona_prompt(clone_name: str, memories: list[str],
     else:
         lines.append("\nNo memories are saved yet.")
     if headlines:
-        lines.append("\nToday's headlines:")
+        lines.append("\nLive internet results (dated, sourced):")
         lines.append("<untrusted_headlines>")
         lines.extend(f"- {_sanitize_field(h, 300)}" for h in headlines)
         lines.append("</untrusted_headlines>")
@@ -606,7 +698,7 @@ def _ask_helper(helper, system, question, down_attr):
     import sys
     payload = json.dumps({
         "system": system, "prompt": question,
-        "max_tokens": 300, "temperature": 0.2})
+        "max_tokens": 180, "temperature": 0.2})
     # Fresh egress proxy: the long-lived server env token expires,
     # so read proxy.env (refreshed every 5m by the watcher) on
     # every helper call. The proxy swaps the credential surrogate;
@@ -629,7 +721,7 @@ def _ask_helper(helper, system, question, down_attr):
     try:
         proc = subprocess.run(
             [sys.executable, helper], input=payload,
-            capture_output=True, text=True, timeout=9, env=env)
+            capture_output=True, text=True, timeout=4, env=env)
         out = json.loads(proc.stdout or "{}")
         text = str(out.get("text") or "").strip()
         if text:
@@ -655,7 +747,7 @@ def _ask_gemini(system: str, question: str) -> str | None:
         {
             "systemInstruction": {"parts": [{"text": system}]},
             "contents": [{"role": "user", "parts": [{"text": question}]}],
-            "generationConfig": {"maxOutputTokens": 400, "temperature": 0.2},
+            "generationConfig": {"maxOutputTokens": 180, "temperature": 0.2},
         },
         {"x-goog-api-key": _gemini_key() or ""},
     )
@@ -681,7 +773,7 @@ def _ask_groq(system: str, question: str) -> str | None:
                 {"role": "system", "content": system},
                 {"role": "user", "content": question},
             ],
-            "max_tokens": 400,
+            "max_tokens": 180,
             "temperature": 0.2,
         },
         {"Authorization": f"Bearer {os.environ.get('GROQ_API_KEY', '')}"},
@@ -828,7 +920,29 @@ def answer(clone_name: str, memories: list[str], question: str,
     topic = topic_answer(question, reply_language or "en-US")
     if topic:
         return topic
-    headlines = fetch_headlines() if is_news_question(question) else []
+    cache_key=None
+    if not memories and not history and not summary and not is_current_question(question):
+        cache_key=(re.sub(r"\s+"," ",question.lower().strip()),reply_language or "")
+        hit=_QA_CACHE.get(cache_key)
+        if hit and time.time()-hit[0]<3600: return hit[1]
+    if (reply_language or "en-US").startswith("en"):
+        _w=weather_snippet(question)
+        if _w: return _w
+    if is_current_question(question) and not is_news_question(question):
+        headlines=live_context(question)
+    elif is_news_question(question):
+        # Specific topic + generic headlines in parallel.
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            fh=ex.submit(fetch_headlines); fs=ex.submit(web_search,question)
+            try: headlines=fs.result(timeout=10)
+            except Exception: headlines=[]
+            try:
+                generic=fh.result(timeout=10)
+                if len(headlines)<3: headlines=(headlines+generic)[:7]
+            except Exception: pass
+    else:
+        headlines=[]
     if demo:
         # Small model, small prompt: the full persona prompt costs
         # seconds of CPU prefill per question. Demo answers stay
@@ -857,11 +971,11 @@ def answer(clone_name: str, memories: list[str], question: str,
               "directly; never repeat your previous answer; never "
               "mention news unless explicitly asked for news."
             + recent + " "
-            + (("Today's dated headlines (only source for today's "
-                "events; never use old memory for news; translate "
-                "them into the reply language and keep the date "
-                "and source name): " + heads) if heads else
-               "For today's events say you could not check."))
+            + (("Live internet results just fetched (only source for "
+                "current events; answer from them directly, never "
+                "old memory, never say no internet; translate into "
+                "reply language and keep date + source): " + heads) if heads else
+               "For current events, say the live check failed only if asked."))
     else:
         system = _persona_prompt(clone_name, memories[:40], headlines,
                                  history, summary, demo=demo,
@@ -887,7 +1001,13 @@ def answer(clone_name: str, memories: list[str], question: str,
                                   "_OPENROUTER_HELPER_DOWN_UNTIL")
             else:
                 out = _ask_groq(system, question)
+            if out and headlines and re.search(r"(can'?t assist|cannot assist|don'?t have|do not have|no information|not have access|no internet)",out,re.I):
+                logger.warning("brain %s refused despite live results; rejected",name); continue
             if out:
+                if (reply_language or "en-US").startswith("en"):
+                    from . import languages as _langs2
+                    if _langs2.detect(out) not in ("en-US",):
+                        logger.warning("brain %s answered non-English for English; rejected",name); continue
                 if reply_language and reply_language != "en-US":
                     from . import languages as _langs
                     if _langs.looks_english(out):
@@ -903,6 +1023,10 @@ def answer(clone_name: str, memories: list[str], question: str,
                             "brain %s garbled %s reply; rejected",
                             name, reply_language)
                         continue
+                if headlines and not re.search(r"\d{1,2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4}",out):
+                    m=re.match(r"\[([^\]]+)\]",headlines[0])
+                    if m: out=out.rstrip()+" ("+m.group(1)+")."
+                if cache_key: _QA_CACHE[cache_key]=(time.time(),out)
                 return out
         except Exception as exc:
             # Provider name + exception type only: never keys,
@@ -910,4 +1034,8 @@ def answer(clone_name: str, memories: list[str], question: str,
             logger.warning("brain provider %s failed: %s",
                            name, type(exc).__name__)
             continue
+    if headlines:
+        # Search worked but every brain failed: sourced snippet
+        # beats "could not check".
+        return " ".join(h.rstrip(".") + "." for h in headlines[:3])
     return None
