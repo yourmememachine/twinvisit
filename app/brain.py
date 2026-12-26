@@ -194,6 +194,15 @@ def topic_answer(question: str, language: str = "en-US") -> str | None:
             result = ops[op]
         shown = int(result) if result == int(result) else round(result, 4)
         return f"That is {shown}."
+    _CAPITALS = {"france":"Paris","india":"New Delhi","canada":"Ottawa","usa":"Washington, D.C.","united states":"Washington, D.C.","america":"Washington, D.C.","uk":"London","united kingdom":"London","england":"London","germany":"Berlin","italy":"Rome","spain":"Madrid","portugal":"Lisbon","japan":"Tokyo","china":"Beijing","australia":"Canberra","brazil":"Brasília","mexico":"Mexico City","russia":"Moscow","south korea":"Seoul","korea":"Seoul","pakistan":"Islamabad","bangladesh":"Dhaka","sri lanka":"Sri Jayawardenepura Kotte","nepal":"Kathmandu","uae":"Abu Dhabi","saudi arabia":"Riyadh","egypt":"Cairo","south africa":"Pretoria","nigeria":"Abuja","kenya":"Nairobi","argentina":"Buenos Aires","chile":"Santiago","peru":"Lima","colombia":"Bogotá","netherlands":"Amsterdam","sweden":"Stockholm","norway":"Oslo","denmark":"Copenhagen","finland":"Helsinki","ireland":"Dublin","switzerland":"Bern","austria":"Vienna","poland":"Warsaw","turkey":"Ankara","iran":"Tehran","iraq":"Baghdad","thailand":"Bangkok","vietnam":"Hanoi","indonesia":"Jakarta","malaysia":"Kuala Lumpur","singapore":"Singapore","philippines":"Manila","new zealand":"Wellington"}
+    cap = re.search(r"capital(?: city)? of ([a-z ]+?)\??$", (question or "").lower().strip())
+    if cap and cap.group(1).strip() in _CAPITALS:
+        place = cap.group(1).strip()
+        return f"The capital of {place.title()} is {_CAPITALS[place]}."
+    _COMMON_FACTS = {"largest planet":"Jupiter is the largest planet in our solar system.","closest planet to the sun":"Mercury is the closest planet to the sun.","chemical symbol for water":"The chemical formula for water is H2O.","how many days in a year":"There are 365 days in a normal year, and 366 in a leap year.","how many continents":"There are seven continents.","speed of light":"Light travels at about 299,792 kilometres per second in a vacuum."}
+    qlow=(question or "").lower()
+    for k,v in _COMMON_FACTS.items():
+        if k in qlow: return v
     words_list = re.findall(r"[a-z]+", (question or "").lower())
     words = set(words_list)
     hit = next((_CRYPTO[w] for w in words_list if w in _CRYPTO), None)
@@ -665,7 +674,7 @@ def answer(clone_name: str, memories: list[str], question: str,
             continue
         try:
             if name == "local":
-                out = _ask_local(system, question, local_timeout)
+                out = _ask_local(system, question, local_timeout, max_tokens=48 if demo else 64)
             elif name == "gemini":
                 out = _ask_gemini(system, question)
             else:

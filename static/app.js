@@ -4434,6 +4434,7 @@ function demoBubble(text, mine) {
   span.textContent = text;
   li.appendChild(span);
   appendTranscript($("demo-messages"), li, true);
+  return li;
 }
 
 /* Maya speaks with server-generated audio (Piper base, no clone)
@@ -4496,7 +4497,7 @@ async function fetchDemoSentence(sentence, lang) {
     noteVoiceProvider(job.provider);
     if (job.reason === "language") demoState.noVoice = true;
     if (job.status === "unavailable" || job.status === "failed") return null;
-    const deadline = Date.now() + 30000; // cold voice worker >12s: never give up early
+    const deadline = Date.now() + 12000; // never silent: bubble already shown, hear-button after
     while (Date.now() < deadline) {
       const audio = await fetchWithTimeout("/api/demo/voice-audio/" + job.key, {}, 5000);
       if (audio.ok) return await audio.arrayBuffer();
@@ -4516,6 +4517,7 @@ async function demoSpeakReply(answer, startedAt, lang) {
   // first clause is fetched/played first below.
   if (token !== demoState.speakToken) return;
   const sentences = splitClauses(answer);
+  if (sentences.length) demoBubble(sentences[0], false); // answer visible before voice loads
   let prefetched = sentences.length && voiceOn
     ? fetchDemoSentence(sentences[0], lang).catch(() => null) : null;
   if (token !== demoState.speakToken) return;
@@ -4523,7 +4525,7 @@ async function demoSpeakReply(answer, startedAt, lang) {
   for (let i = 0; i < sentences.length; i++) {
     const sentence = sentences[i];
     if (token !== demoState.speakToken) return;
-    demoBubble(sentence, false);
+    if (i > 0) demoBubble(sentence, false);
     const sentEmo = emotionFor(sentence);
     if (sentEmo !== "neutral") setEmotion("demo", sentEmo);
     const current = prefetched;
@@ -4611,11 +4613,12 @@ function demoSend(textOverride, spokenOverride) {
     (detected !== "en-US" ? detected : picked);
   learnFromDemoText(text, lang);
   setDemoMode("thinking");
+  const thinkingLi = demoBubble("Maya is thinking…", false);
   return (async () => {
     let answer = null, answerLang = lang;
     try {
       const ctl = new AbortController();
-      const killer = setTimeout(() => ctl.abort(), 30000); // local brain cold start
+      const killer = setTimeout(() => ctl.abort(), 16000); // fast fallback bubble, never silent
       const res = await fetch("/api/demo/chat", {
         method: "POST", headers: demoMemoryHeaders(),
         body: JSON.stringify({ question: text, spoken_language: lang,
@@ -4625,6 +4628,7 @@ function demoSend(textOverride, spokenOverride) {
       if (res.ok) { const out = await res.json(); answer = out.answer;
         answerLang = out.language || lang || detectLanguage(text) || "en-US"; }
     } catch (e) { /* localized fallback below */ }
+    if (thinkingLi) thinkingLi.remove();
     const finalAnswer = answer || demoReply(text, answerLang);
     demoHistory.push({ role: "you", text });
     demoHistory.push({ role: "maya", text: finalAnswer });
@@ -6319,7 +6323,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 72;
+const SHELL_VERSION = 73;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

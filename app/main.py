@@ -3333,7 +3333,7 @@ def ensure_face_bank(video, folder, windows=None, force=False) -> bool:
     return True
 
 
-SHELL_VERSION = 72
+SHELL_VERSION = 73
 
 
 @app.get("/api/build")
@@ -3614,17 +3614,17 @@ def demo_chat(body: DemoChatBody, request: Request):
     inst = _INSTANT.get(base, {})
     answer = None
     if q in ("hello", "hi", "hey", "namaste", "hello maya", "hi maya",
-             "namaskaram", "hola", "bonjour") or "నమస్కారం" in q or "नमस्ते" in q:
+             "namaskaram", "hola", "bonjour") or q.startswith(("hello ", "hi ", "hey ")) or "నమస్కారం" in q or "नमस्ते" in q:
         name = mem["name"]
         answer = inst.get("greet") or (
             f"Hello{', ' + name if name else ''}! Lovely to "
             "see you. Ask me anything — news, prices, advice, "
             "in any language.")
-    elif q in ("tell me a joke", "joke", "make me laugh"):
+    elif "joke" in q or "make me laugh" in q:
         answer = inst.get("joke") or (
             "Why did the phone go to the doctor? It had too "
             "many bugs! Your turn — ask me anything.")
-    elif q in ("who are you", "what are you", "your name"):
+    elif "who are you" in q or "what are you" in q or "your name" in q:
         answer = _DEMO_WHO.get(base) or (
             "I'm Maya, the TwinVisit demo sample clone — a "
             "made-up person so you can try talking to a twin "
@@ -3632,11 +3632,21 @@ def demo_chat(body: DemoChatBody, request: Request):
     elif q in ("thanks", "thank you", "bye", "goodbye",
                "dhanyavaadalu", "shukriya", "gracias", "merci"):
         answer = inst.get("thanks") or "Any time! I am here whenever you want to talk."
-    elif q in ("how are you", "how are you today", "ela unnaru",
+    elif "how are you" in q or q in ("ela unnaru",
                "ela unnavu", "kaise ho", "kaise hain", "como estas",
                "comment allez vous") or "ఎలా ఉన్నారు" in q or "कैसे हैं" in q:
         answer = inst.get("how") or (
             "I'm well, thank you! How are you? Ask me anything.")
+    elif "what can you do" in q or "help me" == q:
+        answer = inst.get("greet") or "I can chat with you, answer questions, tell jokes, and talk in many languages. Ask me anything."
+    elif "i am sad" in q or "i feel sad" in q or "i am lonely" in q:
+        answer = "I am sorry you feel that way. I am here with you — tell me what happened."
+    elif "i love you" in q:
+        answer = "That is sweet. I am Maya, your demo twin, and I am happy talking with you."
+    elif "good morning" in q:
+        answer = inst.get("greet") or "Good morning! Lovely to see you. How are you today?"
+    elif "good night" in q:
+        answer = "Good night! Sleep well. I will be here when you come back."
     elif languages.requested_language(body.question):
         # 'speak in Telugu' -> confirm IN that language, instantly.
         answer = _DEMO_WHO.get(base) or inst.get("greet")
@@ -3669,7 +3679,7 @@ def demo_chat(body: DemoChatBody, request: Request):
         answer = brain.answer("Maya", lines, body.question,
                               history=history,
                               summary=mem["summary"], demo=True,
-                              local_timeout=25,
+                              local_timeout=14,
                               reply_language=reply_language)
         source = "brain" if answer else source
     if not answer and brain.is_news_question(body.question):
