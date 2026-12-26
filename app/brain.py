@@ -223,7 +223,38 @@ def topic_answer(question: str, language: str = "en-US") -> str | None:
     if cap and cap.group(1).strip() in _CAPITALS:
         place = cap.group(1).strip()
         return f"The capital of {place.title()} is {_CAPITALS[place]}."
-    _COMMON_FACTS = {"largest planet":"Jupiter is the largest planet in our solar system.","closest planet to the sun":"Mercury is the closest planet to the sun.","chemical symbol for water":"The chemical formula for water is H2O.","how many days in a year":"There are 365 days in a normal year, and 366 in a leap year.","how many continents":"There are seven continents.","speed of light":"Light travels at about 299,792 kilometres per second in a vacuum."}
+    _COMMON_FACTS = {
+        "largest planet":"Jupiter is the largest planet in our solar system.",
+        "smallest planet":"Mercury is the smallest planet in our solar system.",
+        "closest planet to the sun":"Mercury is the closest planet to the sun.",
+        "red planet":"Mars is called the red planet.",
+        "chemical symbol for water":"The chemical formula for water is H2O.",
+        "chemical formula for water":"The chemical formula for water is H2O.",
+        "boiling point of water":"Water boils at 100 degrees Celsius at sea level.",
+        "freezing point of water":"Water freezes at 0 degrees Celsius.",
+        "how many days in a year":"There are 365 days in a normal year, and 366 in a leap year.",
+        "how many continents":"There are seven continents.",
+        "speed of light":"Light travels at about 299,792 kilometres per second in a vacuum.",
+        "largest ocean":"The Pacific Ocean is the largest ocean on Earth.",
+        "largest country":"Russia is the largest country by area.",
+        "smallest country":"Vatican City is the smallest country in the world.",
+        "longest river":"The Nile is generally considered the longest river in the world, at about 6,650 kilometres.",
+        "tallest mountain":"Mount Everest is the tallest mountain above sea level, at about 8,849 metres.",
+        "who wrote hamlet":"William Shakespeare wrote Hamlet.",
+        "who wrote romeo and juliet":"William Shakespeare wrote Romeo and Juliet.",
+        "who painted the mona lisa":"Leonardo da Vinci painted the Mona Lisa.",
+        "photosynthesis":"Photosynthesis is how green plants use sunlight, water and carbon dioxide to make oxygen and glucose.",
+        "gravity":"Gravity is the attraction between objects with mass; on Earth it pulls objects toward the planet's centre.",
+        "how many legs does a spider":"A spider has eight legs.",
+        "how many sides does a triangle":"A triangle has three sides.",
+        "square root of 144":"The square root of 144 is 12.",
+        "currency of japan":"Japan's currency is the yen.",
+        "currency of india":"India's currency is the rupee.",
+        "currency of canada":"Canada's currency is the Canadian dollar.",
+        "first man on the moon":"Neil Armstrong was the first person to walk on the Moon, in 1969.",
+        "when did india get independence":"India became independent on 15 August 1947.",
+        "independence day of india":"India's Independence Day is 15 August.",
+    }
     qlow=(question or "").lower()
     for k,v in _COMMON_FACTS.items():
         if k in qlow: return v
@@ -489,7 +520,7 @@ def _ask_helper(helper, system, question, down_attr):
     import sys
     payload = json.dumps({
         "system": system, "prompt": question,
-        "max_tokens": 300, "temperature": 0.7})
+        "max_tokens": 300, "temperature": 0.2})
     try:
         proc = subprocess.run(
             [sys.executable, helper], input=payload,
@@ -519,7 +550,7 @@ def _ask_gemini(system: str, question: str) -> str | None:
         {
             "systemInstruction": {"parts": [{"text": system}]},
             "contents": [{"role": "user", "parts": [{"text": question}]}],
-            "generationConfig": {"maxOutputTokens": 400, "temperature": 0.7},
+            "generationConfig": {"maxOutputTokens": 400, "temperature": 0.2},
         },
         {"x-goog-api-key": _gemini_key() or ""},
     )
@@ -546,7 +577,7 @@ def _ask_groq(system: str, question: str) -> str | None:
                 {"role": "user", "content": question},
             ],
             "max_tokens": 400,
-            "temperature": 0.7,
+            "temperature": 0.2,
         },
         {"Authorization": f"Bearer {os.environ.get('GROQ_API_KEY', '')}"},
     )
@@ -711,7 +742,7 @@ def answer(clone_name: str, memories: list[str], question: str,
             "real person. Answer warmly in 2-3 short sentences, in "
             "the language of the question"
             + " " + _strict_language_rule(reply_language)
-            + ". Answer any topic fully and directly: science, "
+            + ". Be accurate: give the correct fact first, never invent numbers or names, and if unsure say so briefly instead of guessing. Answer any topic fully and directly: science, "
               "personal, news, prices, advice, slang — never switch "
               "to English unless they used English, and never give "
               "the same news summary unless explicitly asked for "

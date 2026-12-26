@@ -2903,31 +2903,24 @@ function playCloneAudio(bytes, which, opts) {
       if (ok) {
         audioUnlocked = true;
         setDiag("voice ready \u2713 provider: " + (lastVoiceProvider || "clone-fast") + " \u00b7 audio finished");
-        if (!opts.optional) {
-          // Async play can fire "playing" yet be inaudible on
-          // iPhone (earpiece route / silent switch / in-app
-          // browser). Always leave the exact bytes on a big
-          // one-tap Hear button: a tap-anchored replay is the
-          // one route iOS never silences.
+        if (!opts.optional && which !== "demo") {
           hearBytes[which] = bytes;
           const btn = $(which + "-hear");
           if (btn) {
-            btn.textContent = which === "demo"
-              ? "\u{1F50A} Hear Maya again"
-              : "\u{1F50A} Hear your clone again";
+            btn.textContent = "\u{1F50A} Hear your clone again";
             btn.classList.remove("hidden");
           }
         }
       } else if (!opts.optional && why !== "interrupted") {
-        hearBytes[which] = bytes;
-        const btn = $(which + "-hear");
-        if (btn) {
-          btn.textContent = which === "demo"
-            ? "\u{1F50A} Tap to hear Maya's voice"
-            : "\u{1F50A} Tap to hear your clone's voice";
-          btn.classList.remove("hidden", "hear-ready");
+        if (which !== "demo") {
+          hearBytes[which] = bytes;
+          const btn = $(which + "-hear");
+          if (btn) {
+            btn.textContent = "\u{1F50A} Tap to hear your clone's voice";
+            btn.classList.remove("hidden", "hear-ready");
+          }
         }
-        setDiag("voice blocked (" + why + ") — tap hear; " +
+        setDiag("voice blocked (" + why + "); " +
           "check volume/silent switch");
         reportError("voice-play-" + which, why);
       }
@@ -4497,7 +4490,7 @@ async function fetchDemoSentence(sentence, lang) {
     noteVoiceProvider(job.provider);
     if (job.reason === "language") demoState.noVoice = true;
     if (job.status === "unavailable" || job.status === "failed") return null;
-    const deadline = Date.now() + 12000; // never silent: bubble already shown, hear-button after
+    const deadline = Date.now() + 12000;
     while (Date.now() < deadline) {
       const audio = await fetchWithTimeout("/api/demo/voice-audio/" + job.key, {}, 5000);
       if (audio.ok) return await audio.arrayBuffer();
@@ -4544,15 +4537,14 @@ async function demoSpeakReply(answer, startedAt, lang) {
       return;
     }
     if (bytes && voiceOn) {
-      hideHearButton("demo");
       setDemoMode("speaking");
       let heard = false;
       heard = await playCloneAudio(bytes, "demo"); // mouth follows the audio
-      if (!heard) break; // hear button holds the bytes; stop here
+      if (!heard) break;
     } else if (voiceOn) {
       // Never device speech for Maya: it is a male voice on the
       // owner's iPhone. Retry the female server voice once, then
-      // tap-to-hear — honest silence beats the wrong voice.
+      // honest silence beats the wrong voice.
       const retry = await fetchDemoSentence(sentence, lang)
         .catch(() => null);
       if (retry && token === demoState.speakToken) {
@@ -4565,12 +4557,8 @@ async function demoSpeakReply(answer, startedAt, lang) {
         // backup in that language beats garble or silence.
         await speak(sentence, null, lang, true); // Maya: no captions
       } else if (token === demoState.speakToken) {
-        // Never fail silently: hear button holds the exact
-        // bytes; no caption text is shown for Maya.
-        $("demo-status").textContent = "Tap Hear to listen";
-        showHearButton("demo");
         setDemoMode("idle");
-        $("demo-status").textContent = "Tap Hear to listen";
+        $("demo-status").textContent = "Voice could not play — check volume, then Talk or Type again.";
         return;
       }
     }
@@ -6198,19 +6186,6 @@ $("chat-talk").addEventListener("click", () => {
   if (micMuted) setMicMuted(false);
   startChatContinuous();
 });
-/* One tap, inside the gesture: prime, then speak the last reply. */
-$("demo-hear").addEventListener("click", async () => {
-  hideHearButton("demo");
-  if (hearBytes.demo) {
-    const bytes = hearBytes.demo;
-    hearBytes.demo = null;
-    await playCloneAudio(bytes, "demo"); // sync play() inside this tap
-    scheduleRelisten("demo", 500);
-    return;
-  }
-  primeSpeech();
-  if (lastReply.demo) demoSpeakReply(lastReply.demo, Date.now());
-});
 /* Maya test sound inside the tap: tone through the same element.
    Splits phone speaker/silent-switch from Maya voice in one tap. */
 $("demo-test-sound").addEventListener("click", async () => {
@@ -6323,7 +6298,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 75;
+const SHELL_VERSION = 76;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

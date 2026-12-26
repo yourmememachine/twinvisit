@@ -552,7 +552,7 @@ body.chat-view.kb-open main { padding-bottom: calc(8px + var(--safe-bottom)); }
 .call-btn[aria-pressed="true"] { border-color: rgba(224, 196, 138, .55); color: var(--gold); }
 .call-btn.muted, .call-btn.off { background: rgba(209, 139, 114, .18); color: var(--terracotta); border-color: rgba(209, 139, 114, .5); }
 .call-btn.end { background: var(--terracotta); border-color: var(--terracotta); color: #2A140D; }
-#demo-hear, #chat-hear { flex: none; margin-top: 10px; }
+#chat-hear { flex: none; margin-top: 10px; }
 /* Hear button must NEVER be buried (boxed no-face layout put it
    in flow below the stage, under banner/keyboard): fixed above
    controls in every chat layout. */
@@ -1052,10 +1052,6 @@ body.demo-fullscreen #view-demo .call-controls {
 }
 body.demo-fullscreen #view-demo .call-controls .call-btn { flex: 1; width: auto; min-height: 68px; }
 body.demo-fullscreen #demo-talk { flex: 1.4; font-size: 15px; background: var(--gold); color: #0D2526; border-color: var(--gold); }
-body.demo-fullscreen #demo-hear {
-  position: fixed; left: 16px; right: 16px; z-index: 10; width: auto; margin: 0;
-  bottom: calc(172px + var(--kb, 0px) + var(--safe-bottom, 0px));
-}
 body.demo-fullscreen #view-demo .chat-input-row {
   position: fixed; left: 12px; right: 12px; z-index: 10; margin: 0;
   bottom: calc(10px + var(--kb, 0px) + var(--safe-bottom, 0px));
@@ -1525,7 +1521,6 @@ input, select, textarea { font-size: 16px; }
 }
 body.demo-fullscreen #view-demo .call-controls .call-btn { flex: none; width: 72px; min-height: 72px; }
 body.demo-fullscreen #demo-talk { flex: none; width: 88px; min-height: 88px; }
-body.demo-fullscreen #demo-hear { bottom: calc(192px + var(--kb, 0px) + var(--safe-bottom, 0px)); }
 body.demo-fullscreen #demo-status { bottom: calc(252px + var(--safe-bottom, 0px)); }
 body.demo-fullscreen #demo-stage .watermark { bottom: calc(252px + var(--safe-bottom, 0px)); }
 body.demo-fullscreen #demo-diag { bottom: calc(224px + var(--safe-bottom, 0px)); }

@@ -120,11 +120,11 @@ def test_auth_view_always_lands_on_welcome():
 def test_voice_primed_in_tap_and_call_controls_present():
     # iPhone Safari drops speech not started inside a tap; the Send
     # handlers prime speech synchronously, and a blocked reply
-    # surfaces a one-tap hear button instead of silence.
+    # clone surfaces a one-tap hear button; Maya has none (owner order).
     assert "function primeSpeech()" in JS
     assert JS.count("primeSpeech(); // inside the tap") == 3
     assert "onBlocked" in JS and "showHearButton" in JS
-    for present in ('id="demo-hear"', 'id="chat-hear"',
+    for present in ('id="chat-hear"',
                     'id="demo-voice"', 'id="chat-voice"',
                     'id="demo-mute"', 'id="chat-mute"',
                     'id="chat-end"', 'id="demo-timer"', 'id="chat-timer"',

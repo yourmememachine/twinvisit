@@ -97,7 +97,7 @@ def test_play_rejection_offers_tap_to_hear():
         .split("/* Mouth sync")[0]
     assert "played.catch" in play
     assert "Tap to hear your clone's voice" in play
-    assert "Tap to hear Maya's voice" in play
+    assert "Tap to hear Maya" not in play
     assert "hearBytes[which] = bytes" in play
     assert "audio.load()" not in play
 
