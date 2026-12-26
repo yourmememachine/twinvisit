@@ -40,7 +40,7 @@ def test_call_screen_decluttered_watermark_kept():
 def test_landing_one_cta_trust_and_language():
     land = HTML[HTML.index('id="auth-welcome"'):HTML.index('id="auth-card"')]
     assert "Create my Twin" in land and "See how it works" in land
-    for t in ("🔒 Private", "👨‍👩‍👧 Family", "🌍 Any language",
+    for t in ("Private", "Family you choose", "Any language",
               "Talk to your twin.", "Your face. Your voice. Private."):
         assert t in land
     assert 'id="landing-language"' in land

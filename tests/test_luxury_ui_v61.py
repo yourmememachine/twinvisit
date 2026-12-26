@@ -11,11 +11,11 @@ SW = (ROOT / "static/sw.js").read_text()
 
 
 def test_shell_v61_everywhere():
-    assert "SHELL_VERSION = 69" in MAIN and "SHELL_VERSION = 69" in JS
-    assert "twinvisit-shell-v69" in SW
-    assert "/app.js?v=69" in SW and "/style.css?v=69" in SW
-    assert "/app.js?v=69" in HTML and "/style.css?v=69" in HTML
-    assert "build v69" in HTML
+    assert "SHELL_VERSION = 70" in MAIN and "SHELL_VERSION = 70" in JS
+    assert "twinvisit-shell-v70" in SW
+    assert "/app.js?v=70" in SW and "/style.css?v=70" in SW
+    assert "/app.js?v=70" in HTML and "/style.css?v=70" in HTML
+    assert "build v70" in HTML
 
 
 def test_landing_hierarchy_one_gold_primary():
@@ -26,7 +26,7 @@ def test_landing_hierarchy_one_gold_primary():
     actions = actions[:actions.index("</div>")]
     assert actions.count('class="btn primary') == 1  # Create my Twin only
     assert 'id="welcome-demo" class="btn demo-quiet"' in land
-    for t in ("🔒 Private", "👨‍👩‍👧 Family", "🌍 Any language"):
+    for t in ("Private", "Family you choose", "Any language"):
         assert t in land
     assert ".hero { font-size: 42px" in CSS
     assert "--bg: #0D2526" in CSS and "--gold: #E0C48A" in CSS
@@ -54,7 +54,7 @@ def test_call_bottom_controls_talk_type_end_only():
 
 
 def test_speaking_ring_no_avatar_scale():
-    luxury = CSS[CSS.index("v61 luxury UI"):]
+    luxury = CSS[CSS.index("v61 luxury UI"):CSS.index("v62 continuous")]
     assert ".talk-stage.speaking" in luxury
     assert "inset 0 0 0 2px rgba(224,196,138,.55)" in luxury
     # Rejected Grok avatar scale: no transform/scale on avatar here,

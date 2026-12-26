@@ -6322,7 +6322,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 69;
+const SHELL_VERSION = 70;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */
@@ -6438,20 +6438,20 @@ function syncKeyboardInset() {
 
 /* ---------- plans: Free 10 minutes, Plus, Legacy Family ---------- */
 const PRICE_I18N = {
-  "en-US": ["Start free. Continue for $5/month billed annually.", "🎁 10 minutes free — talk with your Twin, no card needed"],
-  "hi-IN": ["मुफ़्त शुरू कीजिए। सालाना भुगतान पर $5/माह से जारी रखिए।", "🎁 10 मिनट मुफ़्त — अपने Twin से बात कीजिए, कार्ड नहीं चाहिए"],
-  "te-IN": ["ఉచితంగా ప్రారంభించండి. వార్షిక చెల్లింపుతో నెలకు $5 తో కొనసాగండి.", "🎁 10 నిమిషాలు ఉచితం — మీ Twin తో మాట్లాడండి, కార్డు అవసరం లేదు"],
-  "es-ES": ["Empieza gratis. Continúa por $5/mes con pago anual.", "🎁 10 minutos gratis — habla con tu Twin, sin tarjeta"],
-  "fr-FR": ["Commencez gratuitement. Continuez pour 5 $/mois en paiement annuel.", "🎁 10 minutes gratuites — parlez avec votre Twin, sans carte"],
-  "ar-SA": ["ابدأ مجانًا. تابع مقابل 5 دولارات شهريًا بالدفع السنوي.", "🎁 10 دقيقة مجانًا — تحدث مع توأمك، بدون بطاقة"],
-  "ur-PK": ["مفت شروع کریں۔ سالانہ ادائیگی پر $5/ماہ سے جاری رکھیں۔", "🎁 10 منٹ مفت — اپنے Twin سے بات کریں، کارڈ نہیں چاہیے"],
-  "pa-IN": ["ਮੁਫ਼ਤ ਸ਼ੁਰੂ ਕਰੋ। ਸਾਲਾਨਾ ਭੁਗਤਾਨ 'ਤੇ $5/ਮਹੀਨਾ ਨਾਲ ਜਾਰੀ ਰੱਖੋ।", "🎁 10 ਮਿੰਟ ਮੁਫ਼ਤ — ਆਪਣੇ Twin ਨਾਲ ਗੱਲ ਕਰੋ, ਕਾਰਡ ਨਹੀਂ ਚਾਹੀਦਾ"],
-  "ta-IN": ["இலவசமாகத் தொடங்குங்கள். ஆண்டு கட்டணத்தில் மாதம் $5 இல் தொடருங்கள்.", "🎁 10 நிமிடங்கள் இலவசம் — உங்கள் Twin உடன் பேசுங்கள், அட்டை தேவையில்லை"],
-  "bn-IN": ["ফ্রি শুরু করুন। বার্ষিক পেমেন্টে মাসে $5 দিয়ে চালিয়ে যান।", "🎁 10 মিনিট ফ্রি — আপনার Twin-এর সঙ্গে কথা বলুন, কার্ড লাগবে না"],
-  "pt-PT": ["Comece grátis. Continue por $5/mês com pagamento anual.", "🎁 10 minutos grátis — fale com o seu Twin, sem cartão"],
-  "de-DE": ["Kostenlos starten. Weiter für $5/Monat bei jährlicher Zahlung.", "🎁 10 Minuten gratis — sprechen Sie mit Ihrem Twin, keine Karte nötig"],
-  "zh-CN": ["免费开始。年付每月仅需 $5 继续使用。", "🎁 免费 10 分钟 — 和你的 Twin 聊天，无需银行卡"],
-  "zh-TW": ["免費開始。年付每月僅需 $5 繼續使用。", "🎁 免費 10 分鐘 — 和你的 Twin 聊天，無需銀行卡"],
+  "en-US": ["Start free. Continue for $5/month billed annually.", "10 minutes free — talk with your Twin, no card needed"],
+  "hi-IN": ["मुफ़्त शुरू कीजिए। सालाना भुगतान पर $5/माह से जारी रखिए।", "10 मिनट मुफ़्त — अपने Twin से बात कीजिए, कार्ड नहीं चाहिए"],
+  "te-IN": ["ఉచితంగా ప్రారంభించండి. వార్షిక చెల్లింపుతో నెలకు $5 తో కొనసాగండి.", "10 నిమిషాలు ఉచితం — మీ Twin తో మాట్లాడండి, కార్డు అవసరం లేదు"],
+  "es-ES": ["Empieza gratis. Continúa por $5/mes con pago anual.", "10 minutos gratis — habla con tu Twin, sin tarjeta"],
+  "fr-FR": ["Commencez gratuitement. Continuez pour 5 $/mois en paiement annuel.", "10 minutes gratuites — parlez avec votre Twin, sans carte"],
+  "ar-SA": ["ابدأ مجانًا. تابع مقابل 5 دولارات شهريًا بالدفع السنوي.", "10 دقيقة مجانًا — تحدث مع توأمك، بدون بطاقة"],
+  "ur-PK": ["مفت شروع کریں۔ سالانہ ادائیگی پر $5/ماہ سے جاری رکھیں۔", "10 منٹ مفت — اپنے Twin سے بات کریں، کارڈ نہیں چاہیے"],
+  "pa-IN": ["ਮੁਫ਼ਤ ਸ਼ੁਰੂ ਕਰੋ। ਸਾਲਾਨਾ ਭੁਗਤਾਨ 'ਤੇ $5/ਮਹੀਨਾ ਨਾਲ ਜਾਰੀ ਰੱਖੋ।", "10 ਮਿੰਟ ਮੁਫ਼ਤ — ਆਪਣੇ Twin ਨਾਲ ਗੱਲ ਕਰੋ, ਕਾਰਡ ਨਹੀਂ ਚਾਹੀਦਾ"],
+  "ta-IN": ["இலவசமாகத் தொடங்குங்கள். ஆண்டு கட்டணத்தில் மாதம் $5 இல் தொடருங்கள்.", "10 நிமிடங்கள் இலவசம் — உங்கள் Twin உடன் பேசுங்கள், அட்டை தேவையில்லை"],
+  "bn-IN": ["ফ্রি শুরু করুন। বার্ষিক পেমেন্টে মাসে $5 দিয়ে চালিয়ে যান।", "10 মিনিট ফ্রি — আপনার Twin-এর সঙ্গে কথা বলুন, কার্ড লাগবে না"],
+  "pt-PT": ["Comece grátis. Continue por $5/mês com pagamento anual.", "10 minutos grátis — fale com o seu Twin, sem cartão"],
+  "de-DE": ["Kostenlos starten. Weiter für $5/Monat bei jährlicher Zahlung.", "10 Minuten gratis — sprechen Sie mit Ihrem Twin, keine Karte nötig"],
+  "zh-CN": ["免费开始。年付每月仅需 $5 继续使用。", "免费 10 分钟 — 和你的 Twin 聊天，无需银行卡"],
+  "zh-TW": ["免費開始。年付每月僅需 $5 繼續使用。", "免費 10 分鐘 — 和你的 Twin 聊天，無需銀行卡"],
 };
 function applyPricingLanguage(code) {
   const t = PRICE_I18N[code] || PRICE_I18N["en-US"];

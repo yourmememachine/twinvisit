@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TwinVisit">
-<link rel="stylesheet" href="/style.css?v=69">
+<link rel="stylesheet" href="/style.css?v=70">
 <link rel="preload" as="image" href="/avatar/maya.webp">
 <link rel="preload" as="image" href="/avatar/clone.webp">
 </head>
@@ -41,9 +41,9 @@
         <button id="welcome-demo" class="btn demo-quiet">See how it works</button>
         <p class="center">Already have an account? <button id="welcome-signin" class="linklike">Sign in</button></p>
         <ul class="trust-row" aria-label="Private by default, you control family access, any language">
-          <li>🔒 Private</li>
-          <li>👨‍👩‍👧 Family</li>
-          <li>🌍 Any language</li>
+          <li><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Private</li>
+          <li><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17.5" cy="9" r="2.5"/><path d="M16 14.2c2.9.3 5 2.7 5 5.8"/></svg>Family you choose</li>
+          <li><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3Z"/></svg>Any language</li>
         </ul>
         <label class="landing-language">Your language
           <select id="landing-language" aria-label="Your language"></select>
@@ -51,7 +51,7 @@
       </div>
       <section class="pricing" aria-labelledby="pricing-heading">
         <h2 id="pricing-heading">Start free. Continue for $5/month billed annually.</h2>
-        <p class="pricing-free-banner" id="pricing-free-banner">🎁 10 minutes free — talk with your Twin, no card needed</p>
+        <p class="pricing-free-banner" id="pricing-free-banner">10 minutes free — talk with your Twin, no card needed</p>
         <div class="pricing-grid three">
           <article class="price-card">
             <h3>Free</h3>
@@ -186,7 +186,7 @@
       <p id="demo-hint" class="chat-hint hidden">Tap to interrupt</p>
       <p class="demo-helper">Ask anything — news, advice, any language. Demo clone, not a real person.</p>
       <p id="demo-status" class="chat-status" aria-live="polite">Here with you</p>
-      <p id="demo-diag" class="chat-diag" aria-hidden="true"></p><span id="build-stamp" class="build-stamp">build v69</span>
+      <p id="demo-diag" class="chat-diag" aria-hidden="true"></p><span id="build-stamp" class="build-stamp">build v70</span>
       <span class="watermark">TwinVisit</span>
     </div>
     <div class="chat-scroll" id="demo-scroll">
@@ -810,7 +810,7 @@
   <section id="view-plans" class="view hidden">
     <h1 id="plans-heading">Start free. Continue for $5/month billed annually.</h1>
     <p class="lede" id="plans-status">Loading your plan…</p>
-    <p class="pricing-free-banner" id="plans-free-banner">🎁 10 minutes free — no card needed</p>
+    <p class="pricing-free-banner" id="plans-free-banner">10 minutes free — no card needed</p>
     <div class="pricing-grid three">
       <article class="price-card" id="plan-card-free">
         <h3>Free</h3>
@@ -933,6 +933,6 @@
 </nav>
 
 <script src="/vendor/mediapipe-pose/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk"></script>
-<script src="/app.js?v=69"></script>
+<script src="/app.js?v=70"></script>
 </body>
 </html>

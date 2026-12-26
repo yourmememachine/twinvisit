@@ -1400,3 +1400,145 @@ body.demo-fullscreen #demo-talk.continuous-on, body.clone-fullscreen #chat-talk.
 #ask-answer { height: auto; max-height: none; overflow: visible; }
 .demo-topbar select { max-width: 120px; }
 body.demo-fullscreen .demo-topbar select { max-width: 120px; }
+
+/* ===== v70 mirror-arch design (owner-approved preview) =====
+   Signature: the mirror arch frames the person. Same teal/gold,
+   same logo, still face, watermark retained, no Maya captions. */
+:root {
+  --space-1: 8px; --space-2: 16px; --space-3: 24px; --space-4: 32px;
+  --text-sm: 14px; --text-base: 16px; --text-lg: 18px;
+  --radius-card: 20px; --radius-control: 16px;
+  --line-gold: rgba(224, 196, 138, .45);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+}
+main { padding-left: max(20px, var(--safe-left)); padding-right: max(20px, var(--safe-right)); }
+.fine { color: var(--secondary); }
+button:focus-visible, a:focus-visible, summary:focus-visible,
+input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 3px solid var(--gold); outline-offset: 3px;
+}
+input, select, textarea { font-size: 16px; }
+.btn[aria-busy="true"] { opacity: .65; pointer-events: none; }
+.empty-note { font-size: var(--text-base); color: var(--secondary); }
+
+/* Landing: mirror arch hero */
+.landing { padding-top: 40px; }
+.hero-visual { height: auto; margin: var(--space-2) auto var(--space-3); }
+.hero-halo { display: none; }
+.hero-visual .talk-avatar {
+  --avatar-size: min(250px, 72vw);
+  aspect-ratio: 4 / 5;
+  border: 10px solid rgba(224, 196, 138, .14);
+  outline: 1.5px solid var(--gold); outline-offset: -1.5px;
+  border-radius: 999px 999px 24px 24px;
+  background: linear-gradient(180deg, rgba(224,196,138,.14), rgba(224,196,138,.02));
+  box-shadow: 0 24px 60px rgba(0,0,0,.35);
+  animation: none;
+}
+.hero-visual .talk-avatar .face {
+  object-position: center 12%;
+  border-radius: 999px 999px 16px 16px;
+}
+.trust-row {
+  justify-content: space-between; gap: var(--space-1);
+  border-top: 1px solid var(--divider); padding-top: var(--space-2);
+  margin-top: var(--space-3);
+}
+.trust-row li {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: transparent; border: none; padding: 6px 2px;
+  color: var(--secondary); font-size: 13px;
+}
+.trust-row svg { color: var(--gold); flex-shrink: 0; }
+.pricing-free-banner {
+  background: rgba(224,196,138,.10); border: 1px solid var(--line-gold);
+  font-weight: 700; font-size: var(--text-base);
+}
+.price-card { border-radius: var(--radius-card); }
+.price-card.featured { border: 1.5px solid var(--gold); }
+@media (min-width: 900px) {
+  .landing {
+    display: grid; text-align: left; padding-top: 56px;
+    grid-template-columns: 1.05fr .95fr; column-gap: 56px;
+    grid-template-areas: "hero visual" "lede visual" "actions visual" "pricing pricing";
+    align-items: center;
+  }
+  .landing .hero { grid-area: hero; font-size: 54px; align-self: end; }
+  .landing .lede { grid-area: lede; margin: 0; max-width: 46ch; }
+  .landing .hero-visual { grid-area: visual; margin: 0 auto; }
+  .landing .landing-actions { grid-area: actions; margin: var(--space-3) 0 0; align-self: start; }
+  .landing .pricing { grid-area: pricing; max-width: none; margin-top: 56px; }
+  .landing .pricing-grid.three { gap: var(--space-2); }
+}
+
+/* Home: arch portrait, quiet tiles */
+.home-greeting { font-size: 36px; }
+.clone-hero {
+  flex-direction: column; text-align: center; gap: var(--space-2);
+  background: transparent; border: none; box-shadow: none;
+  padding: var(--space-1) 0 var(--space-2); margin: 0;
+}
+.clone-hero .talk-avatar {
+  --avatar-size: min(210px, 62vw);
+  aspect-ratio: 4 / 5; margin: 0 auto;
+  border: 10px solid rgba(224, 196, 138, .14);
+  outline: 1.5px solid var(--gold); outline-offset: -1.5px;
+  border-radius: 999px 999px 24px 24px;
+  box-shadow: 0 24px 60px rgba(0,0,0,.35);
+  animation: none;
+}
+.clone-hero .talk-avatar .face, .home-portrait-img {
+  object-position: center 12%;
+  border-radius: 999px 999px 16px 16px;
+}
+.clone-hero-text { text-align: center; }
+.ready-line { justify-content: center; }
+.home-secondary-grid .btn.action {
+  min-height: 72px; border-radius: var(--radius-control);
+  background: var(--card); align-items: center; text-align: center;
+}
+#home-plan { border-radius: var(--radius-card); min-height: 72px; }
+
+/* Call: round Type 72 / Talk 88 gold / End 72 (preview sizes).
+   Layout only — audio unlock, composer and continuous logic
+   untouched; overlays lifted clear of the taller controls. */
+.call-controls, .call-controls.simple {
+  align-items: center; justify-content: center; gap: 14px;
+}
+.call-controls .call-btn, .call-controls.simple .btn {
+  width: 72px; height: 72px; min-height: 72px; flex: none;
+  border-radius: 50%; padding: 4px;
+  font-size: 13px; font-weight: 700;
+  background: rgba(22,53,54,.92); color: var(--ivory);
+  border: 1px solid rgba(255,255,255,.25);
+}
+.call-controls .call-btn.talk-big, .call-controls.simple .talk-big {
+  width: 88px; height: 88px; min-height: 88px; flex: none;
+  background: var(--gold); color: #0D2526; border-color: var(--gold);
+  font-size: 16px;
+}
+.call-controls .call-btn.end, .call-controls.simple .end-btn {
+  background: #8C3B34; border-color: #8C3B34; color: #F4EFE5;
+}
+.call-controls .call-btn.continuous-on, .call-controls.simple .talk-big.continuous-on {
+  background: #C84B3C; border-color: #C84B3C; color: #fff;
+}
+body.demo-fullscreen #view-demo .call-controls .call-btn { flex: none; width: 72px; min-height: 72px; }
+body.demo-fullscreen #demo-talk { flex: none; width: 88px; min-height: 88px; }
+body.demo-fullscreen #demo-hear { bottom: calc(192px + var(--kb, 0px) + var(--safe-bottom, 0px)); }
+body.demo-fullscreen #demo-status { bottom: calc(252px + var(--safe-bottom, 0px)); }
+body.demo-fullscreen #demo-stage .watermark { bottom: calc(252px + var(--safe-bottom, 0px)); }
+body.demo-fullscreen #demo-diag { bottom: calc(224px + var(--safe-bottom, 0px)); }
+body.clone-fullscreen #chat-hear { bottom: calc(192px + var(--kb, 0px) + var(--safe-bottom, 0px)); }
+body.clone-fullscreen #chat-status { bottom: calc(252px + var(--safe-bottom, 0px)); }
+body.clone-fullscreen #chat-stage .watermark { bottom: calc(252px + var(--safe-bottom, 0px)); }
+body.clone-fullscreen #chat-caption { bottom: calc(288px + var(--safe-bottom, 0px)); }
+body.clone-fullscreen #chat-diag { bottom: calc(288px + var(--safe-bottom, 0px)); }
+#view-chat #chat-hear { bottom: calc(192px + var(--kb, 0px) + var(--safe-bottom, 0px)); }
+.demo-topbar select, #demo-language { font-size: 16px; min-height: 44px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  html { scroll-behavior: auto; }
+}
