@@ -3,9 +3,9 @@ from app import brain
 ROOT=Path(__file__).resolve().parent.parent
 
 def test_shell81():
-    assert "SHELL_VERSION = 89" in (ROOT/"app/main.py").read_text()
-    assert "SHELL_VERSION = 89" in (ROOT/"static/app.js").read_text()
-    assert "twinvisit-shell-v89" in (ROOT/"static/sw.js").read_text()
+    assert "SHELL_VERSION = 90" in (ROOT/"app/main.py").read_text()
+    assert "SHELL_VERSION = 90" in (ROOT/"static/app.js").read_text()
+    assert "twinvisit-shell-v90" in (ROOT/"static/sw.js").read_text()
 
 def test_current_intent():
     for q in ("latest cricket score","who won the match today?",

@@ -2,8 +2,8 @@ from pathlib import Path
 from app import brain, languages
 ROOT=Path(__file__).resolve().parent.parent
 def test_shell84():
-    assert "SHELL_VERSION = 89" in (ROOT/"app/main.py").read_text()
-    assert "twinvisit-shell-v89" in (ROOT/"static/sw.js").read_text()
+    assert "SHELL_VERSION = 90" in (ROOT/"app/main.py").read_text()
+    assert "twinvisit-shell-v90" in (ROOT/"static/sw.js").read_text()
 def test_strict_all_languages():
     for code,_ in languages.LANGUAGES:
         r=brain._strict_language_rule(code)

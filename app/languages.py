@@ -134,6 +134,13 @@ def resolve(text, spoken_language=None, clone_language=None,
     asked = requested_language(text)
     if asked:
         return asked
+    # Voice turn: picker and mic language agree (both sent by the
+    # page) — that beats transcript script, because ASR can render
+    # Telugu speech in Devanagari and must not flip the reply to
+    # Hindi (v90). Typed native script has no such agreement.
+    if is_allowed(picker_language) and picker_language == spoken_language \
+            and picker_language != DEFAULT_LANGUAGE:
+        return picker_language
     detected = detect(text)
     if detected != DEFAULT_LANGUAGE and _re.search(
             r"[^\u0000-\u024F]", text or ""):

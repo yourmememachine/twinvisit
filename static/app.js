@@ -2615,6 +2615,25 @@ function fillLanguagePicker() {
 }
 fillLanguagePicker();
 
+/* Maya picker offers every talk language (was only six in HTML):
+   the selected code is what the mic, ASR and reply all follow. */
+function fillDemoLanguagePicker() {
+  const sel = $("demo-language");
+  if (!sel) return;
+  const keep = sel.value || "en-US";
+  const native = { "hi-IN": "हिन्दी", "te-IN": "తెలుగు",
+    "es-ES": "Español", "fr-FR": "Français", "zh-CN": "中文" };
+  sel.innerHTML = "";
+  TALK_LANGUAGES.forEach(([code, name]) => {
+    const opt = document.createElement("option");
+    opt.value = code;
+    opt.textContent = native[code] || name;
+    sel.appendChild(opt);
+  });
+  sel.value = TALK_LANGUAGE_NAMES[keep] ? keep : "en-US";
+}
+fillDemoLanguagePicker();
+
 /* Language detection for Auto mode, done entirely on this device —
    no external service, no network call. Scripts are recognised by
    their Unicode ranges; Latin-script languages by a small set of
@@ -3763,7 +3782,7 @@ async function chatSend(textOverride, spokenLanguage) {
   setChatMode("thinking");
   // Selected clone language wins over typed English; explicit
   // "answer in Hindi" in the text overrides server-side.
-  const pickerLang = chatState.lang || clone.language || null;
+  const pickerLang = listenLanguage("chat");
   const detectedLang = detectLanguage(text);
   const lang = spokenLanguage ||
     (detectedLang !== "en-US" ? detectedLang : pickerLang || detectedLang);
@@ -4028,7 +4047,7 @@ async function listenByRecording(opts) {
     try {
       const form = new FormData();
       form.append("file", blob, "question." + extForMime(made.mime, "m4a"));
-      form.append("language", opts.lang || "");
+      form.append("language", opts.lang || "en-US");
       const out = await api("/api/transcribe",
         { method: "POST", body: form, timeout: 30000 });
       const text = (out.text || "").trim();
@@ -4225,6 +4244,22 @@ function handsFreeFail(which, msg, showFail) {
   stopHandsFree(which);
   showFail(msg);
 }
+/* Mic language, one source of truth (v90): Maya follows her
+   picker; the clone follows a non-English reply language, else
+   the clone's home language — a stale English reply must never
+   force English recognition on a Telugu/Hindi clone. */
+function listenLanguage(which) {
+  if (which === "demo") {
+    return (($("demo-language") && $("demo-language").value) ||
+      demoMemory.language || navigator.language || "en-US");
+  }
+  const clone = cloneById($("chat-clone-select").value) || {};
+  for (const cand of [chatState.lang, clone.language]) {
+    if (cand && !cand.startsWith("en")) return cand;
+  }
+  return chatState.lang || clone.language ||
+    navigator.language || "en-US";
+}
 function continuousLoop(which) {
   if (!continuousOn(which) || micMuted) return;
   const st = which === "demo" ? demoState : chatState;
@@ -4239,12 +4274,8 @@ function continuousLoop(which) {
   }
   if (st.recognition) return; // one active listen turn only
   let sent = false;
-  const lang = which === "demo"
-    ? (($("demo-language") && $("demo-language").value) ||
-       demoMemory.language || navigator.language || "en-US")
-    : (chatState.lang = chatState.lang ||
-       (cloneById($("chat-clone-select").value) || {}).language ||
-       navigator.language || "en-US");
+  const lang = listenLanguage(which);
+  if (which !== "demo") chatState.lang = lang;
   listenOnce({
     state: st,
     button: $(which + "-mic"),
@@ -6342,7 +6373,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 89;
+const SHELL_VERSION = 90;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

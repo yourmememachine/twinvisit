@@ -42,8 +42,35 @@ def transcribe(path: str, lang: str = "", force: bool = False) -> dict:
                                     speech_pad_ms=100))
     segments, info = model().transcribe(path, language=base, **opts)
     text = " ".join(s.text.strip() for s in segments).strip()
+    if _is_repetition_garble(text):
+        # Greedy decode collapses some Telugu/Hindi speech into a
+        # repeated syllable (measured v90). One beam retry with a
+        # repetition penalty recovers real words; only garbled
+        # turns pay the extra decode, fast path stays single-pass.
+        retry_opts = dict(opts, beam_size=5, best_of=5,
+                          repetition_penalty=1.2,
+                          no_repeat_ngram_size=3)
+        segments, info = model().transcribe(
+            path, language=base, **retry_opts)
+        retry = " ".join(s.text.strip() for s in segments).strip()
+        if retry and not _is_repetition_garble(retry):
+            text = retry
     return {"ok": True, "text": text,
             "language": getattr(info, "language", base or "") or ""}
+
+
+def _is_repetition_garble(text: str) -> bool:
+    """True when one syllable/word repeats to fill the transcript."""
+    compact = "".join((text or "").split())
+    if len(compact) < 12:
+        return False
+    for n in (1, 2, 3):
+        grams = [compact[i:i + n] for i in range(len(compact) - n + 1)]
+        if grams and max(grams.count(g) for g in set(grams)) \
+                >= 0.45 * len(grams):
+            return True
+    words = (text or "").split()
+    return len(words) >= 6 and len(set(words)) <= 2
 
 
 def main() -> None:
