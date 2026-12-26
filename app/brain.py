@@ -646,6 +646,8 @@ def _search_one(kind:str,query:str)->list[str]:
                     out.append(f"[{day} · YouTube] {title} — "
                                f"https://www.youtube.com/watch?v={vid}")
                 if len(out)>=8: break
+            if not out:
+                logger.warning("youtube empty: %d bytes", len(raw))
             return [x[:360] for x in out]
         # DuckDuckGo HTML results (titles + snippets).
         raw=_fetch_url(f"https://html.duckduckgo.com/html/?q={q}",timeout=6).decode("utf-8","replace")
