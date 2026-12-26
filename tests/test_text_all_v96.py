@@ -40,6 +40,6 @@ def test_clause_streaming_kept():
     assert "queueClause(i + 3)" in js
 
 def test_shell_v96():
-    assert "SHELL_VERSION = 110" in (ROOT / "app/main.py").read_text()
-    assert "SHELL_VERSION = 110" in (ROOT / "static/app.js").read_text()
-    assert "twinvisit-shell-v110" in (ROOT / "static/sw.js").read_text()
+    assert "SHELL_VERSION = 112" in (ROOT / "app/main.py").read_text()
+    assert "SHELL_VERSION = 112" in (ROOT / "static/app.js").read_text()
+    assert "twinvisit-shell-v112" in (ROOT / "static/sw.js").read_text()

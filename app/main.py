@@ -3343,7 +3343,7 @@ def ensure_face_bank(video, folder, windows=None, force=False) -> bool:
     return True
 
 
-SHELL_VERSION = 110
+SHELL_VERSION = 112
 
 
 @app.get("/api/build")
@@ -3411,6 +3411,208 @@ def demo_voice(body: VoiceReplyBody, request: Request):
     return voice.request_demo_voice(body.text[:500], lang=lang,
                                    emotion=body.emotion)
 
+
+
+class DocumentBody(BaseModel):
+    title: str = Field(default="TwinVisit Document", max_length=120)
+    text: str = Field(default="", max_length=30000)
+
+@app.post("/api/document/docx")
+def document_docx(body: DocumentBody, request: Request):
+    """Word .docx download for resumes/documents (v111), stdlib only."""
+    _rate("document_docx_ip", _client_key(request), 60, 3600)
+    text = body.text.strip()
+    if len(text) < 20:
+        raise HTTPException(status_code=400, detail="Document text too short")
+    import html as _html, io as _io, zipfile as _zip
+    title = " ".join(body.title.split())[:120] or "TwinVisit Document"
+    paras = []
+    for line in text.splitlines():
+        t = line.strip()
+        if not t:
+            paras.append("<w:p/>"); continue
+        heading = t.isupper() and len(t) <= 60
+        style = '<w:pStyle w:val="Heading1"/>' if heading else ""
+        bold = "<w:b/>" if heading else ""
+        paras.append(f'<w:p><w:pPr>{style}</w:pPr><w:r><w:rPr>{bold}</w:rPr>'
+                     f'<w:t xml:space="preserve">{_html.escape(t)}</w:t></w:r></w:p>')
+    document = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+      f'<w:body><w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>{_html.escape(title)}</w:t></w:r></w:p>'
+      + "".join(paras) + '<w:sectPr><w:pgMar w:top="1080" w:bottom="1080" w:left="1080" w:right="1080"/></w:sectPr></w:body></w:document>')
+    styles = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+      '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/>'
+      '<w:rPr><w:sz w:val="22"/></w:rPr></w:style>'
+      '<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/>'
+      '<w:rPr><w:b/><w:sz w:val="36"/></w:rPr></w:style>'
+      '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/>'
+      '<w:rPr><w:b/><w:sz w:val="26"/></w:rPr></w:style></w:styles>')
+    types = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+      '<Default Extension="xml" ContentType="application/xml"/>'
+      '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+      '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>')
+    rels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+    doc_rels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>')
+    buf = _io.BytesIO()
+    with _zip.ZipFile(buf, "w", _zip.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", types)
+        z.writestr("_rels/.rels", rels)
+        z.writestr("word/document.xml", document)
+        z.writestr("word/styles.xml", styles)
+        z.writestr("word/_rels/document.xml.rels", doc_rels)
+    fname = re.sub(r"[^A-Za-z0-9_-]+", "-", title).strip("-")[:60] or "TwinVisit-Document"
+    return Response(content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": f'attachment; filename="{fname}.docx"',
+                 "X-Content-Type-Options": "nosniff"})
+
+
+def _doc_lines(text):
+    return [l.rstrip() for l in text.splitlines()]
+
+@app.post("/api/document/xlsx")
+def document_xlsx(body: DocumentBody, request: Request):
+    _rate("document_xlsx_ip", _client_key(request), 60, 3600)
+    text = body.text.strip()
+    if len(text) < 5: raise HTTPException(400, "Document text too short")
+    import html as _h, io as _io, zipfile as _z
+    rows = []
+    for line in _doc_lines(text):
+        cells = [c.strip() for c in re.split(r"\t|\s{2,}|\|", line) if c.strip()] or [line]
+        rows.append(cells)
+    def col(n):
+        r=""
+        n+=1
+        while n: n,m=divmod(n-1,26); r=chr(65+m)+r
+        return r
+    sheet_rows=""
+    for i,row in enumerate(rows,1):
+        cs=""
+        for j,c in enumerate(row):
+            num = re.fullmatch(r"-?\d+(\.\d+)?", c or "")
+            cs += (f'<c r="{col(j)}{i}"><v>{c}</v></c>' if num else
+                   f'<c r="{col(j)}{i}" t="inlineStr"><is><t>{_h.escape(c)}</t></is></c>')
+        sheet_rows += f'<row r="{i}">{cs}</row>'
+    sheet = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+      f'<sheetData>{sheet_rows}</sheetData></worksheet>')
+    workbook = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+      'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+      '<sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>')
+    types = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+      '<Default Extension="xml" ContentType="application/xml"/>'
+      '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+      '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>')
+    rels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>')
+    wb_rels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>')
+    buf=_io.BytesIO()
+    with _z.ZipFile(buf,"w",_z.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml",types); z.writestr("_rels/.rels",rels)
+        z.writestr("xl/workbook.xml",workbook); z.writestr("xl/_rels/workbook.xml.rels",wb_rels)
+        z.writestr("xl/worksheets/sheet1.xml",sheet)
+    fname=re.sub(r"[^A-Za-z0-9_-]+","-",body.title).strip("-")[:60] or "TwinVisit-Sheet"
+    return Response(buf.getvalue(),media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      headers={"Content-Disposition":f'attachment; filename="{fname}.xlsx"',"X-Content-Type-Options":"nosniff"})
+
+@app.post("/api/document/pptx")
+def document_pptx(body: DocumentBody, request: Request):
+    _rate("document_pptx_ip", _client_key(request), 60, 3600)
+    text=body.text.strip()
+    if len(text)<5: raise HTTPException(400,"Document text too short")
+    import html as _h, io as _io, zipfile as _z
+    blocks=[b.strip() for b in re.split(r"\n\s*\n",text) if b.strip()] or [text]
+    slides=[]
+    for b in blocks[:30]:
+        lines=[l.strip(" -•\t") for l in b.splitlines() if l.strip()]
+        slides.append((lines[0][:120], lines[1:9]))
+    def slide_xml(title, bullets):
+        items="".join(f'<a:p><a:r><a:t>{_h.escape(b)}</a:t></a:r></a:p>' for b in bullets)
+        return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+        'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>'
+        '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
+        '<p:spPr><a:xfrm><a:off x="457200" y="274638"/><a:ext cx="8229600" cy="1143000"/></a:xfrm></p:spPr>'
+        f'<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en" sz="3200" b="1"/><a:t>{_h.escape(title)}</a:t></a:r></a:p></p:txBody></p:sp>'
+        '<p:sp><p:nvSpPr><p:cNvPr id="3" name="Body"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
+        '<p:spPr><a:xfrm><a:off x="457200" y="1600200"/><a:ext cx="8229600" cy="4114800"/></a:xfrm></p:spPr>'
+        f'<p:txBody><a:bodyPr/><a:lstStyle/>{items or "<a:p/>"}</p:txBody></p:sp>'
+        '</p:spTree></p:cSld></p:sld>')
+    slide_ids="".join(f'<p:sldId id="{256+i}" r:id="rId{i+2}"/>' for i in range(len(slides)))
+    pres=('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      '<p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+      'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+      'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+      f'<p:sldIdLst>{slide_ids}</p:sldIdLst><p:sldSz cx="9144000" cy="6858000"/></p:presentation>')
+    pres_rels=('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + "".join(f'<Relationship Id="rId{i+2}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide{i+1}.xml"/>' for i in range(len(slides)))
+      + '</Relationships>')
+    types=('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+      '<Default Extension="xml" ContentType="application/xml"/>'
+      '<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>'
+      + "".join(f'<Override PartName="/ppt/slides/slide{i+1}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>' for i in range(len(slides)))
+      + '</Types>')
+    rels=('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>')
+    buf=_io.BytesIO()
+    with _z.ZipFile(buf,"w",_z.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml",types); z.writestr("_rels/.rels",rels)
+        z.writestr("ppt/presentation.xml",pres); z.writestr("ppt/_rels/presentation.xml.rels",pres_rels)
+        for i,(t,b) in enumerate(slides,1): z.writestr(f"ppt/slides/slide{i}.xml",slide_xml(t,b))
+    fname=re.sub(r"[^A-Za-z0-9_-]+","-",body.title).strip("-")[:60] or "TwinVisit-Slides"
+    return Response(buf.getvalue(),media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      headers={"Content-Disposition":f'attachment; filename="{fname}.pptx"',"X-Content-Type-Options":"nosniff"})
+
+@app.post("/api/document/pdf")
+def document_pdf(body: DocumentBody, request: Request):
+    _rate("document_pdf_ip", _client_key(request), 60, 3600)
+    text=body.text.strip()
+    if len(text)<5: raise HTTPException(400,"Document text too short")
+    import textwrap as _tw
+    lines=[]
+    for raw in (body.title+"\n\n"+text).splitlines():
+        lines.extend(_tw.wrap(raw,95) or [""])
+    pages=[lines[i:i+48] for i in range(0,len(lines),48)] or [[]]
+    objs=[]; 
+    def esc(t): return t.encode("latin-1","replace").decode("latin-1").replace("\\","\\\\").replace("(","\\(").replace(")","\\)")
+    content_ids=[]; page_ids=[]
+    # objects: 1 catalog,2 pages,3 font, then page/content pairs
+    for i,page in enumerate(pages):
+        stream="BT /F1 11 Tf 50 750 Td 14 TL " + " ".join(f"({esc(l)}) Tj T*" for l in page) + " ET"
+        content_ids.append(4+i*2); page_ids.append(5+i*2)
+        objs.append((4+i*2, f"<< /Length {len(stream.encode('latin-1'))} >>\nstream\n{stream}\nendstream"))
+        objs.append((5+i*2, f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {4+i*2} 0 R /Resources << /Font << /F1 3 0 R >> >> >>"))
+    kids=" ".join(f"{i} 0 R" for i in page_ids)
+    all_objs=[(1,"<< /Type /Catalog /Pages 2 0 R >>"),(2,f"<< /Type /Pages /Kids [{kids}] /Count {len(pages)} >>"),
+              (3,"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")] + objs
+    out=b"%PDF-1.4\n"; offsets={}
+    for num,body_s in sorted(all_objs):
+        offsets[num]=len(out)
+        out += f"{num} 0 obj\n{body_s}\nendobj\n".encode("latin-1")
+    xref=len(out); n=max(offsets)+1
+    out += f"xref\n0 {n}\n0000000000 65535 f \n".encode()
+    for i in range(1,n): out += f"{offsets[i]:010d} 00000 n \n".encode()
+    out += f"trailer\n<< /Size {n} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF".encode()
+    fname=re.sub(r"[^A-Za-z0-9_-]+","-",body.title).strip("-")[:60] or "TwinVisit-Document"
+    return Response(out,media_type="application/pdf",
+      headers={"Content-Disposition":f'attachment; filename="{fname}.pdf"',"X-Content-Type-Options":"nosniff"})
 
 @app.get("/api/demo/image")
 def demo_image(request: Request, prompt: str = Query(default="", max_length=300)):

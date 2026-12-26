@@ -4590,6 +4590,29 @@ function renderMayaBubble(li, text) {
       setTimeout(() => { copy.textContent = "Copy"; }, 1600);
     });
     li.appendChild(copy);
+    [["Word","docx"],["Excel","xlsx"],["PowerPoint","pptx"],["PDF","pdf"]].forEach(([label, ext]) => {
+      const dl = document.createElement("button");
+      dl.type = "button"; dl.className = "bubble-copy";
+      dl.textContent = "Download " + label;
+      dl.addEventListener("click", async () => {
+        dl.textContent = "Preparing…";
+        try {
+          const isResume = /SUMMARY|EXPERIENCE|EDUCATION|SKILLS/i.test(shown);
+          const res = await fetch("/api/document/" + ext, { method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ title: isResume ? "Resume" : "TwinVisit Document", text: shown }) });
+          if (!res.ok) throw new Error(ext);
+          const url = URL.createObjectURL(await res.blob());
+          const a = document.createElement("a");
+          a.href = url; a.download = (isResume ? "Resume" : "TwinVisit-Document") + "." + ext;
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 4000);
+          dl.textContent = "Downloaded";
+        } catch (e) { dl.textContent = "Try again"; }
+        setTimeout(() => { dl.textContent = "Download " + label; }, 2000);
+      });
+      li.appendChild(dl);
+    });
   }
   const sc = $("demo-scroll");
   if (sc) requestAnimationFrame(() => { sc.scrollTop = sc.scrollHeight; });
@@ -6533,7 +6556,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 110;
+const SHELL_VERSION = 112;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

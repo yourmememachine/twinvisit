@@ -17,8 +17,8 @@ BRAIN = (ROOT / "app" / "brain.py").read_text()
 
 
 def test_shell_v60_everywhere():
-    assert "SHELL_VERSION = 110" in MAIN and "SHELL_VERSION = 110" in JS
-    assert "twinvisit-shell-v110" in SW
+    assert "SHELL_VERSION = 112" in MAIN and "SHELL_VERSION = 112" in JS
+    assert "twinvisit-shell-v112" in SW
     assert "/app.js?v=109" in SW and "/style.css?v=109" in SW
     html = (ROOT / "static" / "index.html").read_text()
     assert "/app.js?v=109" in html and "/style.css?v=109" in html
