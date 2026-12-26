@@ -333,6 +333,16 @@ sent only if TWINVISIT_GPU_SEND_SAMPLE=1 is also set; without
 it only the Maya demo voice may use the GPU. Returned audio is
 watermarked on this server before it can be served.
 
+Face worker server (dormant, GPU box only): scripts/gpu_face_worker.py
+implements POST /video for the hook above. On the GPU host set
+TWINVISIT_FACE_WORKER_KEY, TWINVISIT_FACE_DIR (allowlisted demo
+portrait only), and TWINVISIT_FACE_CMD (engine command template
+with {face} {audio} {out}); it refuses to start without a key,
+burns the watermark into every frame before returning MP4, and
+returns nothing on any failure. Point TWINVISIT_GPU_URL/KEY at it
+only after a real-phone proof; until then the still-face renderer
+stays primary and no face or voice sample leaves this server.
+
 Brain: GEMINI_API_KEY or GROQ_API_KEY (free tiers) + free news
 RSS. No key anywhere = memory-only answers + device voice,
 stated honestly in the app.
