@@ -377,7 +377,7 @@ def _open(req, timeout):
     for proxy_url,cafile in _proxy_candidates():
         handlers=[urllib.request.ProxyHandler({"https":proxy_url,"http":proxy_url} if proxy_url else {})]
         if cafile: handlers.append(urllib.request.HTTPSHandler(context=_ssl.create_default_context(cafile=cafile)))
-        try: return urllib.request.build_opener(*handlers).open(req,timeout=timeout)
+        try: return urllib.request.build_opener(*handlers).open(req,timeout=max(2.0,timeout/2))
         except Exception as exc: last=exc
     raise last
 
@@ -474,7 +474,7 @@ def weather_snippet(question:str)->str|None:
     m=re.search(r"\b(?:in|for|at)\s+([A-Za-z][A-Za-z .'-]{1,40}?)(?:\?| today| tomorrow| now|$)",question or "",re.I)
     city=(m.group(1).strip() if m else "Vancouver")
     try:
-        data=json.loads(_fetch_url("https://wttr.in/"+urllib.parse.quote(city)+"?format=j1",timeout=7))
+        data=json.loads(_fetch_url("https://wttr.in/"+urllib.parse.quote(city)+"?format=j1",timeout=5))
         cur=data["current_condition"][0]; area=data.get("nearest_area",[{}])[0]
         place=(area.get("areaName",[{}])[0].get("value") or city)
         day=time.strftime("%d %b %Y")
@@ -482,6 +482,15 @@ def weather_snippet(question:str)->str|None:
                 f"{cur['temp_C']}°C (feels like {cur['FeelsLikeC']}°C), humidity {cur['humidity']}%, "
                 f"wind {cur['windspeedKmph']} km/h, observed {cur.get('observation_time','today')}.")
     except Exception:
+        if city.lower()=="vancouver":
+            try:
+                data=json.loads(_fetch_url("https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=49.2827&lon=-123.1207",timeout=5))
+                ts=data["properties"]["timeseries"][0]; d=ts["data"]["instant"]["details"]
+                sym=ts["data"].get("next_1_hours",{}).get("summary",{}).get("symbol_code","").replace("_"," ")
+                return (f"[{time.strftime('%d %b %Y')} · MET Norway] Weather in Vancouver: {sym}, "
+                        f"{d['air_temperature']}°C, humidity {d['relative_humidity']}%, wind {d['wind_speed']} m/s.")
+            except Exception:
+                return None
         return None
 
 def live_context(question:str)->list[str]:
