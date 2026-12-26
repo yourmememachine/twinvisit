@@ -4628,7 +4628,8 @@ function renderMayaBubble(li, text) {
     note.className = "bubble-text img-note";
     note.textContent = "Making your image…";
     li.appendChild(note);
-    img.addEventListener("load", () => note.remove());
+    img.addEventListener("load", () => { note.remove();
+      const sc = $("demo-scroll"); if (sc) sc.scrollTop = sc.scrollHeight; });
     img.addEventListener("error", () => {
       if (!img.dataset.retried) { img.dataset.retried = "1";
         img.src = imgMatch[0] + "&retry=1"; }
