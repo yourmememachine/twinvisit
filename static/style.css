@@ -1785,4 +1785,4 @@ body.demo-fullscreen .demo-topbar select { margin-left: 0; }
 #demo-upload, #demo-mic, #demo-type-close { width: 42px; }
 #demo-send { padding: 0 14px; }
 body.demo-fullscreen #demo-stage .watermark { bottom: auto; top: calc(78px + var(--safe-top, 0px)); right: 14px; }
-.chat-list .maya-img { aspect-ratio: 1; background: rgba(22,53,54,.6); }
+.chat-list .maya-img { width: 240px; aspect-ratio: 1; background: rgba(22,53,54,.6); }
