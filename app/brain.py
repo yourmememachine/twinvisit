@@ -857,6 +857,17 @@ def news_answer(headlines, intro: str = "") -> str:
              if clean_headline(h)]
     return (intro + " ".join(parts)).strip()
 
+def news_topic(question: str) -> str:
+    """Topic of a news ask ('latest news about OpenAI' -> 'openai'),
+    '' for a generic headlines ask."""
+    q = re.sub(r"[^a-z0-9 ]", " ", (question or "").lower())
+    stop = {"latest","news","today","headlines","headline","breaking",
+            "current","events","about","what","happening","happened",
+            "tell","me","the","in","on","of","for","please","give",
+            "world","canada","sports","business","technology","tech"}
+    words = [w for w in q.split() if w not in stop and len(w) > 2]
+    return " ".join(words)
+
 def fetch_headlines(limit: int = 12, question: str = "") -> list[str]:
     """Today's headlines, every source/category, parallel RSS,
     deduped, dated+sourced, cached 10m per category. Generic ask
