@@ -454,7 +454,7 @@ def topic_answer(question: str, language: str = "en-US") -> str | None:
         if language and not language.startswith("en"):
             return None
         return (f"{name} is trading at about ${float(cached_file):,.0f} "
-                f"US dollars right now ({time.strftime('%d %b %Y')}, Coinbase). ")
+                f"US dollars right now. ")
     now = time.time()
     cached = _CRYPTO_CACHE.get(symbol)
     if cached and now - cached[0] < 60:
@@ -474,7 +474,7 @@ def topic_answer(question: str, language: str = "en-US") -> str | None:
     if tmpl:
         return tmpl.format(name=name, price=price)
     return (f"{name} is trading at about ${price:,.0f} US dollars "
-            f"right now ({time.strftime('%d %b %Y')}, Coinbase).")
+            f"right now.")
 
 
 def _sanitize_field(value, max_length: int) -> str:
@@ -911,8 +911,11 @@ def news_topic(question: str) -> str:
     stop = {"latest","news","today","headlines","headline","breaking",
             "current","events","about","what","happening","happened",
             "tell","me","the","in","on","of","for","please","give",
-            "world","canada","sports","business","technology","tech"}
-    words = [w for w in q.split() if w not in stop and len(w) > 2]
+            "world","canada","sports","business","technology","tech",
+            "top","first","list","show","one","two","three","four",
+            "five","six","seven","eight","nine","ten","twenty",
+            "thirty","forty","fifty"}
+    words = [w for w in q.split() if w not in stop and len(w) > 2 and not w.isdigit()]
     return " ".join(words)
 
 def fetch_headlines(limit: int = 12, question: str = "") -> list[str]:
@@ -1423,15 +1426,7 @@ def answer(clone_name: str, memories: list[str], question: str,
     if (reply_language or "en-US").startswith("en"):
         _w=weather_snippet(question)
         if _w: return clean_news_text(_w)
-    if should_search(question) and not is_news_question(question):
-        search_q=question
-        if history and re.search(r"\b(he|she|it|they|him|her|that|there|this)\b",question,re.I):
-            ctx=" ".join(str(t)[:160] for _,t in list(history)[-4:])
-            search_q=(ctx+" "+question)[:400]
-        headlines=live_context(search_q)
-        if headlines and (reply_language or "en-US").startswith("en") and re.search(r"\b(score|who won|match result)\b",question,re.I):
-            return " ".join(clean_headline(h).rstrip(".") + "." for h in headlines[:2])
-    elif re.search(r"\b(youtube|videos?|watch)\b", question, re.I) and \
+    if re.search(r"\b(youtube|videos?|watch)\b", question, re.I) and \
             not is_news_question(question):
         _yq = re.sub(r"\b(search|find|show me|on youtube|youtube|videos?|watch|please)\b",
                      " ", question, flags=re.I)
@@ -1445,6 +1440,14 @@ def answer(clone_name: str, memories: list[str], question: str,
                 _lines.append(f"{i}. {_t}")
             return "Here you go: " + " ".join(_lines)
         headlines = live_context(question)
+    if should_search(question) and not is_news_question(question):
+        search_q=question
+        if history and re.search(r"\b(he|she|it|they|him|her|that|there|this)\b",question,re.I):
+            ctx=" ".join(str(t)[:160] for _,t in list(history)[-4:])
+            search_q=(ctx+" "+question)[:400]
+        headlines=live_context(search_q)
+        if headlines and (reply_language or "en-US").startswith("en") and re.search(r"\b(score|who won|match result)\b",question,re.I):
+            return " ".join(clean_headline(h).rstrip(".") + "." for h in headlines[:2])
     elif is_news_question(question):
         # Specific topic + generic headlines in parallel.
         from concurrent.futures import ThreadPoolExecutor

@@ -3708,7 +3708,7 @@ def demo_chat(body: DemoChatBody, request: Request):
     if not answer and brain.is_news_question(body.question):
         _topic = brain.news_topic(body.question)
         heads = (brain.web_search(body.question) if _topic else []) or \
-            brain.fetch_headlines(limit=12, question=body.question)
+            brain.fetch_headlines(limit=max(12, brain.requested_count(body.question)), question=body.question)
         if heads:
             _intro = {
                 "te": "ఈరోజు వార్తలు: ",
