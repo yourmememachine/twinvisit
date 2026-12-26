@@ -322,6 +322,17 @@ generate. Routes, in priority order, all env-configured:
    the free Groq key (Orpheus, 200 chars/request, ~100/day).
 4. Device voice: instant, unlimited, always available.
 
+Optional GPU worker (dormant, nothing rented by default):
+set TWINVISIT_GPU_URL (https, or http loopback for a local GPU
+box) + TWINVISIT_GPU_KEY in the hidden server environment only.
+The worker must accept POST /voice {text, language, emotion}
+with Bearer auth and return WAV; POST /video {audio_b64,
+face_ref} returning MP4 is hooked but unused. Any failure or
+timeout falls back to the CPU voice. A clone's voice sample is
+sent only if TWINVISIT_GPU_SEND_SAMPLE=1 is also set; without
+it only the Maya demo voice may use the GPU. Returned audio is
+watermarked on this server before it can be served.
+
 Brain: GEMINI_API_KEY or GROQ_API_KEY (free tiers) + free news
 RSS. No key anywhere = memory-only answers + device voice,
 stated honestly in the app.

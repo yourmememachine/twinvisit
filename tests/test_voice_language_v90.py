@@ -1,9 +1,9 @@
 from pathlib import Path
 ROOT=Path(__file__).resolve().parent.parent
 JS=(ROOT/'static/app.js').read_text(); MAIN=(ROOT/'app/main.py').read_text()
-def test_shell90():
-    assert 'SHELL_VERSION = 90' in MAIN and 'SHELL_VERSION = 90' in JS
-    assert 'twinvisit-shell-v90' in (ROOT/'static/sw.js').read_text()
+def test_shell91():
+    assert 'SHELL_VERSION = 91' in MAIN and 'SHELL_VERSION = 91' in JS
+    assert 'twinvisit-shell-v91' in (ROOT/'static/sw.js').read_text()
 def test_picker_to_mic_asr():
     assert 'function listenLanguage(which)' in JS
     assert 'const lang = listenLanguage(which);' in JS

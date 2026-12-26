@@ -13,6 +13,11 @@ Routes, owner-configured, cloned voice first:
    fidelity, but minutes per sentence on this CPU — a slow
    replay route, never the live voice.
 
+Optional GPU worker (app/gpu_worker.py): dormant unless the
+owner sets TWINVISIT_GPU_URL + TWINVISIT_GPU_KEY in the hidden
+server env. Tried first, any failure falls back to the routes
+below; a clone's sample is sent only under explicit opt-in.
+
 Generic device speech is only a labelled fallback when the
 cloned route fails. Cached by text hash forever; sample and
 generated audio are owner-only, deletable with the clone/account,
@@ -30,7 +35,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import audio_mark, db
+from . import audio_mark, db, gpu_worker
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +123,11 @@ def _provider_fingerprint(sample_path: str | None = None,
                  hashlib.sha256((ref_text or "").encode()).hexdigest()]
     else:
         parts = [which]
+    gpu = gpu_worker.fingerprint()
+    if gpu:
+        # GPU route configured: cached CPU audio must not mask it
+        # (and removing the GPU config busts back to CPU audio).
+        parts.append(gpu)
     parts.append("aac-44k-v5-loud14")  # iPhone-safe delivery format
     return "\n".join(parts)
 
@@ -507,7 +517,14 @@ def _run_job_inner(clone_id: int, key: str, text: str,
     which = None
     try:
         which = provider()
-        if which == "elevenlabs":
+        gpu_audio = gpu_worker.generate_voice(
+            text, lang, emotion,
+            sample_path=sample_path if clone_id != 0 else None)
+        if gpu_audio:
+            # Same marked path as every route: watermark burned
+            # before the file takes a servable name.
+            _write_wav_as_aac(clone_id, key, gpu_audio)
+        elif which == "elevenlabs":
             audio = _synth_elevenlabs(text)
             if audio_mark.enabled():
                 _marked_wav(clone_id, key, lambda p: p.write_bytes(audio))
@@ -555,7 +572,7 @@ def request_voice(clone_id: int, text: str,
     key = cache_key(clone_id, text, sample_path, ref_text, lang, emotion)
     if _cached_file(clone_id, key, ready_only=True):
         return {"status": "ready", "key": key, "provider": provider()}
-    if provider() is None:
+    if provider() is None and not gpu_worker.available():
         return {"status": "unavailable", "key": key, "provider": None,
                 "detail": "No cloned-voice route is configured yet; "
                           "replies use a labelled backup voice."}
@@ -661,7 +678,7 @@ CLONE_FAST_LANGUAGES = frozenset({"en", "es", "fr", "hi", "te", "zh"})
 def request_demo_voice(text: str, lang: str = "en-US", emotion: str = "") -> dict:
     """Maya demo voice: Piper base only (clone_id 0), no sample,
     no conversion. Cached like clone audio; public demo lines."""
-    if provider() == "clone-fast" and lang.split("-")[0].lower() not in CLONE_FAST_LANGUAGES:
+    if provider() == "clone-fast" and not gpu_worker.available() and lang.split("-")[0].lower() not in CLONE_FAST_LANGUAGES:
         # An English Piper voice must not read Tamil or Arabic.
         # The page shows her words on screen instead.
         return {"status": "unavailable", "reason": "language", "provider": "clone-fast"}

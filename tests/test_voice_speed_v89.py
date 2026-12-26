@@ -2,8 +2,8 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent.parent
 JS=(ROOT/'static/app.js').read_text()
 def test_shell89():
- assert 'SHELL_VERSION = 90' in (ROOT/'app/main.py').read_text()
- assert 'twinvisit-shell-v90' in (ROOT/'static/sw.js').read_text()
+ assert 'SHELL_VERSION = 91' in (ROOT/'app/main.py').read_text()
+ assert 'twinvisit-shell-v91' in (ROOT/'static/sw.js').read_text()
 def test_fast_single_pass_asr():
  s=(ROOT/'app/asr_worker.py').read_text()
  assert 'beam_size=1, best_of=1, temperature=0.0' in s
