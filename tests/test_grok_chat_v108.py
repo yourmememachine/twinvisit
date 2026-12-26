@@ -26,7 +26,7 @@ def test_tokens_2000_no_cutoff():
 
 def test_image_answer_and_endpoint():
     out=brain.answer("Maya",[],"Generate an image of a brave fox",demo=True,reply_language="en-US")
-    assert "/api/demo/image?prompt=" in out
+    assert "/api/demo/image?id=" in out
     assert '@app.get("/api/demo/image")' in M
     assert 'demo_image_ip' in M
 

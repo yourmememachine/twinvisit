@@ -4669,8 +4669,8 @@ function setDemoMode(mode) {
    long documents get a Copy button. */
 function renderMayaBubble(li, text) {
   li.textContent = "";
-  const imgMatch = String(text).match(/\/api\/demo\/image\?prompt=[^\s]+/);
-  const shown = String(text).replace(/\s*\/api\/demo\/image\?prompt=[^\s]+/, "").trim();
+  const imgMatch = String(text).match(/\/api\/demo\/image\?(?:id|prompt)=[^\s]+/);
+  const shown = String(text).replace(/\s*\/api\/demo\/image\?(?:id|prompt)=[^\s]+/, "").trim();
   const span = document.createElement("span");
   span.className = "bubble-text";
   span.textContent = shown;
@@ -4687,8 +4687,11 @@ function renderMayaBubble(li, text) {
     img.addEventListener("load", () => { note.remove();
       const sc = $("demo-scroll"); if (sc) sc.scrollTop = sc.scrollHeight; });
     img.addEventListener("error", () => {
-      if (!img.dataset.retried) { img.dataset.retried = "1";
-        img.src = imgMatch[0] + "&retry=1"; }
+      const n = Number(img.dataset.retried || 0);
+      if (n < 3) { img.dataset.retried = String(n + 1);
+        setTimeout(() => { img.src = imgMatch[0] +
+          (imgMatch[0].includes("?") ? "&" : "?") + "retry=" + (n + 1); },
+          1000 * (n + 1)); }
       else note.textContent = "Image couldn't load — ask again.";
     });
     img.src = imgMatch[0];
@@ -4830,7 +4833,7 @@ async function demoSpeakReply(answer, startedAt, lang, skipBubbles, serverEmotio
   lastReply.demo = answer;
   // Voice never reads URLs; a long document is spoken as a short
   // intro while the full text stays on screen (stories in full).
-  answer = String(answer).replace(/\s*\/api\/demo\/image\?prompt=[^\s]+/g, "").trim();
+  answer = String(answer).replace(/\s*\/api\/demo\/image\?(?:id|prompt)=[^\s]+/g, "").trim();
   if (answer.length > 2500 && /(summary|experience|education|skills)/i.test(answer)) {
     const intro = splitClauses(answer).slice(0, 2).join(" ");
     answer = intro + " The full text is on your screen — tap Copy to keep it.";
@@ -4954,7 +4957,7 @@ function demoSend(textOverride, spokenOverride, opts) {
     let answer = null, answerLang = lang, answerEmotion = null;
     try {
       const ctl = new AbortController();
-      const killer = setTimeout(() => ctl.abort(), 16000); // fast fallback bubble, never silent
+      const killer = setTimeout(() => ctl.abort(), imageAsk ? 120000 : 16000); // image made server-side first (v119)
       const res = await fetch("/api/demo/chat/stream", {
         method: "POST", headers: demoMemoryHeaders(),
         body: JSON.stringify({ question: text, spoken_language: lang, language: picked,
@@ -6755,7 +6758,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 118;
+const SHELL_VERSION = 119;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

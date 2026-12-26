@@ -672,6 +672,66 @@ _IMAGE_INTRO={
  "te":"మీ చిత్రం ఇదిగో","hi":"आपकी तस्वीर यह रही",
  "es":"Aquí está tu imagen","fr":"Voici ton image"}
 
+# Generated-image cache (v119): the image is made and cached on
+# the server BEFORE Maya's answer is sent, so the phone only ever
+# loads ready bytes. Before this, generation started when the
+# <img> loaded and died on proxy/truncation errors on iPhone.
+_IMAGE_CACHE: dict = {}
+_IMAGE_CACHE_LOCK = threading.Lock()
+_IMAGE_TTL = 3600
+
+def _image_media(raw: bytes):
+    """Media type only for a COMPLETE image (truncated reads
+    rejected: JPEG must end FFD9, PNG must end with IEND)."""
+    if raw[:3] == b"\xff\xd8\xff" and raw[-2:] == b"\xff\xd9":
+        return "image/jpeg"
+    if raw[:8] == b"\x89PNG\r\n\x1a\n" and b"IEND" in raw[-12:]:
+        return "image/png"
+    return None
+
+def generate_image(prompt: str):
+    """Generate + cache one image. Returns (cache_id, media) or
+    (None, None) after every model/seed attempt fails."""
+    import hashlib
+    clean = " ".join(re.sub(r"[\x00-\x1f<>]", " ", prompt or "").split())[:300]
+    if not clean:
+        return None, None
+    cid = hashlib.sha256(clean.lower().encode()).hexdigest()[:24]
+    now = time.time()
+    with _IMAGE_CACHE_LOCK:
+        hit = _IMAGE_CACHE.get(cid)
+        if hit and now - hit[0] < _IMAGE_TTL:
+            return cid, hit[2]
+    q = urllib.parse.quote(clean)
+    attempts = [
+        f"https://image.pollinations.ai/prompt/{q}?width=512&height=512&nologo=true",
+        f"https://image.pollinations.ai/prompt/{q}?width=512&height=512&nologo=true&model=turbo&seed=11",
+        f"https://image.pollinations.ai/prompt/{q}?width=512&height=512&nologo=true&model=flux&seed=7",
+        f"https://image.pollinations.ai/prompt/{q}?width=512&height=512&nologo=true&seed=42",
+    ]
+    for url in attempts:
+        try:
+            raw = _fetch_url(url, timeout=90)
+        except Exception:
+            continue
+        media = _image_media(raw)
+        if not media or len(raw) < 3000:
+            continue
+        with _IMAGE_CACHE_LOCK:
+            _IMAGE_CACHE[cid] = (time.time(), raw[:4_000_000], media)
+            while len(_IMAGE_CACHE) > 20:  # bound memory
+                _IMAGE_CACHE.pop(next(iter(_IMAGE_CACHE)))
+        return cid, media
+    return None, None
+
+def cached_image(cid: str):
+    """(bytes, media) for a cached id, else (None, None)."""
+    with _IMAGE_CACHE_LOCK:
+        hit = _IMAGE_CACHE.get(cid or "")
+        if hit and time.time() - hit[0] < _IMAGE_TTL:
+            return hit[1], hit[2]
+    return None, None
+
 def should_search(question:str)->bool:
     q=(question or "").strip()
     if is_story_request(q) or is_document_request(q) or is_image_request(q): return False
@@ -1576,8 +1636,14 @@ def answer(clone_name: str, memories: list[str], question: str,
         prompt=image_prompt(_sanitize_field(question, 2000))
         intro=_IMAGE_INTRO.get((reply_language or "en-US").split("-")[0],
                                _IMAGE_INTRO["en"])
-        return (f"{intro}: {prompt}.\n"
-                f"/api/demo/image?prompt={urllib.parse.quote(prompt)}")
+        # Make + cache the image first (v119): the reply only
+        # carries a ready-to-load cached id, never a URL that
+        # still has to generate on the phone.
+        cid, _media = generate_image(prompt)
+        if cid:
+            return f"{intro}: {prompt}.\n/api/demo/image?id={cid}"
+        return ("Image generation is busy right now — ask me again "
+                "in a moment and I'll make it.")
     which = provider()
     if which is None and not local_brain_enabled():
         return None

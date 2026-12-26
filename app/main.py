@@ -3346,7 +3346,7 @@ def ensure_face_bank(video, folder, windows=None, force=False) -> bool:
     return True
 
 
-SHELL_VERSION = 118
+SHELL_VERSION = 119
 
 
 @app.get("/api/build")
@@ -3618,44 +3618,27 @@ def document_pdf(body: DocumentBody, request: Request):
       headers={"Content-Disposition":f'attachment; filename="{fname}.pdf"',"X-Content-Type-Options":"nosniff"})
 
 @app.get("/api/demo/image")
-def demo_image(request: Request, prompt: str = Query(default="", max_length=300)):
-    """Free generated image for Maya (v108): server-side fetch so
-    the page CSP stays self-only; bytes validated before serving."""
-    _rate("demo_image_ip", _client_key(request), 60, 3600)
-    clean = " ".join(re.sub(r"[\x00-\x1f<>]", " ", prompt).split())[:300]
-    if not clean:
-        raise HTTPException(status_code=400, detail="Describe the image first")
-    if re.search(r"\b(child|children|minor|underage|nude|naked|porn|"
-                 r"sexual|nsfw)\b", clean, re.I):
-        raise HTTPException(status_code=400,
-                            detail="I can't make that image — try another description")
-    import urllib.parse as _up
-    _q = _up.quote(clean)
-    _urls = [
-        f"https://image.pollinations.ai/prompt/{_q}?width=512&height=512&nologo=true",
-        f"https://image.pollinations.ai/prompt/{_q}?width=512&height=512&nologo=true&model=flux&seed=7",
-        f"https://image.pollinations.ai/prompt/{_q}?width=512&height=512&nologo=true&model=turbo&seed=11",
-    ]
-    raw = b""
-    for _url in _urls:
-        try:
-            raw = brain._fetch_url(_url, timeout=60)
-            if raw[:3] == b"\xff\xd8\xff" or raw[:8] == b"\x89PNG\r\n\x1a\n":
-                break
-            raw = b""
-        except Exception:
-            raw = b""
-    if not raw:
+def demo_image(request: Request, prompt: str = Query(default="", max_length=300),
+               id: str = Query(default="", max_length=64)):
+    """Generated image for Maya (v108, cached v119): bytes are
+    generated and cached server-side before the answer is sent,
+    so this serves ready bytes; the prompt form (old chats)
+    generates + caches on first hit. CSP stays self-only."""
+    _rate("demo_image_ip", _client_key(request), 120, 3600)
+    raw, media = brain.cached_image(id) if id else (None, None)
+    if raw is None and prompt:
+        clean = " ".join(re.sub(r"[\x00-\x1f<>]", " ", prompt).split())[:300]
+        if re.search(r"\b(child|children|minor|underage|nude|naked|porn|"
+                     r"sexual|nsfw)\b", clean, re.I):
+            raise HTTPException(status_code=400,
+                                detail="I can't make that image — try another description")
+        cid, media = brain.generate_image(clean)
+        if cid:
+            raw, media = brain.cached_image(cid)
+    if raw is None:
         raise HTTPException(status_code=503,
                             detail="Image generation is busy — try again in a moment")
-    if raw[:3] == b"\xff\xd8\xff":
-        media = "image/jpeg"
-    elif raw[:8] == b"\x89PNG\r\n\x1a\n":
-        media = "image/png"
-    else:
-        raise HTTPException(status_code=503,
-                            detail="Image generation is busy — try again in a moment")
-    return Response(content=raw[:4_000_000], media_type=media,
+    return Response(content=raw, media_type=media,
                     headers={"X-Content-Type-Options": "nosniff",
                              "Cache-Control": "private, max-age=3600"})
 

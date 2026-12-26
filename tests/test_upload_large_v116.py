@@ -12,8 +12,8 @@ JS = (ROOT / "static/app.js").read_text()
 
 
 def test_shell_116_and_limits():
-    assert "SHELL_VERSION = 118" in MAIN and "SHELL_VERSION = 118" in JS
-    assert "twinvisit-shell-v118" in (ROOT / "static/sw.js").read_text()
+    assert "SHELL_VERSION = 119" in MAIN and "SHELL_VERSION = 119" in JS
+    assert "twinvisit-shell-v119" in (ROOT / "static/sw.js").read_text()
     assert "_UPLOAD_BODY_LIMIT = 26 * 1024 * 1024" in MAIN
     assert "_UPLOAD_MAX = 25 * 1024 * 1024" in MAIN
     assert 'scope["path"] == "/api/demo/upload"' in MAIN
