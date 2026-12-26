@@ -3687,7 +3687,7 @@ def demo_chat(body: DemoChatBody, request: Request):
     # cloud keys are reconnected; headlines stay the source.)
     if not answer and brain.is_news_question(body.question) and base not in ("te", "hi") \
             and not brain.news_topic(body.question):
-        heads = brain.fetch_headlines(limit=max(12, brain.requested_count(body.question)), question=body.question)
+        heads = brain.fetch_headlines(limit=min(50, max(12, brain.requested_count(body.question) + 15)), question=body.question)
         if heads:
             _intro = {
                 "te": "ఈరోజు వార్తలు: ",
@@ -3708,7 +3708,7 @@ def demo_chat(body: DemoChatBody, request: Request):
     if not answer and brain.is_news_question(body.question):
         _topic = brain.news_topic(body.question)
         heads = (brain.web_search(body.question) if _topic else []) or \
-            brain.fetch_headlines(limit=max(12, brain.requested_count(body.question)), question=body.question)
+            brain.fetch_headlines(limit=min(50, max(12, brain.requested_count(body.question) + 15)), question=body.question)
         if heads:
             _intro = {
                 "te": "ఈరోజు వార్తలు: ",

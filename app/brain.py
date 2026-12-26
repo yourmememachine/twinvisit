@@ -630,7 +630,7 @@ def _search_one(kind:str,query:str)->list[str]:
                 f"https://www.youtube.com/results?search_query={q}",
                 headers={"User-Agent":"Mozilla/5.0 TwinVisit/1.0",
                          "Accept-Language":"en-US"})
-            with _open(req,6) as res:
+            with _open(req,14) as res:
                 raw=res.read(2*1024*1024).decode("utf-8","replace")
             day=time.strftime("%d %b %Y"); out=[]; seen=set()
             for m in re.finditer(
