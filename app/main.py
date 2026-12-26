@@ -1085,9 +1085,18 @@ def register(body: RegisterBody, request: Request):
         _cleanup_otp_rows(conn, now)
         active = conn.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
         if active is not None:
-            # Documented v1 trade-off: an already-registered email is
-            # told so at sign-up (see "Security notes" in README.md).
-            raise HTTPException(status_code=409, detail="An account with that email already exists")
+            # No enumeration: same response shape as a fresh
+            # sign-up; the owner gets an email saying an account
+            # already exists and to sign in instead. Login is
+            # untouched. The returned handle verifies nothing.
+            conn.commit()
+            mailer.send_notice(
+                email, "You already have a TwinVisit account",
+                "Someone tried to sign up with this email. "
+                "You already have a TwinVisit account — just sign in. "
+                "If this was not you, ignore this email.")
+            return {"status": "otp_sent", "pending_id": handle,
+                    "email": email}
         # A pending sign-up for this email is silently replaced: the
         # response is identical whether or not one existed, so this
         # step never reveals a pending registration. The replacement
@@ -4503,8 +4512,8 @@ def ask_clone(clone_id: int, body: AskBody, request: Request, user: dict = Depen
     can always ask their own clone. A circle member can ask only
     while the owner shares this clone's memory, and must hold a
     conversation pass when the clone has a family safe-word."""
-    _rate("ask_user", str(user["id"]), 60, 3600)
-    _rate("ask_ip", _client_key(request), 60, 3600)
+    _rate("ask_user", str(user["id"]), 120, 3600)
+    _rate("ask_ip", _client_key(request), 120, 3600)
     conn = db.connect()
     try:
         clone = conn.execute("SELECT * FROM clones WHERE id = ?", (clone_id,)).fetchone()
