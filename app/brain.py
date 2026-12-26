@@ -1388,7 +1388,7 @@ def answer(clone_name: str, memories: list[str], question: str,
         # Specific topic + generic headlines in parallel.
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=2) as ex:
-            fh=ex.submit(fetch_headlines,12,question); fs=ex.submit(web_search,question)
+            fh=ex.submit(fetch_headlines,12,question); fs=ex.submit(web_search,question+(" latest news" if news_topic(question) else ""))
             try: headlines=fs.result(timeout=8)
             except Exception: headlines=[]
             try:

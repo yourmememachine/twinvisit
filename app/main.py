@@ -3685,10 +3685,9 @@ def demo_chat(body: DemoChatBody, request: Request):
     # News: deterministic dated headlines FIRST — updated, sourced,
     # fast, never old model memory. (Brain translation returns when
     # cloud keys are reconnected; headlines stay the source.)
-    if not answer and brain.is_news_question(body.question) and base not in ("te", "hi"):
-        _topic = brain.news_topic(body.question)
-        heads = (brain.web_search(body.question) if _topic else []) or \
-            brain.fetch_headlines(limit=12, question=body.question)
+    if not answer and brain.is_news_question(body.question) and base not in ("te", "hi") \
+            and not brain.news_topic(body.question):
+        heads = brain.fetch_headlines(limit=12, question=body.question)
         if heads:
             _intro = {
                 "te": "ఈరోజు వార్తలు: ",
