@@ -5,6 +5,6 @@ def test_v80_gemini_model_and_shell():
     assert 'gemini-3.5-flash-lite' in brain
     assert 'gemini-2.5-flash"' not in brain
     assert 'brain.env' in brain
-    assert "SHELL_VERSION = 100" in (ROOT/"app/main.py").read_text()
-    assert "SHELL_VERSION = 100" in (ROOT/"static/app.js").read_text()
-    assert "twinvisit-shell-v100" in (ROOT/"static/sw.js").read_text()
+    assert "SHELL_VERSION = 101" in (ROOT/"app/main.py").read_text()
+    assert "SHELL_VERSION = 101" in (ROOT/"static/app.js").read_text()
+    assert "twinvisit-shell-v101" in (ROOT/"static/sw.js").read_text()

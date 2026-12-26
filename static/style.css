@@ -1211,7 +1211,9 @@ body.demo-fullscreen #demo-stage.thinking #demo-avatar,
    crossfade movement. Mouth viseme layer clipped to mouth
    region, blink clipped to eye region; everything else frozen. */
 .talk-avatar .face-smile, .talk-avatar .face-laugh,
-.talk-avatar .face-concern {
+.talk-avatar .face-concern, .talk-avatar .face-angry,
+.talk-avatar .face-surprised, .talk-avatar .face-thinking,
+.talk-avatar .face-sad {
   opacity: 0 !important; animation: none !important;
   transform: none !important; transition: none !important;
 }
@@ -1550,10 +1552,13 @@ body.clone-fullscreen #chat-diag { bottom: calc(288px + var(--safe-bottom, 0px))
   mask-image: radial-gradient(ellipse 47% 31% at 50% 45%, #000 60%, transparent 79%);
   transition: opacity .35s ease !important;
 }
-.talk-stage.emo-happy .face-smile, .talk-stage.emo-warm .face-smile,
-.talk-stage.emo-playful .face-laugh,
+.talk-stage.emo-warm .face-smile,
+.talk-stage.emo-happy .face-laugh, .talk-stage.emo-playful .face-laugh,
 .talk-stage.emo-concerned .face-concern,
-.talk-stage.emo-sad .face-concern { opacity: 1 !important; }
+.talk-stage.emo-angry .face-angry,
+.talk-stage.emo-surprised .face-surprised,
+.talk-stage.emo-thoughtful .face-thinking,
+.talk-stage.emo-sad .face-sad { opacity: 1 !important; }
 .talk-avatar .face-talk {
   transition: opacity .07s linear !important;
 }
@@ -1568,8 +1573,24 @@ body.clone-fullscreen #chat-diag { bottom: calc(288px + var(--safe-bottom, 0px))
 }
 @media (prefers-reduced-motion: reduce) {
   .talk-avatar .face-smile, .talk-avatar .face-laugh,
-  .talk-avatar .face-concern, .talk-avatar .face-talk,
+  .talk-avatar .face-concern, .talk-avatar .face-angry,
+  .talk-avatar .face-surprised, .talk-avatar .face-thinking,
+  .talk-avatar .face-sad, .talk-avatar .face-talk,
   #demo-avatar .face-blink, #chat-avatar .face-blink {
     transition: none !important;
   }
+}
+
+/* ===== v101 stronger expressions: angry/surprised/thinking/sad
+   same-face frames + happy uses laugh. Opacity crossfade ONLY:
+   no tilt, bounce, nod, gaze or drawn cartoon eyes. ===== */
+.talk-avatar .face-angry, .talk-avatar .face-surprised,
+.talk-avatar .face-thinking, .talk-avatar .face-sad { opacity: 0; }
+.talk-stage.emo-playful .talk-avatar,
+.talk-stage.emo-thoughtful .talk-avatar,
+.talk-stage.emo-concerned .talk-avatar,
+.talk-stage.emo-angry .talk-avatar,
+.talk-stage.emo-surprised .talk-avatar,
+.talk-stage.emo-sad .talk-avatar {
+  animation: none !important; transform: none !important;
 }

@@ -2511,9 +2511,11 @@ const EMOTIONS = {
   thoughtful:{ rate: 0.94, pitch: 0.99, label: "Thoughtful" },
   surprised: { rate: 1.06, pitch: 1.12, label: "Surprised" },
   sad:       { rate: 0.88, pitch: 0.92, label: "Gentle" },
+  angry:     { rate: 1.02, pitch: 0.94, label: "Angry" },
   neutral:   { rate: 1,    pitch: 1,    label: "" },
 };
 const EMO_WORDS = [
+  ["angry", "angry furious rage unfair injustice cheating scam hate terrible outrage disgusting"],
   ["sad", "sad crying cry tears missing lonely grief died death funeral hurt pain sick ill hospital scared afraid worried anxiety"],
   ["concerned", "sorry problem trouble difficult hard struggle help worried concern unfortunately"],
   ["playful", "haha lol funny joke laugh silly hilarious tease"],
@@ -6408,7 +6410,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 100;
+const SHELL_VERSION = 101;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

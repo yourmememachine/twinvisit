@@ -14,10 +14,10 @@ SW = (ROOT / "static" / "sw.js").read_text()
 
 
 def test_shell_v99():
-    assert "SHELL_VERSION = 100" in MAIN and "SHELL_VERSION = 100" in JS
-    assert "twinvisit-shell-v100" in SW
-    assert "/app.js?v=100" in SW and "/style.css?v=100" in SW
-    assert "/app.js?v=100" in HTML and "/style.css?v=100" in HTML
+    assert "SHELL_VERSION = 101" in MAIN and "SHELL_VERSION = 101" in JS
+    assert "twinvisit-shell-v101" in SW
+    assert "/app.js?v=101" in SW and "/style.css?v=101" in SW
+    assert "/app.js?v=101" in HTML and "/style.css?v=101" in HTML
 
 
 def test_emotion_class_actually_added():
@@ -41,9 +41,9 @@ def test_expression_crossfade_clipped_no_transform():
     v99 = CSS[CSS.index("v99 animated face"):]
     assert "mask-image: radial-gradient(ellipse 47% 31% at 50% 45%" in v99
     assert "transition: opacity .35s ease !important" in v99
-    assert ".talk-stage.emo-happy .face-smile" in v99
+    assert ".talk-stage.emo-happy .face-laugh" in CSS
     assert ".talk-stage.emo-playful .face-laugh" in v99
-    assert ".talk-stage.emo-sad .face-concern" in v99
+    assert ".talk-stage.emo-sad .face-sad" in CSS
     # No dancing in the v99 block: no transform/animation motion.
     assert "rotate(" not in v99 and "translate" not in v99
     assert "scale(" not in v99 and "@keyframes" not in v99

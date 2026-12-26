@@ -3,6 +3,8 @@ prefetched audio has the same cache key the page will ask for."""
 import re
 
 EMO_WORDS = (
+    ('angry',
+     'angry furious rage unfair injustice cheating scam hate terrible outrage disgusting'),
     ('sad',
      'sad crying cry tears missing lonely grief died death funeral hurt pain sick ill hospital scared afraid worried anxiety'),
     ('concerned',
