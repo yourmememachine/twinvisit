@@ -1779,3 +1779,9 @@ body.demo-fullscreen #demo-composer {
 }
 #demo-send { background: var(--gold); color: #0D2526; border-color: var(--gold); font-weight: 800; padding: 0 18px; }
 body.demo-fullscreen #demo-stage .watermark { bottom: calc(196px + var(--safe-bottom, 0px)); opacity: .75; }
+.maya-header-text { align-items: flex-start; text-align: left; margin-right: auto; }
+body.demo-fullscreen .demo-topbar select { margin-left: 0; }
+#demo-composer #demo-text { padding: 0 2px; }
+#demo-upload, #demo-mic, #demo-type-close { width: 42px; }
+#demo-send { padding: 0 14px; }
+body.demo-fullscreen #demo-stage .watermark { bottom: auto; top: calc(78px + var(--safe-top, 0px)); right: 14px; }

@@ -18,7 +18,7 @@ def test_shell_117():
 def test_clean_chat_ui():
     assert "maya-header-avatar" in HTML and "maya-header-text" in HTML
     assert "Demo clone" in HTML and 'id="demo-memory-indicator"' in HTML
-    assert 'placeholder="Message Maya…"' in HTML
+    assert 'placeholder="Message Maya"' in HTML
     assert "v117 clean chat UI" in CSS
     assert "border-bottom-right-radius: 6px" in CSS  # user tail
     assert "#demo-send" in CSS and "var(--gold)" in CSS
