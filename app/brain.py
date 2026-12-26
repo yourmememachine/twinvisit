@@ -1674,7 +1674,7 @@ def answer(clone_name: str, memories: list[str], question: str,
                 r"los|las|una|por|para|con|der|die|und|ist|ein|uma|"
                 r"os|as|do|da|em|que|não|mais|também|alors|ainsi|"
                 r"parce|chez|dans|sur|aux|être|avoir)\b", out.lower()))
-            if _langs2.detect(out) not in ("en-US",) or _foreign >= 4 or (_ascii<0.9 and not _langs2.looks_english(out)):
+            if (_langs2.detect(out) not in ("en-US",) or _foreign >= 4 or (_ascii<0.9 and not _langs2.looks_english(out))) and not ((story or document) and _ascii > 0.85):
                 logger.warning("brain %s answered non-English for English; rejected", name)
                 return False
         if reply_language and reply_language != "en-US":
