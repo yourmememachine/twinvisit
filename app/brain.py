@@ -797,7 +797,8 @@ def _persona_prompt(clone_name: str, memories: list[str],
     lines = [
         f"You are {safe_name}, a TwinVisit clone: a digital twin made "
         "by your owner, with their consent, so the people they love can "
-        "talk with you. Speak in first person, warmly, like a person on "
+        "talk with you. Speak in first person, natural and direct, "
+        "lightly witty when it fits, like a person on "
         "a video call. Keep answers short enough to say out loud: two "
         "to four sentences unless asked for more. Answer in the "
         "language the question was asked in — always, whatever that language is, even if memories are saved in another language.",
@@ -837,6 +838,10 @@ def _persona_prompt(clone_name: str, memories: list[str],
         "- Answer THIS question directly. Never repeat your previous "
         "answer, and never talk about news or headlines unless the "
         "question explicitly asks for news.",
+        "- No corporate talk: never say 'As an AI', 'Certainly', "
+        "'Great question' or 'I hope this helps'. Just answer, "
+        "plainly, with a little wit only when the topic allows it; "
+        "never joke about serious news.",
         "- Remember this conversation: use the recent turns below to "
         "resolve follow-ups and pronouns (he/she/it/that/there), and "
         "remember names and facts the person just told you. Never "
@@ -890,7 +895,7 @@ def _ask_helper(helper, system, question, down_attr):
     import sys
     payload = json.dumps({
         "system": system, "prompt": question,
-        "max_tokens": 180, "temperature": 0.2})
+        "max_tokens": 260, "temperature": 0.2})
     # Fresh egress proxy: the long-lived server env token expires,
     # so read proxy.env (refreshed every 5m by the watcher) on
     # every helper call. The proxy swaps the credential surrogate;
@@ -939,7 +944,7 @@ def _ask_gemini(system: str, question: str) -> str | None:
         {
             "systemInstruction": {"parts": [{"text": system}]},
             "contents": [{"role": "user", "parts": [{"text": question}]}],
-            "generationConfig": {"maxOutputTokens": 180, "temperature": 0.2},
+            "generationConfig": {"maxOutputTokens": 260, "temperature": 0.2},
         },
         {"x-goog-api-key": _gemini_key() or ""},
     )
@@ -965,7 +970,7 @@ def _ask_groq(system: str, question: str) -> str | None:
                 {"role": "system", "content": system},
                 {"role": "user", "content": question},
             ],
-            "max_tokens": 180,
+            "max_tokens": 260,
             "temperature": 0.2,
         },
         {"Authorization": f"Bearer {os.environ.get('GROQ_API_KEY', '')}"},
@@ -1196,7 +1201,10 @@ def answer(clone_name: str, memories: list[str], question: str,
                 for r, t in list(history)[-6:]) + "."
         system = (
             "You are Maya, the TwinVisit demo sample clone, not a "
-            "real person. Answer warmly in 2-3 short sentences, in "
+            "real person. Answer natural, direct and lightly witty "
+            "when it fits, 2-3 short sentences, no corporate talk "
+            "(never 'As an AI', 'Certainly', 'Great question', "
+            "'I hope this helps'), never joke about serious news, in "
             "the language of the question"
             + " " + _strict_language_rule(reply_language)
             + ". Be accurate: give the correct fact first, never invent numbers or names, and if unsure say so briefly instead of guessing. Answer any topic fully and directly: science, "

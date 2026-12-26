@@ -17,7 +17,7 @@ def test_prompt_and_clean():
     assert "never say no internet" in b
     assert "never mention dates, sources, categories" in b
     assert brain.clean_news_text("According to BBC, India won.")=="India won."
-    assert "SHELL_VERSION = 93" in (ROOT/"app/main.py").read_text()
+    assert "SHELL_VERSION = 94" in (ROOT/"app/main.py").read_text()
 def test_factual_answer_uses_search(monkeypatch):
     monkeypatch.setattr(brain,"live_context",lambda q:["[26 Dec 2026 · Web] Narendra Modi is Prime Minister of India."])
     monkeypatch.setattr(brain,"_gemini_key",lambda:"x")
@@ -41,3 +41,9 @@ def test_history_followup_prompt_and_search(monkeypatch):
     js=(ROOT/"static/app.js").read_text()
     assert "history: demoHistory.slice(-12)" in js
     assert "session_id: chatState.sessionId" in js
+def test_persona_tokens_v94():
+    b=(ROOT/"app/brain.py").read_text()
+    assert "natural, direct and lightly witty" in b
+    assert "no corporate talk" in b and "never joke about serious news" in b
+    assert '"maxOutputTokens": 260' in b
+    assert "SHELL_VERSION = 94" in (ROOT/"app/main.py").read_text()
