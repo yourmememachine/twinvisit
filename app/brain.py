@@ -710,19 +710,17 @@ def _strict_language_rule(reply_language: str) -> str:
     rule is stated as a hard failure condition in every prompt."""
     if reply_language and reply_language != "en-US":
         name = _LANG_NAMES.get(reply_language, reply_language)
-        return (f"STRICT LANGUAGE RULE: You MUST reply ONLY in "
-                f"{name} ({reply_language}), the language of the "
-                f"question. Never switch to English unless the "
-                f"question is English. If the question is in "
-                f"{name}, your entire answer must be in {name}, "
-                f"in its native script. Never use English words or sentences (proper names excepted). Repeating English is a "
-                f"failure. The question may be romanized or "
-                f"transcribed imperfectly; still answer fully "
-                f"in {name}.")
-    return ("STRICT LANGUAGE RULE: You MUST reply ONLY in the "
-            "language of the question. Never switch to English "
-            "unless the question is English. Repeating English "
-            "for a non-English question is a failure.")
+        return (f"LANGUAGE RULE: Reply mainly in {name} "
+                f"({reply_language}), the language of the question, "
+                f"in its native script. Do not switch to English "
+                f"sentences. Proper names and technical terms may "
+                f"stay in their original form. The question may be "
+                f"romanized or transcribed imperfectly; still answer "
+                f"fully in {name}.")
+    return ("LANGUAGE RULE: Reply mainly in the language of the "
+            "question, in its native script. Do not switch to "
+            "English sentences; proper names and technical terms "
+            "may stay in their original form.")
 
 
 def _persona_prompt(clone_name: str, memories: list[str],
@@ -995,35 +993,75 @@ _COMMON = {
     "zh": "我 你 您 是 不 好 谢谢 你好 问题 可以".split(),
 }
 
+_SCRIPT_RANGES = {
+    "hi": "\u0900-\u097f", "mr": "\u0900-\u097f",
+    "te": "\u0c00-\u0c7f", "ta": "\u0b80-\u0bff",
+    "pa": "\u0a00-\u0a7f", "gu": "\u0a80-\u0aff",
+    "kn": "\u0c80-\u0cff", "ml": "\u0d00-\u0d7f",
+    "bn": "\u0980-\u09ff", "ur": "\u0600-\u06ff",
+    "ar": "\u0600-\u06ff", "ru": "\u0400-\u04ff",
+    "uk": "\u0400-\u04ff", "zh": "\u4e00-\u9fff",
+    "ja": "\u3040-\u30ff\u4e00-\u9fff", "ko": "\uac00-\ud7af",
+    "th": "\u0e00-\u0e7f", "he": "\u0590-\u05ff",
+    "el": "\u0370-\u03ff",
+}
+
 def _usable_reply(out: str, reply_language: str,
-                  question: str = "") -> bool:
-    """Reject local-model garble: repetition loops and script text
-    with no common word of the language (owner saw nonsense)."""
+                  question: str = "", strict: bool = False) -> bool:
+    """Permissive, script-aware gate (v85).
+
+    The old common-word quota rejected correct cloud answers:
+    science vocabulary carries few everyday words, so a right
+    Telugu/Hindi/Spanish photosynthesis answer scored under the
+    quota and Maya fell back to "could not finish" (owner bug
+    2026-12-26). Cloud replies now pass when they are mainly in
+    the reply language's native script (Latin-script languages:
+    not English-looking), with no repetition loop or question
+    echo. The strict common-word garble check stays for the
+    small local model only, which does produce nonsense."""
+    out = (out or "").strip()
+    if not out:
+        return False
     words = out.split()
     if len(words) >= 3 and len(set(w.strip("!.,") for w in words)) == 1:
         return False
+    # Repetition loop: one token dominating a longer reply.
+    if len(words) >= 6:
+        from collections import Counter
+        top = Counter(w.strip("!.,;:?") for w in words).most_common(1)[0][1]
+        if top / len(words) > 0.5:
+            return False
     base = (reply_language or "").split("-")[0]
-    common = _COMMON.get(base)
-    if common:
-        # Exact common-word tokens, not substrings: live garble
-        # passed on one embedded common word ("ఇది ...", "है").
-        # A real reply carries several ordinary words of the
-        # language; below that, honest localized fallback wins.
-        tokens = [w.strip("!.,;:?\"'()।") for w in words]
-        hits = sum(1 for t in tokens if t in common)
-        if hits < 2 or hits / max(len(tokens), 1) < 0.2:
+    if base and base != "en":
+        from . import languages as _langs
+        if _langs.looks_english(out):
             return False
-        # Fragment garble: several unknown 1-2 letter tokens
-        # ("आसमान है र नी भी नहीं है") is not a real sentence.
-        short_unknown = sum(
-            1 for t in tokens if len(t) <= 2 and t not in common)
-        if short_unknown >= 2:
-            return False
-    # Question-echo garble: the small model repeats the question
-    # back as a question instead of answering it.
+        rng = _SCRIPT_RANGES.get(base)
+        if rng:
+            letters = [c for c in out if c.isalpha()]
+            if not letters:
+                return False
+            native = len(re.findall(f"[{rng}]", out))
+            # Mainly native script; proper names / technical
+            # terms in Latin are fine.
+            if native / len(letters) < 0.5:
+                return False
+    if strict:
+        common = _COMMON.get(base)
+        if common:
+            tokens = [w.strip("!.,;:?\"'()\u0964") for w in words]
+            hits = sum(1 for t in tokens if t in common)
+            if hits < 2 or hits / max(len(tokens), 1) < 0.2:
+                return False
+            short_unknown = sum(
+                1 for t in tokens if len(t) <= 2 and t not in common)
+            if short_unknown >= 2:
+                return False
+    # Question-echo garble: repeats the question back as a
+    # question instead of answering it.
     if question and "?" in out:
-        qtokens = {w.strip("!.,;:?\"'()।") for w in question.split()}
-        tokens = [w.strip("!.,;:?\"'()।") for w in words]
+        qtokens = {w.strip("!.,;:?\"'()\u0964") for w in question.split()}
+        tokens = [w.strip("!.,;:?\"'()\u0964") for w in words]
         if tokens and sum(1 for t in tokens if t in qtokens) / len(tokens) >= 0.5:
             return False
     return True
@@ -1111,6 +1149,26 @@ def answer(clone_name: str, memories: list[str], question: str,
              else ["gemini", "groq", "openrouter", "local"])
     if local_brain_enabled() and "local" not in order:
         order.append("local")
+    def _accept(out, name):
+        """Gate one provider reply; True = ship it."""
+        if not out:
+            return False
+        if headlines and re.search(r"(can'?t assist|cannot assist|don'?t have|do not have|no information|not have access|no internet)", out, re.I):
+            logger.warning("brain %s refused despite live results; rejected", name)
+            return False
+        if (reply_language or "en-US").startswith("en"):
+            from . import languages as _langs2
+            if _langs2.detect(out) not in ("en-US",):
+                logger.warning("brain %s answered non-English for English; rejected", name)
+                return False
+        if reply_language and reply_language != "en-US":
+            if not _usable_reply(out, reply_language, question,
+                                 strict=(name == "local")):
+                logger.warning("brain %s unusable %s reply; rejected",
+                               name, reply_language)
+                return False
+        return True
+
     for name in order:
         if name == "gemini" and not (_gemini_key() or _gemini_helper()):
             continue
@@ -1118,49 +1176,44 @@ def answer(clone_name: str, memories: list[str], question: str,
             continue
         if name == "openrouter" and not _openrouter_helper():
             continue
-        try:
-            if name == "local":
-                out = _ask_local(system, question, local_timeout, max_tokens=48 if demo else 64)
-            elif name == "gemini":
-                out = _ask_gemini(system, question)
-            elif name == "openrouter":
-                out = _ask_helper(_openrouter_helper(), system, question,
-                                  "_OPENROUTER_HELPER_DOWN_UNTIL")
-            else:
-                out = _ask_groq(system, question)
-            if out and headlines and re.search(r"(can'?t assist|cannot assist|don'?t have|do not have|no information|not have access|no internet)",out,re.I):
-                logger.warning("brain %s refused despite live results; rejected",name); continue
-            if out:
-                if (reply_language or "en-US").startswith("en"):
-                    from . import languages as _langs2
-                    if _langs2.detect(out) not in ("en-US",):
-                        logger.warning("brain %s answered non-English for English; rejected",name); continue
-                if reply_language and reply_language != "en-US":
-                    from . import languages as _langs
-                    if _langs.looks_english(out):
-                        # Brain answered English to a non-English
-                        # turn: never ship that; caller falls back
-                        # in the right language instead.
-                        logger.warning(
-                            "brain %s answered English for %s; rejected",
-                            name, reply_language)
-                        continue
-                    if not _usable_reply(out, reply_language, question):
-                        logger.warning(
-                            "brain %s garbled %s reply; rejected",
-                            name, reply_language)
-                        continue
-                if headlines and not re.search(r"\d{1,2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4}",out):
-                    m=re.match(r"\[([^\]]+)\]",headlines[0])
-                    if m: out=out.rstrip()+" ("+m.group(1)+")."
-                if cache_key: _QA_CACHE[cache_key]=(time.time(),out)
-                return out
-        except Exception as exc:
-            # Provider name + exception type only: never keys,
-            # payloads, or exception messages that might carry them.
-            logger.warning("brain provider %s failed: %s",
-                           name, type(exc).__name__)
-            continue
+        # Non-English: Gemini gets one short-prompt retry before
+        # any weaker brain, so a rejected/failed first try never
+        # drops Maya to the canned fallback while Gemini works.
+        attempts = 2 if (name == "gemini" and reply_language
+                         and reply_language != "en-US") else 1
+        for attempt in range(attempts):
+            try:
+                if name == "local":
+                    out = _ask_local(system, question, local_timeout, max_tokens=48 if demo else 64)
+                elif name == "gemini":
+                    if attempt == 0:
+                        out = _ask_gemini(system, question)
+                    else:
+                        lang_name = _LANG_NAMES.get(reply_language, reply_language)
+                        out = _ask_gemini(
+                            f"Answer the question directly in {lang_name} "
+                            f"({reply_language}), native script, two short "
+                            "sentences, accurate, no English sentences. "
+                            "Proper names and technical terms may stay "
+                            "original.", question)
+                elif name == "openrouter":
+                    out = _ask_helper(_openrouter_helper(), system, question,
+                                      "_OPENROUTER_HELPER_DOWN_UNTIL")
+                else:
+                    out = _ask_groq(system, question)
+            except Exception as exc:
+                logger.warning("brain provider %s failed: %s",
+                               name, type(exc).__name__)
+                continue
+            if not _accept(out, name):
+                continue
+            if headlines and not re.search(r"\d{1,2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4}", out):
+                m = re.match(r"\[([^\]]+)\]", headlines[0])
+                if m:
+                    out = out.rstrip() + " (" + m.group(1) + ")."
+            if cache_key:
+                _QA_CACHE[cache_key] = (time.time(), out)
+            return out
     if headlines:
         # Search worked but every brain failed: sourced snippet
         # beats "could not check".

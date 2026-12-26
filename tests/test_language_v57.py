@@ -9,7 +9,7 @@ def test_explicit_language_request():
 
 def test_garble_rejected():
     assert not brain._usable_reply("Hain! Hain! Hain!", "hi-IN")
-    assert not brain._usable_reply("సెంపీంచంట్రాబాది స్థానికం మాథి", "te-IN")
+    assert not brain._usable_reply("సెంపీంచంట్రాబాది స్థానికం మాథి", "te-IN", strict=True)
     assert brain._usable_reply("నేను బాగున్నాను, మీరు ఎలా ఉన్నారు?", "te-IN")
     assert brain._usable_reply("मैं ठीक हूँ, आप कैसे हैं?", "hi-IN")
 
@@ -32,5 +32,5 @@ def test_demo_instant_localized(tmp_path, monkeypatch):
 def test_shell_v60():
     from pathlib import Path
     root=Path(__file__).parent.parent
-    assert "twinvisit-shell-v84" in (root/"static/sw.js").read_text()
+    assert "twinvisit-shell-v85" in (root/"static/sw.js").read_text()
     assert "detected !== \"en-US\"" in (root/"static/app.js").read_text()

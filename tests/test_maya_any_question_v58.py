@@ -10,10 +10,10 @@ HTML = (ROOT / "static/index.html").read_text()
 
 
 def test_shell_v60_everywhere():
-    assert "SHELL_VERSION = 84" in MAIN and "SHELL_VERSION = 84" in JS
-    assert "twinvisit-shell-v84" in SW
-    assert "/app.js?v=84" in SW and "/style.css?v=84" in SW
-    assert "/app.js?v=84" in HTML and "/style.css?v=84" in HTML
+    assert "SHELL_VERSION = 85" in MAIN and "SHELL_VERSION = 85" in JS
+    assert "twinvisit-shell-v85" in SW
+    assert "/app.js?v=85" in SW and "/style.css?v=85" in SW
+    assert "/app.js?v=85" in HTML and "/style.css?v=85" in HTML
 
 
 def test_maya_prompt_any_topic_in_asked_language():
@@ -40,7 +40,7 @@ def test_answer_lang_forced_from_server_then_asked():
     assert ("answerLang = out.language || lang || "
             "detectLanguage(text)") in JS
     assert "demoMemory.language = answerLang" in JS
-    assert "demoSpeakReply(finalAnswer, Date.now(), answerLang)" in JS
+    assert "demoSpeakReply(finalAnswer, Date.now(), answerLang, !!answer)" in JS
 
 
 def test_demo_chat_distinct_languages(tmp_path, monkeypatch):
@@ -74,8 +74,8 @@ def test_demo_chat_distinct_languages(tmp_path, monkeypatch):
 
 def test_live_garble_rejected():
     assert not brain._usable_reply(
-        "ఇది నినా మేము కేస్టానించి కాలించాలి.ఈ ఇంద", "te-IN")
-    assert not brain._usable_reply("आसमान है र नी भी नहीं है।", "hi-IN")
+        "ఇది నినా మేము కేస్టానించి కాలించాలి.ఈ ఇంద", "te-IN", strict=True)
+    assert not brain._usable_reply("आसमान है र नी भी नहीं है।", "hi-IN", strict=True)
     assert brain._usable_reply(
         "నేను బాగున్నాను, మీరు ఎలా ఉన్నారు? నన్ను ఏమి అడగండి", "te-IN")
     assert not brain._usable_reply(

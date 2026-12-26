@@ -17,11 +17,11 @@ BRAIN = (ROOT / "app" / "brain.py").read_text()
 
 
 def test_shell_v60_everywhere():
-    assert "SHELL_VERSION = 84" in MAIN and "SHELL_VERSION = 84" in JS
-    assert "twinvisit-shell-v84" in SW
-    assert "/app.js?v=84" in SW and "/style.css?v=84" in SW
+    assert "SHELL_VERSION = 85" in MAIN and "SHELL_VERSION = 85" in JS
+    assert "twinvisit-shell-v85" in SW
+    assert "/app.js?v=85" in SW and "/style.css?v=85" in SW
     html = (ROOT / "static" / "index.html").read_text()
-    assert "/app.js?v=84" in html and "/style.css?v=84" in html
+    assert "/app.js?v=85" in html and "/style.css?v=85" in html
 
 
 def test_force_clear_input_all_send_paths():
@@ -50,7 +50,7 @@ def test_news_phrases_tightened():
 
 
 def test_strict_language_prompt():
-    assert "STRICT LANGUAGE RULE" in BRAIN
+    assert "LANGUAGE RULE" in BRAIN
 
 
 def test_facebank_renderer_starts_on_cached_bank():

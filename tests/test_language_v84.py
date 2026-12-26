@@ -2,13 +2,13 @@ from pathlib import Path
 from app import brain, languages
 ROOT=Path(__file__).resolve().parent.parent
 def test_shell84():
-    assert "SHELL_VERSION = 84" in (ROOT/"app/main.py").read_text()
-    assert "twinvisit-shell-v84" in (ROOT/"static/sw.js").read_text()
+    assert "SHELL_VERSION = 85" in (ROOT/"app/main.py").read_text()
+    assert "twinvisit-shell-v85" in (ROOT/"static/sw.js").read_text()
 def test_strict_all_languages():
     for code,_ in languages.LANGUAGES:
         r=brain._strict_language_rule(code)
-        assert "STRICT LANGUAGE RULE" in r
-        if code!="en-US": assert code in r and "Never use English words" in r
+        assert "LANGUAGE RULE" in r
+        if code!="en-US": assert code in r and "mainly in" in r
     assert len(brain._LANG_NAMES)>=26
 def test_instant_no_english_leak():
     for lang in ("te-IN","hi-IN","ta-IN","es-ES"):

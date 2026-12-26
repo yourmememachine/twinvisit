@@ -4,16 +4,16 @@ ROOT=Path(__file__).resolve().parent.parent
 JS=(ROOT/"static/app.js").read_text(); SW=(ROOT/"static/sw.js").read_text()
 MAIN=(ROOT/"app/main.py").read_text(); HTML=(ROOT/"static/index.html").read_text()
 def test_shell_v64():
-    assert "SHELL_VERSION = 84" in MAIN and "SHELL_VERSION = 84" in JS
-    assert "twinvisit-shell-v84" in SW and "/app.js?v=84" in SW and "/app.js?v=84" in HTML
-    assert "build v84" in HTML
+    assert "SHELL_VERSION = 85" in MAIN and "SHELL_VERSION = 85" in JS
+    assert "twinvisit-shell-v85" in SW and "/app.js?v=85" in SW and "/app.js?v=85" in HTML
+    assert "build v85" in HTML
 def test_strict_language_rule():
     for lang in ("te-IN","hi-IN","es-ES"):
         r=brain._strict_language_rule(lang)
-        assert "STRICT LANGUAGE RULE" in r and lang in r
-        assert "Never switch to English" in r and "Repeating English is a failure" in r
+        assert "LANGUAGE RULE" in r and lang in r
+        assert "mainly in" in r and "technical terms" in r
     p=brain._persona_prompt("Maya",[],[],demo=True,reply_language="te-IN")
-    assert "STRICT LANGUAGE RULE" in p
+    assert "LANGUAGE RULE" in p
 def test_first_tap_prime_audit():
     assert 'document.addEventListener("pointerdown", () => primeSpeech(), true)' in JS
     assert "audioUnlocking" in JS
