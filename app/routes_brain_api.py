@@ -96,7 +96,7 @@ def _answer(question: str, language: str, history=None) -> tuple[str, str]:
     instant = brain.topic_answer(question, language or "en-US")
     if instant:
         return instant, "instant"
-    out = brain.answer("Maya", [], question, history=history, demo=True,
+    out = brain.answer("Maya", [], question, history=history, demo=True, local_timeout=2,
                        reply_language=language or "")
     if out:
         return out, "brain"

@@ -3334,7 +3334,7 @@ def ensure_face_bank(video, folder, windows=None, force=False) -> bool:
     return True
 
 
-SHELL_VERSION = 86
+SHELL_VERSION = 87
 
 
 @app.get("/api/build")
@@ -3704,7 +3704,7 @@ def demo_chat(body: DemoChatBody, request: Request):
         answer = brain.answer("Maya", lines, body.question,
                               history=history,
                               summary=mem["summary"], demo=True,
-                              local_timeout=14,
+                              local_timeout=2,
                               reply_language=reply_language)
         source = "brain" if answer else source
     if not answer and brain.is_news_question(body.question):
@@ -4754,7 +4754,7 @@ def chat_with_clone(
                     hconn.close()
             brain_answer = brain.answer(
                 clone["name"], memory_lines, body.question,
-                history=history, summary=summary,
+                history=history, summary=summary, local_timeout=2,
                 reply_language=reply_language)
         if brain_answer:
             answer, source = brain_answer, "brain"

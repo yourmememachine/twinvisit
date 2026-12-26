@@ -46,7 +46,7 @@ _GEMINI_URL = (
 _GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 _DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 _DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
-_TIMEOUT = 12
+_TIMEOUT = 6  # Gemini/Groq direct: 6s cap (3.5 killed TE)
 _MAX_LLM_RESPONSE_BYTES = 1_000_000
 
 # Free headline feeds, no key needed: every category/region the
@@ -844,7 +844,7 @@ def _ask_helper(helper, system, question, down_attr):
     try:
         proc = subprocess.run(
             [sys.executable, helper], input=payload,
-            capture_output=True, text=True, timeout=2, env=env)
+            capture_output=True, text=True, timeout=6, env=env)
         out = json.loads(proc.stdout or "{}")
         text = str(out.get("text") or "").strip()
         if text:
