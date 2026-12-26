@@ -31,3 +31,11 @@ def test_privacy_copy_and_shell():
 def test_history_recall_not_searched_or_denied():
     assert "code-word recall" in BRAIN
     assert "ARE known to you" in BRAIN
+
+def test_deterministic_recall():
+    from app import brain
+    h = [("you", "My secret code word is BANANA42, remember it."),
+         ("maya", "Got it.")] + [("you", f"filler {i}") for i in range(38)]
+    out = brain.answer("Maya", [], "What is my secret code word?",
+                       history=h, demo=True, reply_language="en-US")
+    assert out == "Your secret code word is BANANA42."

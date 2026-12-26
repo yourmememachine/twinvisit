@@ -1556,6 +1556,22 @@ def answer(clone_name: str, memories: list[str], question: str,
     configured or every provider fails (caller falls back
     honestly). Free providers rotate: if the first is capped or
     down, the other answers, so a long talk never goes silent."""
+    # Deterministic conversation recall (v118): "what is my X?"
+    # answered from what they told us in history — the model kept
+    # denying facts sitting in its own prompt.
+    if history:
+        m = re.search(r"what(?:'s| is) my ([a-z][a-z ]{1,30}?)(?:\?|$)",
+                      question or "", re.I)
+        if m:
+            want = " ".join(m.group(1).lower().split())
+            for role, text in reversed(list(history)):
+                if role != "you":
+                    continue
+                hit = re.search(
+                    r"my " + re.escape(want) + r" is ([^.,;!?]{1,80})",
+                    str(text), re.I)
+                if hit:
+                    return f"Your {want} is {hit.group(1).strip()}."
     if is_image_request(question):
         prompt=image_prompt(_sanitize_field(question, 2000))
         intro=_IMAGE_INTRO.get((reply_language or "en-US").split("-")[0],
