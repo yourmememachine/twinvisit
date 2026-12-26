@@ -4881,7 +4881,8 @@ function demoSend(textOverride, spokenOverride, opts) {
   setEmotion("demo", userEmotion.demo);
   demoBubble(text, true);
   setDemoMode("thinking");
-  const thinkingLi = demoBubble("Maya is thinking…", false); // <0.1s first response
+  const imageAsk = /\b(image|picture|photo|pic|draw|paint|sketch|illustrat|poster|logo|wallpaper|bomma|chitram)\b/i.test(text);
+  const thinkingLi = demoBubble(imageAsk ? "Making your image…" : "Maya is thinking…", false); // <0.1s first response
   const picked = $("demo-language") ? $("demo-language").value : "en-US";
   // Romanized Telugu/Hindi typed with picker on English must still
   // answer in that language: detection wins, picker is fallback.
@@ -6698,7 +6699,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 116;
+const SHELL_VERSION = 117;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

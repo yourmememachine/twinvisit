@@ -1726,3 +1726,56 @@ body.demo-fullscreen #demo-messages li.me { background: var(--gold); }
 .chat-input-row { flex-wrap: nowrap; }
 #demo-upload, #demo-mic, #demo-type-close { width: 46px; min-height: 52px; }
 .chat-input-row .btn.primary { padding: 0 16px; }
+
+/* ===== v117 clean chat UI (teal/gold): header avatar + name,
+   tidy bubbles, pill composer. Face/lips/voice untouched. ===== */
+body.demo-fullscreen .demo-topbar {
+  left: 10px; right: 10px; flex-wrap: nowrap; gap: 8px;
+  background: rgba(13,37,38,.78); border: 1px solid rgba(224,196,138,.35);
+  border-radius: 999px; padding: 6px 8px 6px 6px;
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 10px 30px rgba(0,0,0,.35);
+}
+.maya-header-avatar {
+  width: 44px; height: 44px; border-radius: 50%; flex: none;
+  object-fit: cover; object-position: center 18%;
+  border: 2px solid var(--gold);
+}
+.maya-header-text { display: flex; flex-direction: column; line-height: 1.15; min-width: 0; }
+.maya-header-text strong { font-family: var(--font-serif); font-size: 19px; color: var(--ivory); }
+.maya-header-text small { font-size: 11px; color: rgba(244,239,229,.75); white-space: nowrap; }
+body.demo-fullscreen .demo-topbar select {
+  margin-left: auto; max-width: 92px; min-height: 40px;
+  border: 1px solid rgba(224,196,138,.35); background: rgba(22,53,54,.9);
+}
+body.demo-fullscreen .demo-topbar .btnlike { min-height: 40px; padding: 0 14px; }
+body.demo-fullscreen #demo-stage .stage-name,
+body.demo-fullscreen #view-demo .demo-label { display: none !important; }
+body.demo-fullscreen #view-demo .chat-scroll { max-height: min(36dvh, calc(100dvh - var(--kb, 0px) - 320px)); }
+body.demo-fullscreen #demo-messages { display: flex; flex-direction: column; gap: 8px; }
+body.demo-fullscreen #demo-messages li {
+  max-width: 84%; padding: 11px 15px; font-size: 15.5px; line-height: 1.45;
+  border-radius: 20px; border-bottom-left-radius: 6px;
+  border: 1px solid rgba(224,196,138,.28); color: var(--ivory);
+}
+body.demo-fullscreen #demo-messages li.me {
+  align-self: flex-end; border-bottom-left-radius: 20px; border-bottom-right-radius: 6px;
+  border-color: var(--gold); color: #0D2526; font-weight: 600;
+}
+body.demo-fullscreen #demo-composer {
+  align-items: center; gap: 6px; padding: 6px;
+  background: rgba(13,37,38,.86); border: 1px solid rgba(224,196,138,.35);
+  border-radius: 999px; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 12px 32px rgba(0,0,0,.4);
+}
+#demo-composer #demo-text {
+  background: transparent; border: none; min-height: 46px; padding: 0 6px; color: var(--ivory);
+}
+#demo-composer #demo-text::placeholder { color: rgba(244,239,229,.55); }
+#demo-composer .btn { border-radius: 999px; min-height: 46px; }
+#demo-upload, #demo-mic, #demo-type-close {
+  width: 46px; background: rgba(22,53,54,.95); color: var(--ivory);
+  border: 1px solid rgba(224,196,138,.3);
+}
+#demo-send { background: var(--gold); color: #0D2526; border-color: var(--gold); font-weight: 800; padding: 0 18px; }
+body.demo-fullscreen #demo-stage .watermark { bottom: calc(196px + var(--safe-bottom, 0px)); opacity: .75; }

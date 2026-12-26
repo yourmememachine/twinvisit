@@ -615,11 +615,24 @@ _DOCUMENT_RE=re.compile(
     r"introduction|summary of|review)\b"
     r"|\b(essay|cover letter|business plan) (on|about|for)\b",re.I)
 _IMAGE_RE=re.compile(
-    r"\b(generate|create|draw|make|paint|design|show me|give me)\b"
-    r"[^.?!]{0,40}\b(image|picture|photo|illustration|artwork|"
-    r"drawing|painting|poster|logo)\b"
-    r"|\b(image|picture|photo|illustration) of\b"
-    r"|^(please\s+)?(draw|paint|sketch|illustrate)\s+(me\s+)?(an?|the|some)?\s*\w",re.I)
+    r"\b(generate|create|draw|make|paint|design|show|give|send|share|"
+    r"need|want|get|bring|produce|render|sketch|illustrate)\b"
+    r"[^.?!]{0,50}\b(image|picture|photo|pic|illustration|artwork|art|"
+    r"drawing|painting|poster|logo|wallpaper|avatar|icon|banner|"
+    r"thumbnail|sticker|meme|scene|portrait)\b"
+    r"|\b(image|picture|photo|pic|illustration|drawing|painting|"
+    r"poster|logo|wallpaper) of\b"
+    r"|\b\w+\s+(image|picture|photo|pic|wallpaper|poster)\s*(please|pls)?\s*[.?!]*$"
+    r"|^(please\s+)?(draw|paint|sketch|illustrate|generate|create|make|"
+    r"design|render)\s+(me\s+)?(an?|the|some)?\s*\w"
+    r"|\b(can|could|will) you\b[^.?!]{0,30}\b(draw|paint|sketch|"
+    r"generate|create|make|show|send)\b"
+    r"|(bomma|chitram|tasveer|tasvir|photo|picture)\s*(cheyyi|chey|"
+    r"banao|bana|karo|ivvu|pampu|chupinchu|dikhao|bhejo)"
+    r"|\b(image|picture|photo|pic|poster|logo|wallpaper)\b[^.?!]{0,30}"
+    r"\b(generate|create|make|draw|please|pls|for)\b"
+    r"|^(photo|picture|image|pic)\s+(please|pls|\w+)\s*[.?!]*$"
+    r"|(చిత్రం|బొమ్మ|ఫోటో|तस्वीर|चित्र|फोटो|படம்)",re.I)
 def is_resume_request(question:str)->bool:
     return bool(_RESUME_RE.search(question or ""))
 def is_document_request(question:str)->bool:
@@ -628,12 +641,19 @@ def is_image_request(question:str)->bool:
     q=question or ""
     if re.search(r"\bhow\s+(to|do|can)\b[^.?!]{0,30}\b(draw|paint|sketch)\b",q,re.I):
         return False
+    if re.search(r"\b(what|why|explain|meaning|history)\b[^.?!]{0,30}"
+                 r"\b(image|picture|photo|drawing|painting)\b",q,re.I):
+        return False
+    if re.search(r"\b(read|describe|analy[sz]e|explain)\b[^.?!]{0,20}"
+                 r"\b(this|the|my|uploaded)\s+(image|picture|photo)\b",q,re.I):
+        return False
     return bool(_IMAGE_RE.search(q))
 def image_prompt(question:str)->str:
-    q=re.sub(r"^\s*(please\s+)?(generate|create|draw|make|paint|design|"
-             r"show me|give me)\s+(me\s+)?(an?|the)?\s*"
-             r"(image|picture|photo|illustration|artwork|drawing|"
-             r"painting|poster|logo)?\s*(of|for|showing)?\s*",
+    q=re.sub(r"^\s*(please\s+)?(can you\s+|could you\s+)?"
+             r"(generate|create|draw|make|paint|design|show|give|send|"
+             r"share|sketch|illustrate|render)\s+(me\s+)?((an?|the)\s+)?"
+             r"(image|picture|photo|pic|illustration|artwork|drawing|"
+             r"painting|poster|logo|wallpaper)?\s*(of|for|showing)?\s*",
              "",question or "",flags=re.I).strip(" .?!")
     return (q or (question or "").strip())[:300]
 _RESUME_RULE=(
