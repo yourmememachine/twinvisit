@@ -515,9 +515,21 @@ def weather_snippet(question:str)->str|None:
         cur=data["current_condition"][0]; area=data.get("nearest_area",[{}])[0]
         place=(area.get("areaName",[{}])[0].get("value") or city)
         day=time.strftime("%d %b %Y")
-        return (f"[{day} · wttr.in] Weather in {place}: {cur['weatherDesc'][0]['value'].strip()}, "
+        out = (f"[{day} · wttr.in] Weather in {place}: {cur['weatherDesc'][0]['value'].strip()}, "
                 f"{cur['temp_C']}°C (feels like {cur['FeelsLikeC']}°C), humidity {cur['humidity']}%, "
                 f"wind {cur['windspeedKmph']} km/h, observed {cur.get('observation_time','today')}.")
+        try:
+            days = data.get("weather") or []
+            if len(days) > 1:
+                tom = days[1]
+                rain = max((int(h.get("chanceofrain") or 0)
+                            for h in tom.get("hourly") or []), default=0)
+                out += (f" Tomorrow {tom.get('date','')}: "
+                        f"{tom.get('mintempC','?')}–{tom.get('maxtempC','?')}°C, "
+                        f"rain chance up to {rain}%.")
+        except Exception:
+            pass
+        return out
     except Exception:
         if city.lower()=="vancouver":
             try:
@@ -608,7 +620,7 @@ def fetch_headlines(limit: int = 12, question: str = "") -> list[str]:
     if headlines:
         with _NEWS_LOCK:
             _NEWS_CACHE.update(at=time.time(), headlines=headlines)
-            _NEWS_CACHE.setdefault("by_cat", {})[cat] = (time.time(), headlines)
+            _NEWS_CACHE.setdefault("by_cat", {})[cat] = (time.time() - (_NEWS_TTL - 60) if len({h.split("]")[0] for h in headlines}) < 4 else time.time(), headlines)
         return headlines[:limit]
     if relayed:
         return [str(h)[:340] for h in relayed[:limit]]

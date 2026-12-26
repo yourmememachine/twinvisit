@@ -2,7 +2,7 @@ from pathlib import Path
 from app import brain
 ROOT=Path(__file__).resolve().parents[1]
 def test_shell82():
-    assert "SHELL_VERSION = 82" in (ROOT/"app/main.py").read_text()
+    assert "SHELL_VERSION = 83" in (ROOT/"app/main.py").read_text()
 def test_every_news_source_category():
     cats={c for c,s,u in brain._NEWS_FEEDS}; srcs={s for c,s,u in brain._NEWS_FEEDS}
     assert {"Top","World","India","Canada","US","Europe","Sports","Business","Tech"} <= cats

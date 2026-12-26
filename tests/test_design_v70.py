@@ -4,10 +4,10 @@ CSS = (ROOT / "static/style.css").read_text()
 HTML = (ROOT / "static/index.html").read_text()
 
 def test_shell_v70_everywhere():
-    assert "SHELL_VERSION = 82" in (ROOT / "app/main.py").read_text()
-    assert "SHELL_VERSION = 82" in (ROOT / "static/app.js").read_text()
-    assert "twinvisit-shell-v81" in (ROOT / "static/sw.js").read_text()
-    assert "/app.js?v=81" in HTML and "/style.css?v=81" in HTML
+    assert "SHELL_VERSION = 83" in (ROOT / "app/main.py").read_text()
+    assert "SHELL_VERSION = 83" in (ROOT / "static/app.js").read_text()
+    assert "twinvisit-shell-v83" in (ROOT / "static/sw.js").read_text()
+    assert "/app.js?v=83" in HTML and "/style.css?v=83" in HTML
     assert "build v80" in HTML
 
 def test_mirror_arch_hero_and_home():

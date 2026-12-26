@@ -2422,16 +2422,16 @@ function primeSpeech() {
                setDiag("audio unlock error: " + (e && e.name || e)); });
     else audioUnlocking = false;
     return true; // unlock started synchronously inside the tap
-  } catch (e) { return false; /* hear button is the fallback */ }
+  } catch (e) { return false; /* status text is the fallback */ }
 }
 /* Coming back to the tab can re-suspend audio on iOS: forget the
    prime so the next tap re-unlocks, and resume what we can now. */
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   speechPrimed = false;
-  audioUnlocked = false; audioUnlocking = false; // next tap re-unlocks
+  // Keep the unlocked element: resetting src re-locks iOS.
 });
-window.addEventListener("pageshow", () => { speechPrimed = false; audioUnlocked = false; audioUnlocking = false; });
+window.addEventListener("pageshow", () => { speechPrimed = false; });
 /* First-tap audit (Grok diagnosis): EVERY first tap primes the
    audio element synchronously, not only Talk/Send — demo-mic,
    demo-type and stage taps previously skipped primeSpeech(), so
@@ -6313,7 +6313,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 82;
+const SHELL_VERSION = 83;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */
