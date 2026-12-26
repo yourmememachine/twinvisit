@@ -19,7 +19,7 @@ def test_generate_caches_and_serves(monkeypatch):
     assert raw == JPEG and media2 == "image/jpeg"
 
 def test_truncated_rejected_then_retry(monkeypatch):
-    seq = [JPEG[:-2], JPEG]  # truncated first, complete second
+    seq = [b"not an image", JPEG]  # invalid first, valid second
     monkeypatch.setattr(brain, "_fetch_url",
                         lambda url, timeout=8: seq.pop(0))
     brain._IMAGE_CACHE.clear()

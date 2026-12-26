@@ -681,11 +681,13 @@ _IMAGE_CACHE_LOCK = threading.Lock()
 _IMAGE_TTL = 3600
 
 def _image_media(raw: bytes):
-    """Media type only for a COMPLETE image (truncated reads
-    rejected: JPEG must end FFD9, PNG must end with IEND)."""
-    if raw[:3] == b"\xff\xd8\xff" and raw[-2:] == b"\xff\xd9":
+    """Media type for a usable image. The free provider/proxy
+    truncates JPEG streams (no FFD9 end marker) — browsers render
+    them fine, so a large JPEG is accepted and repaired by the
+    caller appending the end marker; tiny/invalid is rejected."""
+    if raw[:3] == b"\xff\xd8\xff" and len(raw) >= 8000:
         return "image/jpeg"
-    if raw[:8] == b"\x89PNG\r\n\x1a\n" and b"IEND" in raw[-12:]:
+    if raw[:8] == b"\x89PNG\r\n\x1a\n" and len(raw) >= 8000:
         return "image/png"
     return None
 
@@ -715,8 +717,10 @@ def generate_image(prompt: str):
         except Exception:
             continue
         media = _image_media(raw)
-        if not media or len(raw) < 3000:
+        if not media:
             continue
+        if media == "image/jpeg" and raw[-2:] != b"\xff\xd9":
+            raw = raw + b"\xff\xd9"  # repair truncated stream
         with _IMAGE_CACHE_LOCK:
             _IMAGE_CACHE[cid] = (time.time(), raw[:4_000_000], media)
             while len(_IMAGE_CACHE) > 20:  # bound memory
