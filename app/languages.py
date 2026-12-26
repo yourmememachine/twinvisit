@@ -134,7 +134,12 @@ def resolve(text, spoken_language=None, clone_language=None):
     if asked:
         return asked
     detected = detect(text)
-    if detected != DEFAULT_LANGUAGE:
+    # Script detection is strong (Telugu/Hindi/Tamil letters cannot
+    # be Spanish); Latin word-hint detection is weak ("capital"
+    # hints German) and must not override the explicit spoken /
+    # picked language the client always sends (v84).
+    if detected != DEFAULT_LANGUAGE and _re.search(
+            r"[^\u0000-\u024F]", text or ""):
         return detected
     for cand in (spoken_language,):
         if is_allowed(cand) and cand != DEFAULT_LANGUAGE:

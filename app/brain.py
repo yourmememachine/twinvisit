@@ -288,12 +288,43 @@ def topic_answer(question: str, language: str = "en-US") -> str | None:
         else:
             result = ops[op]
         shown = int(result) if result == int(result) else round(result, 4)
+        _arith = {"te-IN": f"సమాధానం {shown}.", "hi-IN": f"उत्तर {shown} है।",
+                  "ta-IN": f"பதில் {shown}.", "es-ES": f"Eso es {shown}.",
+                  "fr-FR": f"Ça fait {shown}.", "de-DE": f"Das ist {shown}.",
+                  "pt-PT": f"Isso é {shown}.", "zh-CN": f"答案是 {shown}。",
+                  "bn-IN": f"উত্তর {shown}।", "ar-SA": f"الناتج {shown}."}
+        if language and not language.startswith("en"):
+            return _arith.get(language)  # None -> brain in-language, no English leak
         return f"That is {shown}."
     _CAPITALS = {"france":"Paris","india":"New Delhi","canada":"Ottawa","usa":"Washington, D.C.","united states":"Washington, D.C.","america":"Washington, D.C.","uk":"London","united kingdom":"London","england":"London","germany":"Berlin","italy":"Rome","spain":"Madrid","portugal":"Lisbon","japan":"Tokyo","china":"Beijing","australia":"Canberra","brazil":"Brasília","mexico":"Mexico City","russia":"Moscow","south korea":"Seoul","korea":"Seoul","pakistan":"Islamabad","bangladesh":"Dhaka","sri lanka":"Sri Jayawardenepura Kotte","nepal":"Kathmandu","uae":"Abu Dhabi","saudi arabia":"Riyadh","egypt":"Cairo","south africa":"Pretoria","nigeria":"Abuja","kenya":"Nairobi","argentina":"Buenos Aires","chile":"Santiago","peru":"Lima","colombia":"Bogotá","netherlands":"Amsterdam","sweden":"Stockholm","norway":"Oslo","denmark":"Copenhagen","finland":"Helsinki","ireland":"Dublin","switzerland":"Bern","austria":"Vienna","poland":"Warsaw","turkey":"Ankara","iran":"Tehran","iraq":"Baghdad","thailand":"Bangkok","vietnam":"Hanoi","indonesia":"Jakarta","malaysia":"Kuala Lumpur","singapore":"Singapore","philippines":"Manila","new zealand":"Wellington"}
+    # Native-script capital asks (typed TE/HI/TA/ES) instant too.
+    _native_cap = [
+        (("భారతదేశ", "రాజధాని"), "te-IN", "భారతదేశ రాజధాని న్యూఢిల్లీ."),
+        (("भारत", "राजधानी"), "hi-IN", "भारत की राजधानी नई दिल्ली है।"),
+        (("இந்தியா", "தலைநகரம்"), "ta-IN", "இந்தியாவின் தலைநகரம் புது டெல்லி."),
+        (("capital de la india",), "es-ES", "La capital de la India es Nueva Delhi."),
+        (("capital de india",), "es-ES", "La capital de la India es Nueva Delhi."),
+    ]
+    _ql = (question or "").lower()
+    for _needles, _lang, _ans in _native_cap:
+        if all(n in _ql for n in _needles):
+            return _ans if not language or language == _lang else None
     cap = re.search(r"capital(?: city)? of ([a-z ]+?)\??$", (question or "").lower().strip())
     if cap and cap.group(1).strip() in _CAPITALS:
-        place = cap.group(1).strip()
-        return f"The capital of {place.title()} is {_CAPITALS[place]}."
+        place = cap.group(1).strip(); capital = _CAPITALS[place]
+        _cap = {"te-IN": f"{place.title()} రాజధాని {capital}.",
+                "hi-IN": f"{place.title()} की राजधानी {capital} है।",
+                "ta-IN": f"{place.title()} தலைநகரம் {capital}.",
+                "es-ES": f"La capital de {place.title()} es {capital}.",
+                "fr-FR": f"La capitale de {place.title()} est {capital}.",
+                "de-DE": f"Die Hauptstadt von {place.title()} ist {capital}.",
+                "pt-PT": f"A capital de {place.title()} é {capital}.",
+                "zh-CN": f"{place.title()} 的首都是 {capital}。",
+                "bn-IN": f"{place.title()}-এর রাজধানী {capital}।",
+                "ar-SA": f"عاصمة {place.title()} هي {capital}."}
+        if language and not language.startswith("en"):
+            return _cap.get(language)
+        return f"The capital of {place.title()} is {capital}."
     _COMMON_FACTS = {
         "largest planet":"Jupiter is the largest planet in our solar system.",
         "smallest planet":"Mercury is the smallest planet in our solar system.",
@@ -328,7 +359,17 @@ def topic_answer(question: str, language: str = "en-US") -> str | None:
     }
     qlow=(question or "").lower()
     for k,v in _COMMON_FACTS.items():
-        if k in qlow: return v
+        if k in qlow:
+            if language and not language.startswith("en"):
+                # Localized instant only; otherwise brain answers
+                # in-language instead of leaking English facts.
+                _facts_i18n = {
+                 "largest planet": {"te-IN":"బృహస్పతి మన సౌర వ్యవస్థలో అతిపెద్ద గ్రహం.","hi-IN":"बृहस्पति हमारे सौर मंडल का सबसे बड़ा ग्रह है।","ta-IN":"வியாழன் நமது சூரிய குடும்பத்தில் மிகப்பெரிய கோள்.","es-ES":"Júpiter es el planeta más grande de nuestro sistema solar."},
+                 "largest ocean": {"te-IN":"పసిఫిక్ మహాసముద్రం భూమిపై అతిపెద్ద మహాసముద్రం.","hi-IN":"प्रशांत महासागर पृथ्वी का सबसे बड़ा महासागर है।","ta-IN":"பசிபிக் பெருங்கடல் பூமியில் மிகப்பெரிய பெருங்கடல்.","es-ES":"El océano Pacífico es el océano más grande de la Tierra."},
+                 "who wrote hamlet": {"te-IN":"హామ్లెట్‌ను విలియం షేక్స్పియర్ రాశారు.","hi-IN":"हैमलेट विलियम शेक्सपियर ने लिखा था।","ta-IN":"ஹாம்லெட்டை வில்லியம் ஷேக்ஸ்பியர் எழுதினார்.","es-ES":"William Shakespeare escribió Hamlet."},
+                }
+                return _facts_i18n.get(k, {}).get(language)
+            return v
     words_list = re.findall(r"[a-z]+", (question or "").lower())
     words = set(words_list)
     hit = next((_CRYPTO[w] for w in words_list if w in _CRYPTO), None)
@@ -347,6 +388,8 @@ def topic_answer(question: str, language: str = "en-US") -> str | None:
         tmpl = _TOPIC_I18N.get(language)
         if tmpl:
             return tmpl.format(name=name, price=float(cached_file))
+        if language and not language.startswith("en"):
+            return None
         return (f"{name} is trading at about ${float(cached_file):,.0f} "
                 f"US dollars right now ({time.strftime('%d %b %Y')}, Coinbase). ")
     now = time.time()
@@ -635,11 +678,30 @@ def _post_json(url: str, payload: dict, headers: dict) -> dict:
 
 
 _LANG_NAMES = {
+    "en-US": "English", "hi-IN": "Hindi, written in Devanagari script (हिन्दी)",
     "te-IN": "Telugu, written in Telugu script (తెలుగు)",
-    "hi-IN": "Hindi, written in Devanagari script (हिन्दी)",
-    "es-ES": "Spanish", "fr-FR": "French", "zh-CN": "Mandarin Chinese",
-    "zh-TW": "Traditional Chinese", "ta-IN": "Tamil", "bn-IN": "Bengali",
-    "ar-SA": "Arabic", "de-DE": "German", "pt-PT": "Portuguese",
+    "ta-IN": "Tamil, written in Tamil script (தமிழ்)",
+    "pa-IN": "Punjabi, written in Gurmukhi script (ਪੰਜਾਬੀ)",
+    "ur-PK": "Urdu, written in Urdu script (اردو)",
+    "mr-IN": "Marathi, written in Devanagari script (मराठी)",
+    "gu-IN": "Gujarati, written in Gujarati script (ગુજરાતી)",
+    "kn-IN": "Kannada, written in Kannada script (ಕನ್ನಡ)",
+    "ml-IN": "Malayalam, written in Malayalam script (മലയാളം)",
+    "bn-IN": "Bengali, written in Bengali script (বাংলা)",
+    "es-ES": "Spanish", "fr-FR": "French", "de-DE": "German",
+    "it-IT": "Italian", "pt-PT": "Portuguese", "nl-NL": "Dutch",
+    "pl-PL": "Polish", "tr-TR": "Turkish", "id-ID": "Indonesian",
+    "ar-SA": "Arabic, written in Arabic script (العربية)",
+    "ru-RU": "Russian, written in Cyrillic script (русский)",
+    "zh-CN": "Mandarin Chinese, written in simplified Chinese (中文)",
+    "zh-TW": "Traditional Chinese, written in traditional Chinese (繁體中文)",
+    "ja-JP": "Japanese, written in Japanese script (日本語)",
+    "ko-KR": "Korean, written in Hangul script (한국어)",
+    "th-TH": "Thai, written in Thai script (ไทย)",
+    "he-IL": "Hebrew, written in Hebrew script (עברית)",
+    "el-GR": "Greek, written in Greek script (ελληνικά)",
+    "vi-VN": "Vietnamese", "sv-SE": "Swedish", "no-NO": "Norwegian",
+    "da-DK": "Danish", "fi-FI": "Finnish", "uk-UA": "Ukrainian",
 }
 
 
@@ -653,7 +715,7 @@ def _strict_language_rule(reply_language: str) -> str:
                 f"question. Never switch to English unless the "
                 f"question is English. If the question is in "
                 f"{name}, your entire answer must be in {name}, "
-                f"in its native script. Repeating English is a "
+                f"in its native script. Never use English words or sentences (proper names excepted). Repeating English is a "
                 f"failure. The question may be romanized or "
                 f"transcribed imperfectly; still answer fully "
                 f"in {name}.")

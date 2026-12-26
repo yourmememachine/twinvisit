@@ -3765,7 +3765,10 @@ async function chatSend(textOverride, spokenLanguage) {
     const res = await api("/api/clones/" + clone.id + "/chat", {
       method: "POST",
       body: { question: text, session_id: chatState.sessionId,
-              spoken_language: spokenLanguage || null },
+              spoken_language: spokenLanguage || detectLanguage(text) ||
+                chatState.lang || clone.language || navigator.language || "en-US",
+              language: spokenLanguage || detectLanguage(text) ||
+                chatState.lang || clone.language || navigator.language || "en-US" },
     });
     chatState.sessionId = res.session_id;
     try { localStorage.setItem("twinvisit-talk-" + clone.id, String(res.session_id)); } catch (e) {}
@@ -4609,7 +4612,7 @@ function demoSend(textOverride, spokenOverride) {
       const killer = setTimeout(() => ctl.abort(), 16000); // fast fallback bubble, never silent
       const res = await fetch("/api/demo/chat/stream", {
         method: "POST", headers: demoMemoryHeaders(),
-        body: JSON.stringify({ question: text, spoken_language: lang,
+        body: JSON.stringify({ question: text, spoken_language: lang, language: lang,
                                history: demoHistory.slice(-12) }),
         signal: ctl.signal,
       }).finally(() => clearTimeout(killer));
@@ -6313,7 +6316,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 83;
+const SHELL_VERSION = 84;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

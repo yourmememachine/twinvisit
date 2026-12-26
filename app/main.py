@@ -3334,7 +3334,7 @@ def ensure_face_bank(video, folder, windows=None, force=False) -> bool:
     return True
 
 
-SHELL_VERSION = 83
+SHELL_VERSION = 84
 
 
 @app.get("/api/build")
@@ -3556,6 +3556,7 @@ def demo_memory_clear(request: Request):
 class DemoChatBody(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
     spoken_language: str | None = Field(default=None, max_length=20)
+    language: str | None = Field(default=None, max_length=20)
     history: list[dict] = Field(default_factory=list, max_length=24)
 
 
@@ -3587,7 +3588,7 @@ def demo_chat(body: DemoChatBody, request: Request):
     # picked / spoken language, never English text with a Telugu
     # voice (owner bug: welcome in Telugu, then English).
     reply_language = languages.resolve(
-        body.question, spoken_language=body.spoken_language,
+        body.question, spoken_language=body.spoken_language or getattr(body, "language", None),
         clone_language=mem.get("language"))
     base = reply_language.split("-")[0]
     _INSTANT = {
@@ -3670,6 +3671,8 @@ def demo_chat(body: DemoChatBody, request: Request):
                             str(turn["text"])[:500]))
     if not answer:
         answer = brain.topic_answer(body.question, reply_language)
+        if answer and base != "en" and languages.looks_english(answer):
+            answer = None  # non-English instant preference, no leak
         if answer:
             source = "instant"
     # Brain FIRST (any question, with conversation context).
@@ -4631,6 +4634,7 @@ def _chat_warm_fallback(question: str, clone_name: str, language: str = "") -> s
 
 class ChatBody(BaseModel):
     question: str = Field(min_length=1, max_length=500)
+    language: str | None = Field(default=None, max_length=20)
     session_id: int | None = None
     # Language the mic was listening in (clone home language).
     # Lets the server answer in the spoken language even when
@@ -4706,7 +4710,7 @@ def chat_with_clone(
     finally:
         conn.close()
     reply_language = languages.resolve(
-        body.question, spoken_language=body.spoken_language,
+        body.question, spoken_language=body.spoken_language or getattr(body, "language", None),
         clone_language=clone.get("language"))
     qa_entries = [e for e in all_entries if e["kind"] == "qa"]
     match = _match_qa(qa_entries, body.question)
