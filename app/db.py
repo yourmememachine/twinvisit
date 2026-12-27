@@ -374,6 +374,82 @@ CREATE TABLE IF NOT EXISTS social_call_ice (
 );
 CREATE INDEX IF NOT EXISTS idx_social_call_ice_call
     ON social_call_ice(call_id, id);
+-- v124 WhatsApp-complete social layer. Message bodies stay
+-- ciphertext-only; everything below is metadata or encrypted blobs.
+CREATE TABLE IF NOT EXISTS social_message_hidden (
+    message_id INTEGER NOT NULL REFERENCES social_messages(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    PRIMARY KEY (message_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS social_message_pins (
+    message_id INTEGER PRIMARY KEY REFERENCES social_messages(id),
+    pinned_by INTEGER NOT NULL REFERENCES users(id),
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS social_message_stars (
+    message_id INTEGER NOT NULL REFERENCES social_messages(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    PRIMARY KEY (message_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS social_reactions (
+    message_id INTEGER NOT NULL REFERENCES social_messages(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    emoji TEXT NOT NULL,
+    PRIMARY KEY (message_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS social_chat_state (
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    peer_id INTEGER NOT NULL REFERENCES users(id),
+    archived INTEGER NOT NULL DEFAULT 0,
+    muted INTEGER NOT NULL DEFAULT 0,
+    blocked INTEGER NOT NULL DEFAULT 0,
+    typing_until REAL NOT NULL DEFAULT 0,
+    last_read_id INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, peer_id)
+);
+CREATE TABLE IF NOT EXISTS social_attachments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    from_id INTEGER NOT NULL REFERENCES users(id),
+    to_id INTEGER NOT NULL REFERENCES users(id),
+    storage_name TEXT UNIQUE NOT NULL,
+    size INTEGER NOT NULL,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    endpoint TEXT UNIQUE NOT NULL,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_push_subs_user ON push_subscriptions(user_id);
+CREATE TABLE IF NOT EXISTS social_groups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS social_group_members (
+    group_id INTEGER NOT NULL REFERENCES social_groups(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    joined_at REAL NOT NULL,
+    PRIMARY KEY (group_id, user_id)
+);
+-- Group text: pairwise fanout. One ciphertext copy per member,
+-- each sealed with the sender<->member pairwise key; the server
+-- still holds no plaintext and no group key.
+CREATE TABLE IF NOT EXISTS social_group_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    group_id INTEGER NOT NULL REFERENCES social_groups(id),
+    from_id INTEGER NOT NULL REFERENCES users(id),
+    to_id INTEGER NOT NULL REFERENCES users(id),
+    ciphertext TEXT NOT NULL,
+    nonce TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_social_group_msgs
+    ON social_group_messages(group_id, to_id, id);
 """
 
 # Columns added after the first release; applied to older databases.
@@ -406,6 +482,20 @@ _MIGRATIONS = {
         # key never leaves the device.
         "username": "TEXT",
         "public_key": "TEXT",
+        # Presence for Messages: epoch of last heartbeat plus the
+        # owner's privacy switches (online/last-seen, read ticks).
+        "last_seen": "REAL",
+        "presence_visible": "INTEGER NOT NULL DEFAULT 1",
+        "read_receipts": "INTEGER NOT NULL DEFAULT 1",
+    },
+    "social_messages": {
+        "reply_to_id": "INTEGER",
+        "edited_at": "REAL",
+        "deleted_everyone_at": "REAL",
+        "delivered_at": "REAL",
+        "kind": "TEXT NOT NULL DEFAULT 'text'",
+        "attachment_id": "INTEGER",
+        "forwarded": "INTEGER NOT NULL DEFAULT 0",
     },
     "sessions": {"expires_at": "TEXT"},
     # Talk lines gained a language (BCP-47 code from
@@ -438,6 +528,11 @@ _MIGRATIONS = {
     # can only ever have one connection row between them.
     "connections": {"pair_low": "INTEGER", "pair_high": "INTEGER"},
     "demo_memory": {"talk_seconds": "INTEGER NOT NULL DEFAULT 0"},
+    "social_calls": {
+        "restart_offer": "TEXT",
+        "restart_answer": "TEXT",
+        "restart_seq": "INTEGER NOT NULL DEFAULT 0",
+    },
 }
 
 

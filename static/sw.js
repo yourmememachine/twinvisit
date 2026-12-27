@@ -3,7 +3,7 @@
    the installed app opens instantly and offline-of-network still
    shows its face. It never caches /api/ or any account data —
    those requests always go to the network, untouched. */
-const SHELL_CACHE = "twinvisit-shell-v123";
+const SHELL_CACHE = "twinvisit-shell-v124";
 const SHELL_FILES = [
   "/",
   "/index.html",
@@ -104,5 +104,39 @@ self.addEventListener("fetch", (event) => {
       }).catch(() => cached);
       return cached || refresh;
     })
+  );
+});
+
+/* ---- Web Push: generic bodies only, never message content ---- */
+self.addEventListener("push", (event) => {
+  let data = { title: "TwinVisit", body: "New activity", url: "/" };
+  try { data = { ...data, ...event.data.json() }; } catch (e) { /* generic */ }
+  event.waitUntil(
+    self.registration.showNotification(data.title, {
+      body: data.body,
+      icon: "/icons/icon-192.png",
+      badge: "/icons/icon-192.png",
+      data: { url: data.url || "/" },
+      vibrate: [200, 100, 200],
+      tag: "twinvisit-social",
+      renotify: true,
+    })
+  );
+});
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = (event.notification.data && event.notification.data.url) || "/";
+  event.waitUntil(
+    clients.matchAll({ type: "window", includeUncontrolled: true })
+      .then((clientList) => {
+        for (const client of clientList) {
+          if (new URL(client.url).origin === self.location.origin &&
+              "focus" in client) {
+            if ("navigate" in client) client.navigate(url);
+            return client.focus();
+          }
+        }
+        if (clients.openWindow) return clients.openWindow(url);
+      })
   );
 });

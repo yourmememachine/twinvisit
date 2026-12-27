@@ -887,29 +887,58 @@
       <button id="social-username-save" class="btn primary wide big">Save username</button>
       <p id="social-username-error" class="error" role="alert"></p>
     </div>
+    <div class="social-settings card" id="social-settings">
+      <div class="social-setting-row">
+        <span>Notifications</span>
+        <button id="social-push-btn" class="btn small">Turn on</button>
+      </div>
+      <p class="fine" id="social-push-note">Get told about new messages and calls when TwinVisit is closed. On iPhone, add TwinVisit to your Home Screen first — notifications only work in the installed app.</p>
+      <label class="social-toggle"><input type="checkbox" id="social-presence-toggle" checked> Show online &amp; last seen</label>
+      <label class="social-toggle"><input type="checkbox" id="social-receipts-toggle" checked> Read receipts (blue ticks)</label>
+    </div>
     <div class="social-layout">
       <aside class="social-list card">
         <label class="social-search">Find people <input id="social-search" type="search" autocomplete="off" autocapitalize="none" placeholder="Search username"></label>
         <ul id="social-results" class="list"></ul>
-        <h2 class="social-list-title">Chats</h2>
+        <div class="social-list-head">
+          <h2 class="social-list-title">Chats</h2>
+          <button id="social-show-archived" class="btn small ghost" aria-pressed="false">Archived</button>
+          <button id="social-new-group" class="btn small ghost">New group</button>
+        </div>
         <ul id="social-conversations" class="list"></ul>
+        <ul id="social-groups" class="list"></ul>
         <p id="social-empty" class="fine">No chats yet. Search a username above to start one.</p>
       </aside>
       <main id="social-thread" class="social-thread card hidden">
         <div class="social-thread-head">
           <button id="social-back" class="btn small ghost">‹ Chats</button>
           <div class="social-peer"><strong id="social-peer-name"></strong><span id="social-peer-sub" class="fine"></span></div>
+          <button id="social-search-btn" class="btn small ghost" aria-label="Search in chat">🔍</button>
           <button id="social-call-audio" class="btn small" aria-label="Voice call">📞</button>
           <button id="social-call-video" class="btn small" aria-label="Video call">🎥</button>
+          <button id="social-chat-menu-btn" class="btn small ghost" aria-label="Chat options">⋮</button>
         </div>
+        <div id="social-chat-search" class="social-chat-search hidden">
+          <input id="social-chat-search-input" type="search" placeholder="Search in this chat" aria-label="Search in this chat">
+          <span id="social-chat-search-count" class="fine"></span>
+        </div>
+        <div id="social-pinned-bar" class="social-pinned-bar hidden"></div>
         <div id="social-messages" class="social-messages" aria-live="polite"></div>
+        <div id="social-reply-bar" class="social-reply-bar hidden">
+          <span id="social-reply-text"></span>
+          <button id="social-reply-cancel" class="btn small ghost" aria-label="Cancel reply">✕</button>
+        </div>
         <div class="social-composer">
+          <button id="social-attach" class="btn small ghost" aria-label="Attach photo or file">📎</button>
+          <input id="social-file" type="file" class="hidden" aria-label="Choose a photo or file">
           <textarea id="social-input" rows="1" placeholder="Message" aria-label="Message"></textarea>
+          <button id="social-voice" class="btn small ghost" aria-label="Voice note">🎤</button>
           <button id="social-send" class="btn primary">Send</button>
         </div>
         <p id="social-error" class="error" role="alert"></p>
       </main>
     </div>
+    <div id="social-menu" class="social-menu hidden" role="menu"></div>
   </section>
 
   <!-- Incoming / active people call -->
@@ -924,6 +953,7 @@
       <button id="social-call-accept" class="btn primary hidden">Accept</button>
       <button id="social-call-mute" class="btn hidden" aria-pressed="false">Mute</button>
       <button id="social-call-camera" class="btn hidden" aria-pressed="false">Camera off</button>
+      <button id="social-call-speaker" class="btn hidden" aria-pressed="false">Speaker</button>
       <button id="social-call-end" class="btn danger">End</button>
     </div>
   </div>

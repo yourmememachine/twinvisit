@@ -6780,7 +6780,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 123;
+const SHELL_VERSION = 124;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */
@@ -7048,12 +7048,18 @@ applyPricingLanguage(state.guideLanguage || "en-US");
    non-extractable) and never sent anywhere; the server holds the
    public key plus ciphertext + nonce only. A shared AES-GCM key is
    derived per person (ECDH -> HKDF), so TwinVisit cannot read chats.
-   Calls are WebRTC peer-to-peer with free STUN; the server only
-   carries the signaling. Strict-NAT pairs may fail without a TURN
-   relay — the call screen says so honestly if a call cannot connect. */
-const socialState = { me: null, keyPair: null, peer: null, peerKey: null,
-  aesKey: null, lastId: 0, pollTimer: null, incomingTimer: null,
-  call: null, pc: null, localStream: null, iceAfter: 0, callTimer: null };
+   Attachments are sealed with a one-time key that travels only
+   inside the encrypted message. Group text is pairwise fanout.
+   Calls are WebRTC peer-to-peer; the server only carries signaling.
+   Free public demo TURN relays help strict NATs, but they can be
+   busy or down — the call screen says so honestly on failure. */
+const socialState = { me: null, keyPair: null, peer: null, group: null,
+  aesKey: null, keyCache: {}, pollTimer: null, incomingTimer: null,
+  call: null, pc: null, localStream: null, iceAfter: 0, callTimer: null,
+  iceQueue: [], remoteIceQueue: [], messages: new Map(),
+  conversations: [], replyTo: null, editing: null, showArchived: false,
+  typingSentAt: 0, attachmentUrls: new Map(), voiceRecorder: null,
+  restartSeqSeen: 0, restartAnsweredSeq: 0, ringTimer: null };
 
 function b64encode(buf) {
   const bytes = new Uint8Array(buf); let out = "";
@@ -7090,9 +7096,6 @@ async function socialIdbPut(key, value) {
     tx.onerror = () => resolve(false);
   });
 }
-/* Load this device's key pair, or make one. The private key is
-   re-imported non-extractable before storage, so even this page
-   cannot read it back out as bytes. */
 async function socialEnsureKeys() {
   if (socialState.keyPair) return socialState.keyPair;
   const storeKey = "ecdh:" + (state.user ? state.user.id : "anon");
@@ -7113,6 +7116,8 @@ async function socialEnsureKeys() {
   return record;
 }
 async function socialDeriveKey(peerPublicKeyB64) {
+  if (socialState.keyCache[peerPublicKeyB64])
+    return socialState.keyCache[peerPublicKeyB64];
   const mine = await socialEnsureKeys();
   const peerKey = await crypto.subtle.importKey(
     "spki", b64decode(peerPublicKeyB64),
@@ -7122,23 +7127,50 @@ async function socialDeriveKey(peerPublicKeyB64) {
   const hkdf = await crypto.subtle.importKey("raw", bits, "HKDF", false, ["deriveKey"]);
   const pair = [mine.publicKeyB64, peerPublicKeyB64].sort().join(".");
   const salt = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(pair));
-  return crypto.subtle.deriveKey(
+  const key = await crypto.subtle.deriveKey(
     { name: "HKDF", hash: "SHA-256", salt,
       info: new TextEncoder().encode("twinvisit-msg-v1") },
     hkdf, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  socialState.keyCache[peerPublicKeyB64] = key;
+  return key;
 }
-async function socialEncrypt(text) {
+async function socialEncryptWith(key, text) {
   const nonce = crypto.getRandomValues(new Uint8Array(12));
   const cipher = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv: nonce }, socialState.aesKey,
+    { name: "AES-GCM", iv: nonce }, key,
     new TextEncoder().encode(text));
   return { ciphertext: b64encode(cipher), nonce: b64encode(nonce) };
 }
-async function socialDecrypt(ciphertext, nonce) {
+async function socialDecryptWith(key, ciphertext, nonce) {
   const plain = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: b64decode(nonce) }, socialState.aesKey,
+    { name: "AES-GCM", iv: b64decode(nonce) }, key,
     b64decode(ciphertext));
   return new TextDecoder().decode(plain);
+}
+const socialEncrypt = (text) => socialEncryptWith(socialState.aesKey, text);
+const socialDecrypt = (c, n) => socialDecryptWith(socialState.aesKey, c, n);
+
+function socialError(msg) { $("social-error").textContent = msg || ""; }
+function socialTime(epochOrText) {
+  const d = typeof epochOrText === "number"
+    ? new Date(epochOrText * 1000)
+    : new Date(String(epochOrText).replace(" ", "T") + "Z");
+  if (isNaN(d)) return "";
+  const today = new Date();
+  const sameDay = d.toDateString() === today.toDateString();
+  return sameDay
+    ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+    : d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " +
+      d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+function socialLastSeen(epoch) {
+  if (!epoch) return "";
+  const mins = Math.max(0, Math.round((Date.now() / 1000 - epoch) / 60));
+  if (mins < 1) return "last seen just now";
+  if (mins < 60) return "last seen " + mins + " min ago";
+  if (mins < 1440) return "last seen " + Math.round(mins / 60) + " hr ago";
+  return "last seen " + new Date(epoch * 1000)
+    .toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
 async function openSocial() {
@@ -7151,21 +7183,40 @@ async function openSocial() {
         body: { public_key: keys.publicKeyB64 } });
       socialState.me.public_key = keys.publicKeyB64;
     }
+    $("social-presence-toggle").checked =
+      socialState.me.presence_visible !== false;
+    $("social-receipts-toggle").checked =
+      socialState.me.read_receipts !== false;
   } catch (e) { /* list below surfaces errors */ }
   const hasName = !!(socialState.me && socialState.me.username);
   $("social-username-card").classList.toggle("hidden", hasName);
   $("social-me").textContent = hasName
     ? "You are @" + socialState.me.username + " · encrypted on this device"
     : "";
+  refreshPushButton();
   await loadSocialConversations();
   startSocialPolling();
 }
 async function loadSocialConversations() {
   try {
     const out = await api("/api/social/conversations");
+    socialState.conversations = out.conversations;
     const list = $("social-conversations"); list.innerHTML = "";
-    $("social-empty").classList.toggle("hidden", out.conversations.length > 0);
-    out.conversations.forEach((c) => list.appendChild(socialConvRow(c)));
+    const shown = out.conversations.filter(
+      (c) => !!c.archived === socialState.showArchived);
+    shown.forEach((c) => list.appendChild(socialConvRow(c)));
+    const groups = await api("/api/social/groups").catch(() => ({ groups: [] }));
+    const glist = $("social-groups"); glist.innerHTML = "";
+    if (!socialState.showArchived)
+      (groups.groups || []).forEach((g) => glist.appendChild(socialGroupRow(g)));
+    $("social-empty").classList.toggle("hidden",
+      shown.length > 0 || (groups.groups || []).length > 0);
+    if (socialState.peer) {
+      const fresh = out.conversations.find(
+        (c) => c.username === socialState.peer.username);
+      if (fresh) { socialState.peer = { ...socialState.peer, ...fresh };
+        renderSocialPeerSub(); }
+    }
   } catch (e) { /* signed out mid-load */ }
 }
 function socialConvRow(person) {
@@ -7175,11 +7226,14 @@ function socialConvRow(person) {
   const avatar = document.createElement("span");
   avatar.className = "social-avatar";
   avatar.textContent = (person.username || "?").slice(0, 1).toUpperCase();
+  if (person.online) avatar.classList.add("online");
   const who = document.createElement("span"); who.className = "who";
   const name = document.createElement("strong");
   name.textContent = person.display_name || ("@" + person.username);
   const sub = document.createElement("span"); sub.className = "fine";
-  sub.textContent = "@" + person.username;
+  sub.textContent = person.typing ? "typing…"
+    : "@" + person.username + (person.muted ? " · muted 🔕" : "") +
+      (person.blocked ? " · blocked" : "");
   who.append(name, sub); btn.append(avatar, who);
   if (person.unread) {
     const badge = document.createElement("span");
@@ -7190,49 +7244,400 @@ function socialConvRow(person) {
   li.appendChild(btn);
   return li;
 }
+function socialGroupRow(group) {
+  const li = document.createElement("li");
+  const btn = document.createElement("button");
+  btn.className = "social-conv";
+  const avatar = document.createElement("span");
+  avatar.className = "social-avatar";
+  avatar.textContent = "👥";
+  const who = document.createElement("span"); who.className = "who";
+  const name = document.createElement("strong");
+  name.textContent = group.name;
+  const sub = document.createElement("span"); sub.className = "fine";
+  sub.textContent = group.members.length + " people · encrypted";
+  who.append(name, sub); btn.append(avatar, who);
+  btn.addEventListener("click", () => openSocialGroup(group));
+  li.appendChild(btn);
+  return li;
+}
+function renderSocialPeerSub() {
+  const p = socialState.peer;
+  if (!p) return;
+  $("social-peer-sub").textContent = p.typing ? "typing…"
+    : p.online ? "online"
+    : p.last_seen ? socialLastSeen(p.last_seen)
+    : "@" + p.username + (p.public_key ? " · encrypted" : " · not set up yet");
+}
 async function openSocialThread(person) {
-  socialState.peer = person; socialState.lastId = 0;
+  socialState.peer = person; socialState.group = null;
+  socialState.messages.clear(); socialState.replyTo = null;
+  socialState.editing = null; renderReplyBar();
   socialState.aesKey = person.public_key
     ? await socialDeriveKey(person.public_key) : null;
   $("social-thread").classList.remove("hidden");
   document.body.classList.add("social-thread-open");
-  $("social-peer-name").textContent = person.display_name || ("@" + person.username);
-  $("social-peer-sub").textContent = "@" + person.username +
-    (person.public_key ? " · encrypted" : " · not set up yet");
+  $("social-peer-name").textContent =
+    person.display_name || ("@" + person.username);
+  renderSocialPeerSub();
+  $("social-call-audio").classList.remove("hidden");
+  $("social-call-video").classList.remove("hidden");
   $("social-messages").innerHTML = "";
-  $("social-error").textContent = person.public_key ? ""
-    : "This person has not set up encrypted messages yet.";
-  await pollSocialMessages();
+  socialError(person.public_key ? ""
+    : "This person has not set up encrypted messages yet.");
+  await pollSocialMessages(true);
   startSocialPolling();
 }
-function socialBubble(text, mine) {
-  const div = document.createElement("div");
-  div.className = "social-msg " + (mine ? "me" : "them");
-  div.textContent = text;
-  const box = $("social-messages");
-  box.appendChild(div); box.scrollTop = box.scrollHeight;
-  return div;
+async function openSocialGroup(group) {
+  socialState.group = group; socialState.peer = null;
+  socialState.messages.clear(); socialState.replyTo = null;
+  renderReplyBar();
+  $("social-thread").classList.remove("hidden");
+  document.body.classList.add("social-thread-open");
+  $("social-peer-name").textContent = group.name;
+  $("social-peer-sub").textContent =
+    group.members.map((m) => "@" + m.username).join(", ");
+  $("social-call-audio").classList.add("hidden");
+  $("social-call-video").classList.add("hidden");
+  $("social-messages").innerHTML = "";
+  socialError("");
+  await pollSocialMessages(true);
+  startSocialPolling();
 }
-async function pollSocialMessages() {
+async function socialDecryptMessage(m) {
+  if (m.deleted_everyone) return { text: "This message was deleted", payload: null };
+  try {
+    const text = await socialDecrypt(m.ciphertext, m.nonce);
+    if (text.startsWith("{")) {
+      try { const payload = JSON.parse(text);
+        if (payload && payload.t === "att")
+          return { text: payload.caption || "", payload };
+      } catch (e) { /* plain text that starts with a brace */ }
+    }
+    return { text, payload: null };
+  } catch (e) {
+    return { text: "🔒 Message from another device key — cannot open here.",
+             payload: null };
+  }
+}
+async function pollSocialMessages(scroll) {
+  if (socialState.group) return pollSocialGroup(scroll);
   if (!socialState.peer || !socialState.aesKey) return;
   try {
     const out = await api("/api/social/messages/" +
-      encodeURIComponent(socialState.peer.username) +
-      "?after_id=" + socialState.lastId);
+      encodeURIComponent(socialState.peer.username));
+    socialState.peer = { ...socialState.peer, ...out.peer };
+    renderSocialPeerSub();
+    socialState.pinned = out.pinned || [];
+    const seen = new Set();
     for (const m of out.messages) {
-      socialState.lastId = Math.max(socialState.lastId, m.id);
-      let text;
-      try { text = await socialDecrypt(m.ciphertext, m.nonce); }
-      catch (e) { text = "🔒 Message from another device key — cannot open here."; }
-      socialBubble(text, m.from_me);
+      seen.add(m.id);
+      const prev = socialState.messages.get(m.id);
+      if (!prev || prev.meta.ciphertext !== m.ciphertext ||
+          prev.meta.deleted_everyone !== m.deleted_everyone) {
+        const dec = await socialDecryptMessage(m);
+        socialState.messages.set(m.id, { meta: m, ...dec });
+      } else {
+        prev.meta = m;
+      }
     }
+    for (const id of [...socialState.messages.keys()])
+      if (!seen.has(id)) socialState.messages.delete(id);
+    renderSocialMessages(scroll);
   } catch (e) { /* retry on next poll */ }
 }
+async function pollSocialGroup(scroll) {
+  const group = socialState.group;
+  try {
+    const out = await api("/api/social/groups/" + group.id + "/messages");
+    socialState.group = { ...group, ...out.group };
+    $("social-peer-sub").textContent =
+      out.group.members.map((m) => "@" + m.username).join(", ");
+    const byName = {};
+    out.group.members.forEach((m) => { byName[m.username] = m; });
+    socialState.pinned = [];
+    const seen = new Set();
+    for (const m of out.messages) {
+      seen.add(m.id);
+      if (socialState.messages.has(m.id)) continue;
+      let text;
+      try {
+        const sender = byName[m.from];
+        const key = await socialDeriveKey(sender.public_key);
+        text = await socialDecryptWith(key, m.ciphertext, m.nonce);
+      } catch (e) { text = "🔒 Cannot open this message here."; }
+      socialState.messages.set(m.id,
+        { meta: { ...m, kind: "text", reactions: [] }, text, payload: null });
+    }
+    for (const id of [...socialState.messages.keys()])
+      if (!seen.has(id)) socialState.messages.delete(id);
+    renderSocialMessages(scroll);
+  } catch (e) { /* retry on next poll */ }
+}
+function renderSocialMessages(scroll) {
+  const box = $("social-messages");
+  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+  box.innerHTML = "";
+  const query = ($("social-chat-search-input").value || "").trim().toLowerCase();
+  let matches = 0;
+  const entries = [...socialState.messages.values()]
+    .sort((a, b) => a.meta.id - b.meta.id);
+  for (const entry of entries) {
+    const el = socialBubbleEl(entry);
+    if (query) {
+      const hit = (entry.text || "").toLowerCase().includes(query);
+      el.classList.toggle("search-dim", !hit);
+      el.classList.toggle("search-hit", hit);
+      if (hit) matches++;
+    }
+    box.appendChild(el);
+  }
+  $("social-chat-search-count").textContent = query
+    ? matches + (matches === 1 ? " match" : " matches") : "";
+  renderPinnedBar();
+  if (scroll || nearBottom) box.scrollTop = box.scrollHeight;
+}
+function renderPinnedBar() {
+  const bar = $("social-pinned-bar");
+  const pinned = (socialState.pinned || [])
+    .map((id) => socialState.messages.get(id)).filter(Boolean);
+  bar.classList.toggle("hidden", !pinned.length);
+  bar.innerHTML = "";
+  if (!pinned.length) return;
+  const label = document.createElement("span");
+  label.textContent = "📌 " + (pinned[0].text || "Pinned message").slice(0, 80);
+  bar.appendChild(label);
+  bar.onclick = () => {
+    const el = document.querySelector(
+      `[data-social-msg="${pinned[0].meta.id}"]`);
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+}
+function socialBubbleEl(entry) {
+  const m = entry.meta;
+  const div = document.createElement("div");
+  div.className = "social-msg " + (m.from_me ? "me" : "them");
+  div.dataset.socialMsg = m.id;
+  if (m.deleted_everyone) div.classList.add("deleted");
+  if (socialState.group && !m.from_me) {
+    const who = document.createElement("div");
+    who.className = "social-msg-who";
+    who.textContent = "@" + (m.from || "");
+    div.appendChild(who);
+  }
+  if (m.reply_to_id && socialState.messages.has(m.reply_to_id)) {
+    const quote = document.createElement("div");
+    quote.className = "social-quote";
+    const q = socialState.messages.get(m.reply_to_id);
+    quote.textContent = (q.meta.from_me ? "You: " : "") +
+      (q.text || "Attachment").slice(0, 90);
+    div.appendChild(quote);
+  }
+  if (entry.payload) div.appendChild(socialAttachmentEl(entry));
+  if (entry.text) {
+    const body = document.createElement("div");
+    body.className = "social-msg-text";
+    body.textContent = entry.text;
+    div.appendChild(body);
+  }
+  const meta = document.createElement("div");
+  meta.className = "social-msg-meta";
+  const bits = [];
+  if (m.forwarded) bits.push("Forwarded");
+  if (m.edited) bits.push("edited");
+  if (m.pinned) bits.push("📌");
+  if (m.starred) bits.push("⭐");
+  bits.push(socialTime(m.at));
+  if (m.from_me && !socialState.group)
+    bits.push(m.read ? "✓✓" : m.delivered ? "✓✓" : "✓");
+  meta.textContent = bits.join(" · ");
+  if (m.from_me && m.read) meta.classList.add("read");
+  div.appendChild(meta);
+  if (m.reactions && m.reactions.length) {
+    const row = document.createElement("div");
+    row.className = "social-reactions";
+    row.textContent = m.reactions
+      .map((r) => r.emoji + (r.count > 1 ? " " + r.count : "")).join(" ");
+    div.appendChild(row);
+  }
+  if (!socialState.group && !m.deleted_everyone) {
+    const btn = document.createElement("button");
+    btn.className = "social-msg-menu-btn";
+    btn.textContent = "⌄";
+    btn.setAttribute("aria-label", "Message options");
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation(); showSocialMessageMenu(entry, btn);
+    });
+    div.appendChild(btn);
+  }
+  return div;
+}
+function socialAttachmentEl(entry) {
+  const p = entry.payload;
+  const wrap = document.createElement("div");
+  wrap.className = "social-attachment";
+  const cached = socialState.attachmentUrls.get(entry.meta.id);
+  const label = p.kind === "voice" ? "🎤 Voice note"
+    : p.kind === "image" ? "📷 Photo" : "📎 " + (p.name || "File");
+  if (cached) {
+    if (p.kind === "image") {
+      const img = document.createElement("img");
+      img.src = cached; img.alt = p.name || "Photo";
+      wrap.appendChild(img);
+    } else if (p.kind === "voice") {
+      const audio = document.createElement("audio");
+      audio.controls = true; audio.src = cached;
+      wrap.appendChild(audio);
+    } else {
+      const a = document.createElement("a");
+      a.href = cached; a.download = p.name || "file";
+      a.textContent = label + " — download";
+      wrap.appendChild(a);
+    }
+    return wrap;
+  }
+  const btn = document.createElement("button");
+  btn.className = "btn small ghost";
+  btn.textContent = label + " — tap to open";
+  btn.addEventListener("click", async () => {
+    btn.textContent = "Opening…";
+    try {
+      const blob = await socialFetchAttachment(entry);
+      socialState.attachmentUrls.set(entry.meta.id, URL.createObjectURL(blob));
+      renderSocialMessages(false);
+    } catch (e) { btn.textContent = label + " — could not open, tap to retry"; }
+  });
+  wrap.appendChild(btn);
+  return wrap;
+}
+async function socialFetchAttachment(entry) {
+  const p = entry.payload;
+  const res = await fetch("/api/social/attachments/" + p.att, {
+    headers: state.token ? { Authorization: "Bearer " + state.token } : {} });
+  if (!res.ok) throw new Error("download failed");
+  const sealed = new Uint8Array(await res.arrayBuffer());
+  const key = await crypto.subtle.importKey(
+    "raw", b64decode(p.key), { name: "AES-GCM" }, false, ["decrypt"]);
+  const plain = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: sealed.slice(0, 12) }, key, sealed.slice(12));
+  return new Blob([plain], { type: p.mime || "application/octet-stream" });
+}
+function closeSocialMenu() { $("social-menu").classList.add("hidden"); }
+function showSocialMenu(items, anchor) {
+  const menu = $("social-menu");
+  menu.innerHTML = "";
+  items.forEach((item) => {
+    if (item.reactions) {
+      const row = document.createElement("div");
+      row.className = "social-menu-reactions";
+      ["❤️", "😂", "😮", "😢", "😡", "👍", "🙏"].forEach((emoji) => {
+        const b = document.createElement("button");
+        b.textContent = emoji;
+        b.addEventListener("click", () => { closeSocialMenu(); item.fn(emoji); });
+        row.appendChild(b);
+      });
+      menu.appendChild(row);
+      return;
+    }
+    const b = document.createElement("button");
+    b.className = "social-menu-item" + (item.danger ? " danger" : "");
+    b.textContent = item.label;
+    b.addEventListener("click", () => { closeSocialMenu(); item.fn(); });
+    menu.appendChild(b);
+  });
+  menu.classList.remove("hidden");
+  if (anchor) {
+    const r = anchor.getBoundingClientRect();
+    menu.style.top = Math.min(window.innerHeight - menu.offsetHeight - 12,
+      r.bottom + 6) + "px";
+    menu.style.left = Math.max(8,
+      Math.min(window.innerWidth - menu.offsetWidth - 8, r.left - 140)) + "px";
+  }
+}
+document.addEventListener("click", (e) => {
+  if (!$("social-menu").contains(e.target)) closeSocialMenu();
+});
+async function socialMessageAction(entry, path, body) {
+  try {
+    await api("/api/social/messages/" + entry.meta.id + path,
+      { method: "POST", body });
+    await pollSocialMessages(false);
+  } catch (e) { socialError(e.message || "That didn't go through."); }
+}
+function showSocialMessageMenu(entry, anchor) {
+  const m = entry.meta;
+  const items = [
+    { reactions: true, fn: (emoji) =>
+        socialMessageAction(entry, "/react", { emoji }) },
+    { label: "Reply", fn: () => {
+        socialState.replyTo = entry; socialState.editing = null;
+        renderReplyBar(); $("social-input").focus(); } },
+    { label: m.pinned ? "Unpin" : "Pin", fn: () =>
+        socialMessageAction(entry, "/pin", { pinned: !m.pinned }) },
+    { label: m.starred ? "Unstar" : "Star", fn: () =>
+        socialMessageAction(entry, "/star", { starred: !m.starred }) },
+    { label: "Forward", fn: () => showForwardMenu(entry, anchor) },
+  ];
+  if (entry.text) items.push({ label: "Copy", fn: () =>
+    navigator.clipboard && navigator.clipboard.writeText(entry.text) });
+  if (m.from_me && m.kind === "text") items.push({ label: "Edit", fn: () => {
+    socialState.editing = entry; socialState.replyTo = null;
+    $("social-input").value = entry.text; renderReplyBar();
+    $("social-input").focus(); } });
+  items.push({ label: "Delete for me", danger: true, fn: () =>
+    socialMessageAction(entry, "/delete", { scope: "me" }) });
+  if (m.from_me) items.push({ label: "Delete for everyone", danger: true,
+    fn: () => socialMessageAction(entry, "/delete", { scope: "everyone" }) });
+  showSocialMenu(items, anchor);
+}
+function showForwardMenu(entry, anchor) {
+  const targets = socialState.conversations.filter(
+    (c) => !socialState.peer || c.username !== socialState.peer.username);
+  if (!targets.length) { socialError("No other chat to forward to yet."); return; }
+  showSocialMenu(targets.map((c) => ({
+    label: "Forward to @" + c.username,
+    fn: () => forwardSocialMessage(entry, c),
+  })), anchor);
+}
+async function forwardSocialMessage(entry, target) {
+  try {
+    if (!target.public_key) throw new Error("That person is not set up yet.");
+    const key = await socialDeriveKey(target.public_key);
+    if (entry.payload) {
+      const blob = await socialFetchAttachment(entry);
+      const file = new File([blob], entry.payload.name || "file",
+        { type: entry.payload.mime });
+      await sendSocialAttachment(file, target, key, entry.payload.kind,
+        entry.payload.caption || "", true);
+    } else {
+      const sealed = await socialEncryptWith(key, entry.text);
+      await api("/api/social/messages", { method: "POST", body: {
+        to_username: target.username, forwarded: true, ...sealed } });
+    }
+    socialError("Forwarded to @" + target.username + ".");
+    loadSocialConversations();
+  } catch (e) { socialError(e.message || "Could not forward."); }
+}
+function renderReplyBar() {
+  const bar = $("social-reply-bar");
+  if (socialState.editing) {
+    bar.classList.remove("hidden");
+    $("social-reply-text").textContent = "Editing message";
+  } else if (socialState.replyTo) {
+    bar.classList.remove("hidden");
+    $("social-reply-text").textContent = "Replying: " +
+      (socialState.replyTo.text || "Attachment").slice(0, 70);
+  } else bar.classList.add("hidden");
+}
+$("social-reply-cancel").addEventListener("click", () => {
+  socialState.replyTo = null; socialState.editing = null;
+  renderReplyBar();
+});
 function startSocialPolling() {
   stopSocialPolling();
   socialState.pollTimer = setInterval(() => {
     if ($("view-social").classList.contains("hidden")) return;
-    pollSocialMessages(); loadSocialConversations();
+    pollSocialMessages(false); loadSocialConversations();
   }, 3000);
 }
 function stopSocialPolling() {
@@ -7242,33 +7647,233 @@ function stopSocialPolling() {
 async function sendSocialMessage() {
   const input = $("social-input");
   const text = input.value.trim();
-  if (!text || !socialState.peer) return;
+  if (!text) return;
+  if (socialState.group) return sendSocialGroupMessage(text);
+  if (!socialState.peer) return;
   if (!socialState.aesKey) {
-    $("social-error").textContent =
-      "This person has not set up encrypted messages yet."; return;
+    socialError("This person has not set up encrypted messages yet."); return;
   }
   input.value = "";
   try {
-    const sealed = await socialEncrypt(text);
-    const out = await api("/api/social/messages", { method: "POST",
-      body: { to_username: socialState.peer.username, ...sealed } });
-    socialState.lastId = Math.max(socialState.lastId, out.id || 0);
-    socialBubble(text, true);
-    $("social-error").textContent = "";
+    if (socialState.editing) {
+      const sealed = await socialEncrypt(text);
+      await api("/api/social/messages/" + socialState.editing.meta.id + "/edit",
+        { method: "POST", body: sealed });
+      socialState.editing = null; renderReplyBar();
+    } else {
+      const sealed = await socialEncrypt(text);
+      await api("/api/social/messages", { method: "POST", body: {
+        to_username: socialState.peer.username,
+        reply_to_id: socialState.replyTo ? socialState.replyTo.meta.id : null,
+        ...sealed } });
+      socialState.replyTo = null; renderReplyBar();
+    }
+    socialError("");
+    await pollSocialMessages(true);
     loadSocialConversations();
   } catch (e) {
     input.value = text;
-    $("social-error").textContent = e.message || "Could not send. Try again.";
+    socialError(e.message || "Could not send. Try again.");
   }
+}
+async function sendSocialGroupMessage(text) {
+  const group = socialState.group;
+  const input = $("social-input");
+  input.value = "";
+  try {
+    const copies = [];
+    for (const member of group.members) {
+      const key = await socialDeriveKey(member.public_key);
+      const sealed = await socialEncryptWith(key, text);
+      copies.push({ to_username: member.username, ...sealed });
+    }
+    await api("/api/social/groups/" + group.id + "/messages",
+      { method: "POST", body: { copies } });
+    socialError("");
+    await pollSocialMessages(true);
+  } catch (e) {
+    input.value = text;
+    socialError(e.message || "Could not send. Try again.");
+  }
+}
+async function sendSocialAttachment(file, target, key, kind, caption, forwarded) {
+  const peer = target || socialState.peer;
+  const aesKey = key || socialState.aesKey;
+  if (!peer || !aesKey) throw new Error("Open a chat first.");
+  if (file.size > 16 * 1024 * 1024)
+    throw new Error("That file is too big — 16 MB max in messages.");
+  const rawKey = crypto.getRandomValues(new Uint8Array(32));
+  const fileKey = await crypto.subtle.importKey(
+    "raw", rawKey, { name: "AES-GCM" }, false, ["encrypt"]);
+  const nonce = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: nonce }, fileKey, await file.arrayBuffer());
+  const sealed = new Uint8Array(12 + cipher.byteLength);
+  sealed.set(nonce); sealed.set(new Uint8Array(cipher), 12);
+  const form = new FormData();
+  form.append("to_username", peer.username);
+  form.append("file", new Blob([sealed], { type: "application/octet-stream" }),
+    "sealed.bin");
+  const up = await api("/api/social/attachments",
+    { method: "POST", body: form, timeout: 180000 });
+  const payload = { t: "att", att: up.id, key: b64encode(rawKey),
+    name: file.name, mime: file.type || "application/octet-stream",
+    size: file.size, kind: kind ||
+      (file.type.startsWith("image/") ? "image" : "file"),
+    caption: caption || "" };
+  const sealedMsg = await socialEncryptWith(aesKey, JSON.stringify(payload));
+  await api("/api/social/messages", { method: "POST", body: {
+    to_username: peer.username, kind: "attachment",
+    attachment_id: up.id, forwarded: !!forwarded, ...sealedMsg } });
 }
 $("social-send").addEventListener("click", sendSocialMessage);
 $("social-input").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendSocialMessage(); }
 });
+$("social-input").addEventListener("input", () => {
+  if (!socialState.peer) return;
+  const now = Date.now();
+  if (now - socialState.typingSentAt < 3000) return;
+  socialState.typingSentAt = now;
+  api("/api/social/chats/" + encodeURIComponent(socialState.peer.username) +
+    "/typing", { method: "POST" }).catch(() => {});
+});
 $("social-back").addEventListener("click", () => {
   document.body.classList.remove("social-thread-open");
   $("social-thread").classList.add("hidden");
-  socialState.peer = null; loadSocialConversations();
+  socialState.peer = null; socialState.group = null;
+  loadSocialConversations();
+});
+$("social-attach").addEventListener("click", () => {
+  if (socialState.group) {
+    socialError("Attachments in groups are coming — text works now."); return;
+  }
+  $("social-file").click();
+});
+$("social-file").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  socialError("Sending " + file.name + "…");
+  try {
+    await sendSocialAttachment(file, null, null, null,
+      $("social-input").value.trim());
+    $("social-input").value = "";
+    socialError("");
+    await pollSocialMessages(true);
+    loadSocialConversations();
+  } catch (err) { socialError(err.message || "Could not send that file."); }
+});
+$("social-voice").addEventListener("click", async () => {
+  if (socialState.group) {
+    socialError("Voice notes in groups are coming — text works now."); return;
+  }
+  const btn = $("social-voice");
+  if (socialState.voiceRecorder) {
+    socialState.voiceRecorder.stop();
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const recorder = new MediaRecorder(stream);
+    const chunks = [];
+    recorder.ondataavailable = (e) => chunks.push(e.data);
+    recorder.onstop = async () => {
+      stream.getTracks().forEach((t) => t.stop());
+      socialState.voiceRecorder = null;
+      btn.textContent = "🎤"; btn.classList.remove("recording");
+      const blob = new Blob(chunks, { type: recorder.mimeType || "audio/mp4" });
+      if (blob.size < 1000) { socialError("That voice note was too short."); return; }
+      socialError("Sending voice note…");
+      try {
+        const ext = (recorder.mimeType || "").includes("webm") ? "webm" : "m4a";
+        await sendSocialAttachment(
+          new File([blob], "voice-note." + ext, { type: blob.type }),
+          null, null, "voice", "");
+        socialError("");
+        await pollSocialMessages(true);
+      } catch (err) { socialError(err.message || "Could not send voice note."); }
+    };
+    socialState.voiceRecorder = recorder;
+    recorder.start();
+    btn.textContent = "⏹"; btn.classList.add("recording");
+    socialError("Recording… tap ⏹ to send.");
+    setTimeout(() => { if (socialState.voiceRecorder === recorder) recorder.stop(); },
+      120000);
+  } catch (e) { socialError("Microphone was not allowed."); }
+});
+$("social-search-btn").addEventListener("click", () => {
+  const bar = $("social-chat-search");
+  bar.classList.toggle("hidden");
+  if (!bar.classList.contains("hidden")) $("social-chat-search-input").focus();
+  else { $("social-chat-search-input").value = ""; renderSocialMessages(false); }
+});
+$("social-chat-search-input").addEventListener("input",
+  () => renderSocialMessages(false));
+$("social-chat-menu-btn").addEventListener("click", (e) => {
+  if (socialState.group) {
+    showSocialMenu([{ label: "Group info: " +
+      socialState.group.members.map((m) => "@" + m.username).join(", "),
+      fn: () => {} }], e.currentTarget);
+    return;
+  }
+  const p = socialState.peer;
+  if (!p) return;
+  const setState = async (body) => {
+    try {
+      const out = await api("/api/social/chats/" +
+        encodeURIComponent(p.username) + "/state",
+        { method: "POST", body });
+      socialState.peer = { ...p, ...out };
+      loadSocialConversations();
+    } catch (err) { socialError(err.message || "That didn't go through."); }
+  };
+  showSocialMenu([
+    { label: p.archived ? "Unarchive chat" : "Archive chat",
+      fn: () => setState({ archived: !p.archived }) },
+    { label: p.muted ? "Unmute notifications" : "Mute notifications",
+      fn: () => setState({ muted: !p.muted }) },
+    { label: p.blocked ? "Unblock @" + p.username : "Block @" + p.username,
+      danger: !p.blocked, fn: () => setState({ blocked: !p.blocked }) },
+  ], e.currentTarget);
+});
+$("social-show-archived").addEventListener("click", (e) => {
+  socialState.showArchived = !socialState.showArchived;
+  e.currentTarget.setAttribute("aria-pressed",
+    socialState.showArchived ? "true" : "false");
+  e.currentTarget.textContent = socialState.showArchived ? "All chats" : "Archived";
+  loadSocialConversations();
+});
+$("social-new-group").addEventListener("click", (e) => {
+  const menu = $("social-menu");
+  menu.innerHTML = "";
+  const title = document.createElement("div");
+  title.className = "social-menu-title"; title.textContent = "New group";
+  const nameInput = document.createElement("input");
+  nameInput.placeholder = "Group name"; nameInput.className = "social-menu-input";
+  const peopleInput = document.createElement("input");
+  peopleInput.placeholder = "Usernames, comma separated";
+  peopleInput.className = "social-menu-input";
+  peopleInput.setAttribute("autocapitalize", "none");
+  const create = document.createElement("button");
+  create.className = "social-menu-item"; create.textContent = "Create group";
+  create.addEventListener("click", async () => {
+    try {
+      const usernames = peopleInput.value.split(",")
+        .map((s) => s.trim().replace(/^@/, "")).filter(Boolean);
+      const out = await api("/api/social/groups", { method: "POST",
+        body: { name: nameInput.value.trim(), usernames } });
+      closeSocialMenu();
+      await loadSocialConversations();
+      openSocialGroup(out);
+    } catch (err) { socialError(err.message || "Could not create group."); }
+  });
+  menu.append(title, nameInput, peopleInput, create);
+  menu.classList.remove("hidden");
+  const r = e.currentTarget.getBoundingClientRect();
+  menu.style.top = (r.bottom + 6) + "px";
+  menu.style.left = Math.max(8, r.left - 120) + "px";
+  nameInput.focus();
 });
 let socialSearchTimer = null;
 $("social-search").addEventListener("input", (e) => {
@@ -7298,11 +7903,89 @@ $("social-username-save").addEventListener("click", async () => {
     $("social-username-error").textContent = e.message || "Could not save that username.";
   }
 });
+$("social-presence-toggle").addEventListener("change", async (e) => {
+  try { await api("/api/social/settings", { method: "POST",
+    body: { presence_visible: e.target.checked } }); }
+  catch (err) { e.target.checked = !e.target.checked; }
+});
+$("social-receipts-toggle").addEventListener("change", async (e) => {
+  try { await api("/api/social/settings", { method: "POST",
+    body: { read_receipts: e.target.checked } }); }
+  catch (err) { e.target.checked = !e.target.checked; }
+});
 
-/* ---- people calls: WebRTC, free STUN, polling signaling ---- */
+/* ---- Web Push (generic bodies only, never message content) ---- */
+function urlBase64ToUint8Array(base64String) {
+  const padding = "=".repeat((4 - base64String.length % 4) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(base64);
+  const output = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; ++i) output[i] = raw.charCodeAt(i);
+  return output;
+}
+async function refreshPushButton() {
+  const btn = $("social-push-btn");
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) ||
+      !("Notification" in window)) {
+    btn.textContent = "Not available here";
+    btn.disabled = true;
+    return;
+  }
+  btn.disabled = false;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    btn.textContent = sub ? "Turn off" : "Turn on";
+    btn.dataset.subscribed = sub ? "1" : "";
+  } catch (e) { btn.textContent = "Turn on"; }
+}
+$("social-push-btn").addEventListener("click", async () => {
+  const btn = $("social-push-btn");
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const existing = await reg.pushManager.getSubscription();
+    if (existing) {
+      await api("/api/social/push/unsubscribe", { method: "POST",
+        body: { endpoint: existing.endpoint } }).catch(() => {});
+      await existing.unsubscribe();
+      $("social-push-note").textContent = "Notifications are off on this device.";
+    } else {
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        $("social-push-note").textContent =
+          "Notifications were not allowed. On iPhone, add TwinVisit to " +
+          "your Home Screen first, then turn this on inside the installed app.";
+        return;
+      }
+      const out = await api("/api/social/push/public-key");
+      if (!out.public_key) throw new Error("Notifications are not set up yet.");
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(out.public_key) });
+      await api("/api/social/push/subscribe",
+        { method: "POST", body: sub.toJSON() });
+      $("social-push-note").textContent =
+        "Notifications are on — new messages and calls will reach this " +
+        "device even when TwinVisit is closed.";
+    }
+  } catch (e) {
+    $("social-push-note").textContent =
+      e.message || "Notifications could not be turned on here.";
+  }
+  refreshPushButton();
+});
+
+/* ---- people calls: WebRTC, STUN + free public demo TURN ---- */
 const SOCIAL_ICE = { iceServers: [
   { urls: "stun:stun.l.google.com:19302" },
-  { urls: "stun:stun1.l.google.com:19302" } ] };
+  { urls: "stun:stun1.l.google.com:19302" },
+  { urls: ["turn:openrelay.metered.ca:80",
+           "turn:openrelay.metered.ca:443",
+           "turn:openrelay.metered.ca:443?transport=tcp",
+           "turns:openrelay.metered.ca:443?transport=tcp"],
+    username: "openrelayproject", credential: "openrelayproject" },
+  { urls: ["turn:turn.bistri.com:80", "turn:turn.bistri.com:443"],
+    username: "homeo", credential: "homeo" } ] };
 
 function socialCallUi(name, status, incoming) {
   $("social-call-overlay").classList.remove("hidden");
@@ -7311,37 +7994,84 @@ function socialCallUi(name, status, incoming) {
   $("social-call-accept").classList.toggle("hidden", !incoming);
   $("social-call-mute").classList.toggle("hidden", !!incoming);
   $("social-call-camera").classList.toggle("hidden", !!incoming);
+  $("social-call-speaker").classList.toggle("hidden", !!incoming);
   $("social-call-end").textContent = incoming ? "Decline" : "End";
   if (incoming) $("social-local-video").classList.add("hidden");
 }
-async function socialMakePeer(callId) {
+async function socialMakePeer() {
   const pc = new RTCPeerConnection(SOCIAL_ICE);
   socialState.pc = pc; socialState.iceAfter = 0;
-  pc.ontrack = (e) => { $("social-remote-video").srcObject = e.streams[0]; };
+  socialState.remoteIceQueue = [];
+  pc.ontrack = (e) => {
+    const remote = $("social-remote-video");
+    if (remote.srcObject !== e.streams[0]) remote.srcObject = e.streams[0];
+    remote.play().catch(() => {});
+  };
   pc.onicecandidate = (e) => {
     if (!e.candidate) return;
     const send = () => api("/api/social/calls/" + socialState.call.id + "/ice",
       { method: "POST", body: { candidate: JSON.stringify(e.candidate) } })
       .catch(() => {});
     if (socialState.call && socialState.call.id) send();
-    else (socialState.iceQueue = socialState.iceQueue || []).push(send);
+    else socialState.iceQueue.push(send);
+  };
+  pc.oniceconnectionstatechange = () => {
+    if (["connected", "completed"].includes(pc.iceConnectionState)) {
+      $("social-call-status").textContent = "Connected";
+      clearTimeout(socialState.ringTimer);
+    }
   };
   pc.onconnectionstatechange = () => {
-    if (pc.connectionState === "connected")
-      $("social-call-status").textContent = "Connected · peer to peer";
-    if (pc.connectionState === "failed")
-      $("social-call-status").textContent =
-        "Could not connect — some networks need a relay TwinVisit does not run yet.";
+    if (pc.connectionState === "connected") {
+      $("social-call-status").textContent = "Connected";
+      clearTimeout(socialState.ringTimer);
+    }
+    if (pc.connectionState === "disconnected")
+      $("social-call-status").textContent = "Reconnecting…";
+    if (pc.connectionState === "failed") socialRestartIce();
   };
   return pc;
 }
+async function socialRestartIce() {
+  const call = socialState.call;
+  const pc = socialState.pc;
+  if (!call || !pc) return;
+  if (call.incoming) {
+    $("social-call-status").textContent = "Reconnecting…";
+    return;  // caller drives the restart offer
+  }
+  try {
+    $("social-call-status").textContent = "Reconnecting…";
+    const offer = await pc.createOffer({ iceRestart: true });
+    await pc.setLocalDescription(offer);
+    const out = await api("/api/social/calls/" + call.id + "/restart",
+      { method: "POST", body: { to_username: call.peer,
+        offer: JSON.stringify(offer) } });
+    socialState.restartSeqSeen = out.restart_seq;
+  } catch (e) {
+    $("social-call-status").textContent =
+      "Could not reconnect — the free relay may be busy. Try again.";
+  }
+}
 async function socialGetMedia(kind) {
   const stream = await navigator.mediaDevices.getUserMedia(
-    { audio: true, video: kind === "video" });
+    { audio: true,
+      video: kind === "video"
+        ? { facingMode: "user", width: { ideal: 1280 },
+            height: { ideal: 720 } }
+        : false });
   socialState.localStream = stream;
   $("social-local-video").srcObject = stream;
   $("social-local-video").classList.toggle("hidden", kind !== "video");
   return stream;
+}
+async function socialApplyRemoteIce() {
+  const pc = socialState.pc;
+  if (!pc || !pc.remoteDescription) return;
+  const queued = socialState.remoteIceQueue.splice(0);
+  for (const candidate of queued) {
+    try { await pc.addIceCandidate(candidate); } catch (e) { /* stale */ }
+  }
 }
 function socialPollCall() {
   clearInterval(socialState.callTimer);
@@ -7353,11 +8083,34 @@ function socialPollCall() {
       const c = out.call;
       if (c.answer && socialState.pc && !socialState.pc.remoteDescription) {
         await socialState.pc.setRemoteDescription(JSON.parse(c.answer));
+        await socialApplyRemoteIce();
         $("social-call-status").textContent = "Connecting…";
+      }
+      // ICE restart handshake.
+      if (call.incoming && c.restart_offer &&
+          c.restart_seq > socialState.restartAnsweredSeq &&
+          socialState.pc) {
+        socialState.restartAnsweredSeq = c.restart_seq;
+        await socialState.pc.setRemoteDescription(
+          JSON.parse(c.restart_offer));
+        const answer = await socialState.pc.createAnswer();
+        await socialState.pc.setLocalDescription(answer);
+        await api("/api/social/calls/" + call.id + "/restart-answer",
+          { method: "POST", body: { answer: JSON.stringify(answer) } });
+        await socialApplyRemoteIce();
+      }
+      if (!call.incoming && c.restart_answer &&
+          c.restart_seq === socialState.restartSeqSeen &&
+          socialState.pc &&
+          socialState.pc.signalingState === "have-local-offer") {
+        await socialState.pc.setRemoteDescription(
+          JSON.parse(c.restart_answer));
+        await socialApplyRemoteIce();
       }
       if (["declined", "ended", "missed", "cancelled"].includes(c.status)) {
         $("social-call-status").textContent =
-          c.status === "declined" ? "Declined" : "Call ended";
+          c.status === "declined" ? "Declined"
+          : c.status === "missed" ? "No answer" : "Call ended";
         setTimeout(() => endSocialCall(false), 900);
         return;
       }
@@ -7366,12 +8119,15 @@ function socialPollCall() {
       for (const item of ice.candidates) {
         socialState.iceAfter = Math.max(socialState.iceAfter, item.id);
         if (socialState.pc) {
-          try { await socialState.pc.addIceCandidate(JSON.parse(item.candidate)); }
-          catch (e) { /* stale candidate */ }
+          const candidate = JSON.parse(item.candidate);
+          if (socialState.pc.remoteDescription) {
+            try { await socialState.pc.addIceCandidate(candidate); }
+            catch (e) { /* stale candidate */ }
+          } else socialState.remoteIceQueue.push(candidate);
         }
       }
     } catch (e) { /* retry next tick */ }
-  }, 1500);
+  }, 1200);
 }
 async function startSocialCall(kind) {
   if (!socialState.peer) return;
@@ -7379,7 +8135,7 @@ async function startSocialCall(kind) {
   try {
     socialCallUi("@" + peer.username, "Calling…", false);
     const stream = await socialGetMedia(kind);
-    const pc = await socialMakePeer(null);
+    const pc = await socialMakePeer();
     stream.getTracks().forEach((t) => pc.addTrack(t, stream));
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
@@ -7387,13 +8143,24 @@ async function startSocialCall(kind) {
       body: { to_username: peer.username, kind,
               offer: JSON.stringify(offer) } });
     socialState.call = { id: out.id, kind, peer: peer.username };
-    (socialState.iceQueue || []).forEach((send) => send());
+    socialState.iceQueue.forEach((send) => send());
     socialState.iceQueue = [];
+    socialState.restartSeqSeen = 0; socialState.restartAnsweredSeq = 0;
+    clearTimeout(socialState.ringTimer);
+    socialState.ringTimer = setTimeout(() => {
+      if (socialState.call && socialState.pc &&
+          socialState.pc.connectionState !== "connected") {
+        $("social-call-status").textContent = "No answer";
+        setTimeout(() => endSocialCall(true), 900);
+      }
+    }, 60000);
     socialPollCall();
   } catch (e) {
-    $("social-call-status").textContent =
-      "Camera or microphone was not allowed, or the call could not start.";
-    setTimeout(() => endSocialCall(true), 1600);
+    $("social-call-status").textContent = e.message &&
+      e.message.includes("can't be made")
+      ? e.message
+      : "Camera or microphone was not allowed, or the call could not start.";
+    setTimeout(() => endSocialCall(true), 1800);
   }
 }
 async function acceptSocialCall() {
@@ -7402,13 +8169,15 @@ async function acceptSocialCall() {
   try {
     socialCallUi("@" + call.peer, "Connecting…", false);
     const stream = await socialGetMedia(call.kind);
-    const pc = await socialMakePeer(call.id);
+    const pc = await socialMakePeer();
     stream.getTracks().forEach((t) => pc.addTrack(t, stream));
     await pc.setRemoteDescription(JSON.parse(call.offer));
+    await socialApplyRemoteIce();
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
     await api("/api/social/calls/" + call.id + "/answer", { method: "POST",
       body: { answer: JSON.stringify(answer) } });
+    socialState.restartSeqSeen = 0; socialState.restartAnsweredSeq = 0;
     socialPollCall();
   } catch (e) {
     $("social-call-status").textContent =
@@ -7419,13 +8188,14 @@ async function acceptSocialCall() {
 function endSocialCall(notify) {
   const call = socialState.call;
   clearInterval(socialState.callTimer); socialState.callTimer = null;
+  clearTimeout(socialState.ringTimer);
   if (notify && call) {
-    const path = call.incoming && !socialState.pc
-      ? "/decline" : "/end";
+    const path = call.incoming && !socialState.pc ? "/decline" : "/end";
     api("/api/social/calls/" + call.id + path, { method: "POST" }).catch(() => {});
   }
   if (socialState.pc) { try { socialState.pc.close(); } catch (e) {} }
   socialState.pc = null; socialState.call = null; socialState.iceQueue = [];
+  socialState.remoteIceQueue = [];
   if (socialState.localStream)
     socialState.localStream.getTracks().forEach((t) => t.stop());
   socialState.localStream = null;
@@ -7444,9 +8214,14 @@ function startIncomingCallPolling() {
           peer: out.call.peer, offer: out.call.offer, incoming: true };
         socialCallUi("@" + out.call.peer,
           "Incoming " + out.call.kind + " call", true);
+        clearTimeout(socialState.ringTimer);
+        socialState.ringTimer = setTimeout(() => {
+          if (socialState.call && socialState.call.incoming &&
+              !socialState.pc) endSocialCall(false);
+        }, 60000);
       }
     } catch (e) { /* signed out or offline */ }
-  }, 4000);
+  }, 3000);
 }
 $("social-call-audio").addEventListener("click", () => startSocialCall("audio"));
 $("social-call-video").addEventListener("click", () => startSocialCall("video"));
@@ -7465,4 +8240,17 @@ $("social-call-camera").addEventListener("click", (e) => {
   track.enabled = !track.enabled;
   e.currentTarget.textContent = track.enabled ? "Camera off" : "Camera on";
   e.currentTarget.setAttribute("aria-pressed", track.enabled ? "false" : "true");
+});
+$("social-call-speaker").addEventListener("click", async (e) => {
+  const remote = $("social-remote-video");
+  const on = e.currentTarget.getAttribute("aria-pressed") !== "true";
+  e.currentTarget.setAttribute("aria-pressed", on ? "true" : "false");
+  e.currentTarget.textContent = on ? "Earpiece" : "Speaker";
+  // Route choice is the phone's on iOS; where the browser allows
+  // picking an output device, use the default loud output.
+  if (remote.setSinkId) {
+    try { await remote.setSinkId(on ? "" : ""); } catch (err) { /* keep */ }
+  }
+  remote.muted = false;
+  remote.volume = 1;
 });

@@ -440,6 +440,7 @@ _SAMPLE_BODY_LIMIT = 6 * 1024 * 1024
 _TRANSCRIBE_BODY_LIMIT = 9 * 1024 * 1024  # mic question + multipart overhead
 _VIDEO_BODY_LIMIT = 42 * 1024 * 1024  # 30s recording + multipart overhead
 _UPLOAD_BODY_LIMIT = 26 * 1024 * 1024  # Maya file/photo + multipart overhead (v116)
+_SOCIAL_ATTACH_LIMIT = 17 * 1024 * 1024  # encrypted message attachment + framing
 
 
 # The one security-header list every response carries. It lives
@@ -526,6 +527,8 @@ class _RequestSizeLimitMiddleware:
             limit = _TRANSCRIBE_BODY_LIMIT
         elif scope["method"] == "POST" and scope["path"] == "/api/demo/upload":
             limit = _UPLOAD_BODY_LIMIT
+        elif scope["method"] == "POST" and scope["path"] == "/api/social/attachments":
+            limit = _SOCIAL_ATTACH_LIMIT
         else:
             limit = _JSON_BODY_LIMIT
         # Header names are case-insensitive by spec, and not
@@ -2567,6 +2570,36 @@ def delete_account(
             conn.execute(
                 "DELETE FROM social_calls WHERE from_id = ? OR to_id = ?",
                 (uid, uid))
+            for _tbl, _cond in (
+                ("social_message_hidden", "user_id = ? OR message_id IN (SELECT id FROM social_messages WHERE from_id = ? OR to_id = ?)"),
+                ("social_message_pins", "pinned_by = ? OR message_id IN (SELECT id FROM social_messages WHERE from_id = ? OR to_id = ?)"),
+                ("social_message_stars", "user_id = ? OR message_id IN (SELECT id FROM social_messages WHERE from_id = ? OR to_id = ?)"),
+                ("social_reactions", "user_id = ? OR message_id IN (SELECT id FROM social_messages WHERE from_id = ? OR to_id = ?)"),
+            ):
+                conn.execute(f"DELETE FROM {_tbl} WHERE {_cond}", (uid, uid, uid))
+            conn.execute(
+                "DELETE FROM social_chat_state WHERE user_id = ? OR peer_id = ?",
+                (uid, uid))
+            for _att in conn.execute(
+                    "SELECT storage_name FROM social_attachments "
+                    "WHERE from_id = ? OR to_id = ?", (uid, uid)).fetchall():
+                try:
+                    (db.data_dir() / "social_attachments"
+                     / _att["storage_name"]).unlink()
+                except OSError:
+                    pass
+            conn.execute(
+                "DELETE FROM social_attachments WHERE from_id = ? OR to_id = ?",
+                (uid, uid))
+            conn.execute("DELETE FROM push_subscriptions WHERE user_id = ?", (uid,))
+            conn.execute(
+                "DELETE FROM social_group_messages WHERE from_id = ? OR to_id = ?",
+                (uid, uid))
+            conn.execute(
+                "DELETE FROM social_group_members WHERE user_id = ?", (uid,))
+            conn.execute(
+                "DELETE FROM social_groups WHERE created_by = ? AND id NOT IN "
+                "(SELECT group_id FROM social_group_members)", (uid,))
             conn.execute(
                 "DELETE FROM social_messages WHERE from_id = ? OR to_id = ?",
                 (uid, uid))
@@ -3356,7 +3389,7 @@ def ensure_face_bank(video, folder, windows=None, force=False) -> bool:
     return True
 
 
-SHELL_VERSION = 123
+SHELL_VERSION = 124
 
 
 @app.get("/api/build")
