@@ -236,6 +236,7 @@
       <button class="btn action" data-go="settings">Settings<span>Vault &amp; privacy</span></button>
     </div>
     <button id="home-maya-chat" class="maya-chat-icon home" aria-label="Chat with Maya by message" title="Chat with Maya">💬<span>Chat with Maya</span></button>
+    <button id="home-messages" class="btn action wide-action" data-go="social">Messages<span>Encrypted chats &amp; calls with your people</span></button>
     <button id="home-plan" class="btn action wide-action">Plans<span id="home-plan-line">10 minutes free · Plus from $5/month billed annually</span></button>
     <div class="card" id="home-recent-card">
       <h2>Recent moments</h2>
@@ -871,6 +872,62 @@
   </section>
 
   <!-- Privacy -->
+
+  <!-- Messages: people-to-people, end-to-end encrypted -->
+  <section id="view-social" class="view hidden">
+    <div class="social-head">
+      <h1>Messages</h1>
+      <p class="lede">Private chats and calls with your people. Messages are encrypted on your device — TwinVisit cannot read them.</p>
+      <p id="social-me" class="fine"></p>
+    </div>
+    <div id="social-username-card" class="card hidden">
+      <h2>Choose your username</h2>
+      <p class="fine">People find you by this name. Your encryption key is made on this device and never leaves it.</p>
+      <label>Username <input id="social-username" type="text" autocomplete="off" autocapitalize="none" placeholder="e.g. teneti"></label>
+      <button id="social-username-save" class="btn primary wide big">Save username</button>
+      <p id="social-username-error" class="error" role="alert"></p>
+    </div>
+    <div class="social-layout">
+      <aside class="social-list card">
+        <label class="social-search">Find people <input id="social-search" type="search" autocomplete="off" autocapitalize="none" placeholder="Search username"></label>
+        <ul id="social-results" class="list"></ul>
+        <h2 class="social-list-title">Chats</h2>
+        <ul id="social-conversations" class="list"></ul>
+        <p id="social-empty" class="fine">No chats yet. Search a username above to start one.</p>
+      </aside>
+      <main id="social-thread" class="social-thread card hidden">
+        <div class="social-thread-head">
+          <button id="social-back" class="btn small ghost">‹ Chats</button>
+          <div class="social-peer"><strong id="social-peer-name"></strong><span id="social-peer-sub" class="fine"></span></div>
+          <button id="social-call-audio" class="btn small" aria-label="Voice call">📞</button>
+          <button id="social-call-video" class="btn small" aria-label="Video call">🎥</button>
+        </div>
+        <div id="social-messages" class="social-messages" aria-live="polite"></div>
+        <div class="social-composer">
+          <textarea id="social-input" rows="1" placeholder="Message" aria-label="Message"></textarea>
+          <button id="social-send" class="btn primary">Send</button>
+        </div>
+        <p id="social-error" class="error" role="alert"></p>
+      </main>
+    </div>
+  </section>
+
+  <!-- Incoming / active people call -->
+  <div id="social-call-overlay" class="social-call-overlay hidden" role="dialog" aria-label="Call">
+    <video id="social-remote-video" autoplay playsinline></video>
+    <video id="social-local-video" autoplay playsinline muted></video>
+    <div class="social-call-info">
+      <div id="social-call-name">Call</div>
+      <div id="social-call-status">Calling…</div>
+    </div>
+    <div class="social-call-controls">
+      <button id="social-call-accept" class="btn primary hidden">Accept</button>
+      <button id="social-call-mute" class="btn hidden" aria-pressed="false">Mute</button>
+      <button id="social-call-camera" class="btn hidden" aria-pressed="false">Camera off</button>
+      <button id="social-call-end" class="btn danger">End</button>
+    </div>
+  </div>
+
   <section id="view-privacy" class="view hidden">
     <h1>Privacy notice</h1>
     <div class="card">
@@ -935,6 +992,7 @@
   <button data-go="mirror"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 21v-3"/></svg>Mirror</button>
   <button data-go="talk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12Z"/><path d="M8.5 11h.01M12 11h.01M15.5 11h.01"/></svg>Talk</button>
   <button data-go="live"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="13" height="12" rx="3"/><path d="m16 10.5 5-3v9l-5-3"/></svg>Live</button>
+  <button data-go="social"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"/></svg>Messages</button>
   <button data-go="connections"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c.8-3.2 3-5 6-5s5.2 1.8 6 5"/><circle cx="17" cy="9" r="2.8"/><path d="M16.5 15.2c2.4.3 4 1.9 4.6 4.8"/></svg>Family</button>
 </nav>
 

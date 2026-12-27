@@ -17,7 +17,7 @@ def test_prompt_and_clean():
     assert "never say no internet" in b
     assert "never mention dates, sources, categories" in b
     assert brain.clean_news_text("According to BBC, India won.")=="India won."
-    assert "SHELL_VERSION = 122" in (ROOT/"app/main.py").read_text()
+    assert "SHELL_VERSION = 123" in (ROOT/"app/main.py").read_text()
 def test_factual_answer_uses_search(monkeypatch):
     monkeypatch.setattr(brain,"live_context",lambda q:["[26 Dec 2026 · Web] Ted Sarandos is co-CEO of Netflix."])
     monkeypatch.setattr(brain,"_gemini_key",lambda:"x")
@@ -46,4 +46,4 @@ def test_persona_tokens_v94():
     assert "natural, direct and lightly witty" in b
     assert "no corporate talk" in b and "never joke about serious news" in b
     assert '"maxOutputTokens": max_tokens' in b and "2000 if demo" in b
-    assert "SHELL_VERSION = 122" in (ROOT/"app/main.py").read_text()
+    assert "SHELL_VERSION = 123" in (ROOT/"app/main.py").read_text()

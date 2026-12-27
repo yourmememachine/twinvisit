@@ -2,8 +2,8 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent.parent
 JS=(ROOT/"static/app.js").read_text()
 def test_shell_v104():
-    assert "SHELL_VERSION = 122" in JS
-    assert "SHELL_VERSION = 122" in (ROOT/"app/main.py").read_text()
+    assert "SHELL_VERSION = 123" in JS
+    assert "SHELL_VERSION = 123" in (ROOT/"app/main.py").read_text()
 def test_unlock_expiry_refresh():
     assert "audioUnlockedAt" in JS and "60000" in JS
     assert "audioUnlocked = false" in JS

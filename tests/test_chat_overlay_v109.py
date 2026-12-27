@@ -7,8 +7,8 @@ HTML = (ROOT / "static/index.html").read_text()
 SW = (ROOT / "static/sw.js").read_text()
 
 def test_shell_112():
-    assert "SHELL_VERSION = 122" in MAIN and "SHELL_VERSION = 122" in JS
-    assert "twinvisit-shell-v122" in SW
+    assert "SHELL_VERSION = 123" in MAIN and "SHELL_VERSION = 123" in JS
+    assert "twinvisit-shell-v123" in SW
     assert "/app.js?v=109" in HTML and "/style.css?v=109" in HTML
 
 def test_overlay_above_face_and_keyboard():

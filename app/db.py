@@ -335,6 +335,45 @@ CREATE TABLE IF NOT EXISTS billing_events (
     type TEXT NOT NULL DEFAULT '',
     processed_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+-- People-to-people messages: end-to-end encrypted on the devices
+-- (ECDH P-256 + AES-GCM, app/routes_social.py). The server stores
+-- ciphertext and nonce only — there is no plaintext to leak.
+CREATE TABLE IF NOT EXISTS social_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    from_id INTEGER NOT NULL REFERENCES users(id),
+    to_id INTEGER NOT NULL REFERENCES users(id),
+    ciphertext TEXT NOT NULL,
+    nonce TEXT NOT NULL,
+    read_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_social_messages_pair
+    ON social_messages(from_id, to_id, id);
+CREATE INDEX IF NOT EXISTS idx_social_messages_to
+    ON social_messages(to_id, id);
+-- WebRTC call signaling mailbox (offer/answer by polling); the
+-- media itself is peer-to-peer and never touches the server.
+CREATE TABLE IF NOT EXISTS social_calls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    from_id INTEGER NOT NULL REFERENCES users(id),
+    to_id INTEGER NOT NULL REFERENCES users(id),
+    kind TEXT NOT NULL DEFAULT 'video',
+    status TEXT NOT NULL DEFAULT 'ringing',
+    offer TEXT,
+    answer TEXT,
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_social_calls_to
+    ON social_calls(to_id, status, id);
+CREATE TABLE IF NOT EXISTS social_call_ice (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    call_id INTEGER NOT NULL REFERENCES social_calls(id),
+    from_id INTEGER NOT NULL REFERENCES users(id),
+    candidate TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_social_call_ice_call
+    ON social_call_ice(call_id, id);
 """
 
 # Columns added after the first release; applied to older databases.
@@ -362,6 +401,11 @@ _MIGRATIONS = {
         "extra_talk_seconds": "INTEGER NOT NULL DEFAULT 0",
         "stripe_event_at": "INTEGER NOT NULL DEFAULT 0",
         "stripe_ended_subscription_id": "TEXT",
+        # Messaging identity: unique username (unique index in
+        # init_db) and the device's ECDH public key. The private
+        # key never leaves the device.
+        "username": "TEXT",
+        "public_key": "TEXT",
     },
     "sessions": {"expires_at": "TEXT"},
     # Talk lines gained a language (BCP-47 code from
@@ -477,6 +521,10 @@ def init_db() -> None:
         conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_connections_pair_canonical "
             "ON connections(pair_low, pair_high)"
+        )
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username "
+            "ON users(username) WHERE username IS NOT NULL"
         )
         conn.commit()
     finally:
