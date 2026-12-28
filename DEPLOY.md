@@ -209,7 +209,18 @@ is involved either way:
   it. The supervisor/watchdog therefore checks the process
   actually listening on the live port and the `mail` field of
   `/health`; anything other than the real delivery mode on that
-  port is restarted with the live environment.
+  port is restarted with the live environment. Two traps, both hit
+  2026-12-28: (1) `ss -tlnp` under systemd cannot see the PID of a
+  non-dumpable server started outside systemd (agent shell), so a
+  PID-based "is it running" check reads a live log-mode server as dead
+  and spawns API duplicates that cannot bind — the supervisor therefore
+  treats "listening on :8000" as alive and finds the PID by exact
+  `/proc/<pid>/cmdline` argv match; (2) a health check of only
+  `ok:true` passes in log mode — every watcher/revival check must
+  require `"mail":"api"` (or the configured real mode) too. Canonical
+  scripts: `deploy/supervisor.sh`, `deploy/revive-now.sh`,
+  `deploy/twinvisit-supervisor.{service,timer}` (live copies under
+  `hidden_files/`).
 - **Unconfigured (the default when neither is set).** There is no
   silent fallback: the server logs an error at startup, and any
   request that needs to send a code fails loudly until one of the

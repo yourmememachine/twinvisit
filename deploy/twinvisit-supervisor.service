@@ -1,0 +1,13 @@
+[Unit]
+Description=TwinVisit supervisor (uvicorn + edge-forwarder + cloudflared)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+KillMode=process
+TimeoutStartSec=150
+ExecStart=/home/hatch/workspace/clonemelive/hidden_files/supervisor.sh
+
+[Install]
+WantedBy=multi-user.target

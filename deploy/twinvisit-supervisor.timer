@@ -1,0 +1,11 @@
+[Unit]
+Description=Run TwinVisit supervisor every 60 seconds
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=60s
+AccuracySec=5s
+Unit=twinvisit-supervisor.service
+
+[Install]
+WantedBy=timers.target
