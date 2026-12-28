@@ -1987,3 +1987,4 @@ body.demo-fullscreen #view-demo .call-btn,body.clone-fullscreen #view-chat .call
 body.demo-fullscreen #view-demo .call-btn.end,body.clone-fullscreen #view-chat .call-btn.end{background:#E5484D;color:#fff}
 .social-avatar{background:#0E7C86;color:#fff}
 .brand{color:#fff}.brand-visit{color:#1FB6B2}
+.brand{gap:8px}.brand-visit{margin-left:-8px}
