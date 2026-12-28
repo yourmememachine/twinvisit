@@ -1941,3 +1941,33 @@ body.demo-fullscreen.maya-call-mode #demo-hint { display:none !important; }
   .social-thread-head .btn { flex:0 0 auto; padding:8px 10px; }
   .social-peer { min-width:0; overflow:hidden; }
 }
+
+/* ---- v125 natural UI: WhatsApp-familiar spacing, TwinVisit teal/gold kept ---- */
+:root{--radius:14px;--shadow-card:0 2px 10px rgba(0,0,0,.18);--shadow-float:0 6px 24px rgba(0,0,0,.28);--shadow-gold:0 2px 8px rgba(0,0,0,.25)}
+body{line-height:1.55}
+.card{border-radius:16px;padding:24px;box-shadow:var(--shadow-card)}
+.btn{border-radius:12px;box-shadow:none}
+.btn.primary{box-shadow:0 2px 8px rgba(0,0,0,.25)}
+input,select,textarea{border-radius:12px;background:#1B3D3E}
+#auth-card{max-width:420px;margin:28px auto;padding:32px 28px;border-radius:16px;box-shadow:var(--shadow-float)}
+#auth-card h1,#auth-card h2{font-size:26px;line-height:1.25}
+.call-controls{background:rgba(13,37,38,.92);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-radius:16px;padding:12px}
+.call-btn{border-radius:14px;box-shadow:none}
+.social-layout{gap:0;background:#102E2F;border:1px solid var(--divider);border-radius:16px;overflow:hidden;box-shadow:var(--shadow-card)}
+.social-list{background:#143334;border-right:1px solid var(--divider);padding:8px 10px}
+.social-thread{background:#0D2526;padding:12px 14px}
+.social-conv{min-height:72px;padding:10px 12px;border-radius:12px;border-bottom:1px solid rgba(255,255,255,.05)}
+.social-conv:hover,.social-conv.active{background:#1E4445}
+.social-avatar{width:49px;height:49px;flex-basis:49px;font-size:19px}
+.social-thread-head{min-height:59px;padding:6px 2px 10px}
+.social-messages{gap:3px;padding:18px 4%}
+.social-msg{max-width:72%;padding:7px 10px 6px;border-radius:8px;font-size:15px;line-height:1.45;box-shadow:0 1px 2px rgba(0,0,0,.25)}
+.social-msg.me{background:#245657;color:var(--ivory);border-bottom-right-radius:2px}
+.social-msg.me .social-msg-meta.read{color:#7FD4E8}
+.social-msg.them{background:#1B3D3E;border:none;border-bottom-left-radius:2px}
+.social-composer{background:#143334;border-radius:14px;padding:6px 8px;gap:6px}
+.social-composer textarea{border:none;background:#245657;border-radius:12px;min-height:44px;padding:11px 14px}
+.social-composer .btn{border-radius:12px;min-height:44px}
+.social-search input{border:none;background:#245657;border-radius:10px;min-height:44px;padding:10px 14px}
+.chat-list li{border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+@media(max-width:760px){.social-layout{border:none;border-radius:0;box-shadow:none}.social-list{border-right:none}.social-msg{max-width:82%}.card{padding:20px}#auth-card{padding:26px 20px}}
