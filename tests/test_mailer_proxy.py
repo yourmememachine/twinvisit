@@ -51,7 +51,8 @@ def test_connect_rejects_non_200(monkeypatch):
     assert fake.closed
 
 
-def test_no_proxy_env(monkeypatch):
+def test_no_proxy_env(monkeypatch, tmp_path):
+    monkeypatch.setenv("TWINVISIT_PROXY_ENV", str(tmp_path / "missing.env"))
     monkeypatch.delenv("https_proxy", raising=False)
     monkeypatch.delenv("HTTPS_PROXY", raising=False)
     assert mailer._proxy_url() == ""

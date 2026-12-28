@@ -118,9 +118,64 @@ def _notice_message(to_email: str, subject: str, body: str) -> EmailMessage:
     return msg
 
 
+def _fresh_proxy_url() -> str:
+    """Proxy URL read fresh on every send.
+
+    The long-lived server process inherits a per-session egress
+    proxy token that expires; the watcher refreshes
+    hidden_files/proxy.env every few minutes, so that file wins
+    over the process env. Never logged.
+    """
+    override = os.environ.get("TWINVISIT_PROXY_ENV", "").strip()
+    path = Path(override) if override else (
+        Path(__file__).resolve().parent.parent
+        / "hidden_files" / "proxy.env")
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            key, sep, value = line.partition("=")
+            if sep and key.strip() in ("https_proxy", "HTTPS_PROXY") \
+                    and value.strip():
+                return value.strip()
+    except Exception:
+        pass
+    return ""
+
+
 def _proxy_url() -> str:
-    return (os.environ.get("https_proxy")
+    return (_fresh_proxy_url()
+            or os.environ.get("https_proxy")
             or os.environ.get("HTTPS_PROXY") or "").strip()
+
+
+def _api_proxy_candidates() -> list:
+    """(proxy_url, cafile) routes for the Brevo HTTPS API, best
+    first: the stable egress proxy (no expiring token), then the
+    freshly refreshed proxy.env token, then direct."""
+    out = []
+    ca = Path("/run/hatch/egress-tls/ca-bundle.pem")
+    if ca.exists():
+        out.append(("http://hatch-egress-proxy:3128", str(ca)))
+    fresh = _proxy_url()
+    if fresh:
+        out.append((fresh, None))
+    out.append((None, None))
+    return out
+
+
+def _api_open(request, timeout: float = 10):
+    last = None
+    for proxy_url, cafile in _api_proxy_candidates():
+        handlers = [urllib.request.ProxyHandler(
+            {"https": proxy_url, "http": proxy_url} if proxy_url else {})]
+        if cafile:
+            handlers.append(urllib.request.HTTPSHandler(
+                context=ssl.create_default_context(cafile=cafile)))
+        try:
+            return urllib.request.build_opener(*handlers).open(
+                request, timeout=timeout)
+        except Exception as exc:  # try the next route
+            last = exc
+    raise last
 
 
 def _connect_via_proxy(proxy_url: str, host: str, port: int,
@@ -238,9 +293,17 @@ def _send_api_message(msg: EmailMessage) -> None:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=10) as response:
+        with _api_open(request, timeout=10) as response:
             if not 200 <= response.status < 300:
                 raise MailDeliveryError("Email could not be sent")
+            try:
+                accepted = json.loads(
+                    response.read(65536).decode("utf-8", "replace"))
+                message_id = accepted.get("messageId", "")
+            except Exception:
+                message_id = ""
+            _log.info("Email to %s accepted by provider (messageId=%s)",
+                      msg["To"], message_id or "unknown")
     except MailDeliveryError:
         _log.error("Email delivery to %s failed: non-2xx API response",
                    msg["To"])

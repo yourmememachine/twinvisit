@@ -16,6 +16,9 @@ class _Response:
     def __init__(self, status=201):
         self.status = status
 
+    def read(self, _n=-1):
+        return b'{"messageId": "test-message-id"}'
+
     def __enter__(self):
         return self
 
@@ -39,7 +42,7 @@ def _capture(monkeypatch, status=201):
         seen["timeout"] = timeout
         return _Response(status)
 
-    monkeypatch.setattr(mailer.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(mailer, "_api_open", fake_urlopen)
     return seen
 
 
@@ -105,7 +108,7 @@ def test_api_http_error_raises_and_logs_type_only(api_env, monkeypatch, caplog):
         raise urllib.error.HTTPError(
             request.full_url, 401, "unauthorized", {}, None)
 
-    monkeypatch.setattr(mailer.urllib.request, "urlopen", boom)
+    monkeypatch.setattr(mailer, "_api_open", boom)
     with caplog.at_level("ERROR", logger="twinvisit"):
         with pytest.raises(mailer.MailDeliveryError):
             mailer.send_code("user@example.com", "12345", "login")
@@ -124,5 +127,22 @@ def test_notice_failure_is_best_effort(api_env, monkeypatch):
     def boom(request, timeout=None):
         raise urllib.error.URLError("blocked")
 
-    monkeypatch.setattr(mailer.urllib.request, "urlopen", boom)
+    monkeypatch.setattr(mailer, "_api_open", boom)
     assert mailer.send_notice("user@example.com", "S", "B") is False
+
+
+def test_fresh_proxy_env_wins_over_stale_process_env(monkeypatch, tmp_path):
+    proxy_file = tmp_path / "proxy.env"
+    proxy_file.write_text("https_proxy=http://fresh.invalid:3128\n")
+    monkeypatch.setenv("TWINVISIT_PROXY_ENV", str(proxy_file))
+    monkeypatch.setenv("https_proxy", "http://stale.invalid:3128")
+    assert mailer._proxy_url() == "http://fresh.invalid:3128"
+
+
+def test_api_candidates_prefer_stable_egress(monkeypatch, tmp_path):
+    proxy_file = tmp_path / "proxy.env"
+    proxy_file.write_text("https_proxy=http://fresh.invalid:3128\n")
+    monkeypatch.setenv("TWINVISIT_PROXY_ENV", str(proxy_file))
+    candidates = mailer._api_proxy_candidates()
+    assert candidates[-1] == (None, None)
+    assert ("http://fresh.invalid:3128", None) in candidates

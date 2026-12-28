@@ -7075,7 +7075,7 @@ def health():
         )
     voice_status = voice.ensure_worker_async()
     return {"ok": True, "app": "TwinVisit", "db": "ok",
-            "voice": voice_status}
+            "mail": mailer.mode(), "voice": voice_status}
 
 
 app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
