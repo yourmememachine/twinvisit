@@ -89,10 +89,10 @@ def _setup(client, token, username, pub):
     assert r.status_code == 200, r.text
 
 
-def test_shell_125_and_ui():
-    assert "SHELL_VERSION = 125" in (ROOT / "app/main.py").read_text()
-    assert "SHELL_VERSION = 125" in JS
-    assert "twinvisit-shell-v125" in (ROOT / "static/sw.js").read_text()
+def test_shell_126_and_ui():
+    assert "SHELL_VERSION = 126" in (ROOT / "app/main.py").read_text()
+    assert "SHELL_VERSION = 126" in JS
+    assert "twinvisit-shell-v126" in (ROOT / "static/sw.js").read_text()
     for i in ("view-social", "home-messages", "social-search",
               "social-conversations", "social-messages", "social-input",
               "social-call-overlay", "social-call-accept",
@@ -103,6 +103,7 @@ def test_shell_125_and_ui():
     assert "ECDH" in JS and "AES-GCM" in JS and "HKDF" in JS
     assert "indexedDB" in JS and "stun:stun.l.google.com" in JS
     assert "social-msg" in CSS
+    assert "/logo.webp" in HTML and "icon-192.png" in HTML  # v126 infinity-heart logo
 
 
 def test_e2ee_exchange_and_no_plaintext_on_server(client):
