@@ -103,7 +103,7 @@ def test_shell_126_and_ui():
     assert "ECDH" in JS and "AES-GCM" in JS and "HKDF" in JS
     assert "indexedDB" in JS and "stun:stun.l.google.com" in JS
     assert "social-msg" in CSS
-    assert "/logo.webp" in HTML and "icon-192.png" in HTML  # v126 infinity-heart logo
+    assert "/logo-mark.webp" in HTML and "icon-192.png" in HTML  # v126 infinity-heart logo
 
 
 def test_e2ee_exchange_and_no_plaintext_on_server(client):
