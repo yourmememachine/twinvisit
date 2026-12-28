@@ -203,7 +203,13 @@ is involved either way:
   copy with the variable set, e.g.
   `TWINVISIT_MAIL_MODE=log .venv/bin/uvicorn app.main:app --workers 1 --no-proxy-headers`.
   Log mode is not a delivery channel and must not be the live
-  configuration.
+  configuration. A log-mode test copy must never bind the live
+  port (8000): on 2026-12-28 one did, and account codes silently
+  went to a log instead of email until the supervisor corrected
+  it. The supervisor/watchdog therefore checks the process
+  actually listening on the live port and the `mail` field of
+  `/health`; anything other than the real delivery mode on that
+  port is restarted with the live environment.
 - **Unconfigured (the default when neither is set).** There is no
   silent fallback: the server logs an error at startup, and any
   request that needs to send a code fails loudly until one of the

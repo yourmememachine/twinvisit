@@ -1973,7 +1973,7 @@ input,select,textarea{border-radius:12px;background:#1B3D3E}
 @media(max-width:760px){.social-layout{border:none;border-radius:0;box-shadow:none}.social-list{border-right:none}.social-msg{max-width:82%}.card{padding:20px}#auth-card{padding:26px 20px}}
 
 /* ---- v126 new infinity-heart logo + reference UI (home/call/nav), teal/gold kept ---- */
-.brand-logo{width:auto;height:42px;object-fit:contain;object-position:center;border-radius:10px}
+.brand-logo{width:auto;height:30px;object-fit:contain;object-position:center;border-radius:10px}
 .topbar{background:rgba(10,14,23,.92);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
 #view-home .card,#view-home .btn.action{background:#141E2A;border:1px solid rgba(255,255,255,.07);border-radius:18px;box-shadow:0 4px 18px rgba(0,0,0,.28);text-align:left}
 #view-home .btn.action span{color:#93A5B8}
@@ -1986,3 +1986,4 @@ body.demo-fullscreen #view-demo .call-controls,body.clone-fullscreen #view-chat 
 body.demo-fullscreen #view-demo .call-btn,body.clone-fullscreen #view-chat .call-btn{border-radius:50%;background:rgba(40,48,58,.85);color:#fff;border:none}
 body.demo-fullscreen #view-demo .call-btn.end,body.clone-fullscreen #view-chat .call-btn.end{background:#E5484D;color:#fff}
 .social-avatar{background:#0E7C86;color:#fff}
+.brand{color:#fff}.brand-visit{color:#1FB6B2}

@@ -11,6 +11,7 @@ const SHELL_FILES = [
   "/app.js?v=109",
   "/test-tone.m4a",
   "/logo.webp",
+  "/logo-mark.webp",
   "/avatar/maya.webp",
   "/avatar/maya-blink.webp",
   "/avatar/maya-talk.webp",
