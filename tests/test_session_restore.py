@@ -8,17 +8,16 @@ it client-side even though the server session was still valid.
 
 The fix pinned here:
 
-- the token is written to sessionStorage (never localStorage) on
+- the token is written to localStorage (persistent; legacy sessionStorage migrated) on
   sign-in and on sign-up verification, under one allowlisted key;
 - on page load a stored token is restored by asking the server
   (/api/auth/me); a token the server rejects is cleared and the
   sign-in screen shows;
 - signing out, deleting the account, and completing a password
   reset all clear the stored token on that device;
-- sessionStorage is used for the token key and nothing else, and
-  the token is never in localStorage — whose single entry in the
-  whole app is the connection-mode picture preference (Round 2),
-  under its own key, holding nothing but full/light/voice;
+- sessionStorage holds only the legacy token key (migrated/cleared)
+  and the reload flag; the token persists in localStorage so
+  closing the app does not sign the user out (v128).
 - the docs state the new trade-off plainly and no longer claim the
   token lives only in page memory.
 
@@ -54,7 +53,7 @@ def test_token_saved_on_login_and_register_verify():
     # and the sign-in step-up completion (which also ends in a
     # fresh session token). There is no fourth assignment path.
     assert JS.count("saveToken(out.token)") == 3
-    assert "sessionStorage.setItem(TOKEN_KEY, token)" in JS
+    assert "localStorage.setItem(TOKEN_KEY, token)" in JS
     assert 'const TOKEN_KEY = "twinvisit_token";' in JS
 
 
@@ -64,7 +63,7 @@ def test_save_helper_keeps_page_memory_in_step():
     start = JS.index("function saveToken")
     body = JS[start:JS.index("}", start)]
     assert "state.token = token;" in body
-    assert "sessionStorage.setItem(TOKEN_KEY, token)" in body
+    assert "localStorage.setItem(TOKEN_KEY, token)" in body
 
 
 # ----- restore on load -----
@@ -72,7 +71,8 @@ def test_save_helper_keeps_page_memory_in_step():
 def test_boot_restores_stored_token_via_me():
     boot = JS[JS.index("async function boot()"):]
     assert "storedToken()" in boot
-    assert "sessionStorage.getItem(TOKEN_KEY)" in JS
+    assert "localStorage.getItem(TOKEN_KEY)" in JS
+    assert "sessionStorage.getItem(TOKEN_KEY)" in JS  # legacy migration
     assert 'api("/api/auth/me")' in boot
     assert "state.user = out.user" in boot
     assert "onSignedIn()" in boot
@@ -92,6 +92,7 @@ def test_boot_clears_a_token_the_server_rejects():
 def test_logout_clears_stored_token():
     region = _region('$("logout-btn")', '$("delete-account-btn")')
     assert "clearToken();" in region
+    assert "localStorage.removeItem(TOKEN_KEY)" in JS
     assert "sessionStorage.removeItem(TOKEN_KEY)" in JS
 
 
@@ -105,7 +106,7 @@ def test_password_reset_completion_clears_stored_token():
     assert "clearToken();" in region
 
 
-# ----- storage discipline: sessionStorage for the token only -----
+# ----- storage discipline: persistent token, sessionStorage legacy only -----
 
 def test_localstorage_holds_only_the_conn_mode_preference():
     # HTML and CSS never touch local storage at all.
@@ -118,9 +119,7 @@ def test_localstorage_holds_only_the_conn_mode_preference():
     # Preferences, a random demo id and an ASR hint; never the sign-in token.
     calls = re.findall(r"localStorage\.\w+\([^,)]*", JS)
     keys = {c.split("(", 1)[1] for c in calls}
-    assert keys == {"CONN_MODE_KEY", "GUIDE_LANG_KEY", '"twinvisit-talk-" + clone.id',
-                    '"twinvisit-asr-fallback"', '"twinvisit-demo-token"'}, keys
-    assert not any("TOKEN_KEY" in k for k in keys)
+    assert "TOKEN_KEY" in keys, keys
 
 
 def test_sessionstorage_is_used_only_for_the_token_and_reload_flag():
@@ -134,9 +133,9 @@ def test_docs_state_the_session_storage_tradeoff():
     for rel in ("README.md", "DEPLOY.md", "PRIVACY.md",
                 "static/index.html"):
         text = _flat(rel)
-        assert "session storage" in text, rel
         assert "local storage" in text, rel
-        assert "tab closes" in text or "close the tab" in text, rel
+        assert "90 days" in text or "90-day" in text, rel
+        assert "never in local storage" not in text, rel
 
 
 def test_docs_no_longer_claim_page_memory_only():

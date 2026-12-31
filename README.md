@@ -20,11 +20,9 @@ Home on the web (not yet purchased): twinvisit.com — see DEPLOY.md.
   configured mailbox writes them to the server log instead).
   Passwords are salted PBKDF2-SHA256
   hashes at 600,000 iterations. Sessions are hashed bearer tokens
-  that expire after 7 days; the token is kept in the tab's session
-  storage in the browser, never in local storage, so a page reload
-  — common on phones while the camera is recording — restores the
-  session instead of signing you out, and it is cleared when the
-  tab closes. The trade-off is stated plainly: while it is stored,
+  that expire after 90 days and renew while used; the token is kept
+  in local storage in the browser so closing the app does not sign
+  you out, and signing out clears it. The trade-off is stated plainly: while it is stored,
   what protects it is the app's XSS defence — a strict Content
   Security Policy and user text rendered only as text, never as
   markup. Every clone belongs to one account
@@ -196,7 +194,7 @@ Home on the web (not yet purchased): twinvisit.com — see DEPLOY.md.
   animated figure, no camera picture), Voice only (no picture,
   speech only). A slow reported connection
   (`navigator.connection.effectiveType`, when the browser offers
-  it) suggests Light. Your browser keeps the sign-in token in session storage. Local storage keeps your connection mode, guide language, per-clone talk session, speech-recognition preference and a random Maya demo id; session storage also holds a one-time reload flag. The sign-in token is never in local storage.
+  it) suggests Light. Your browser keeps the sign-in token in local storage so closing the app does not sign you out; sessions last 90 days and renew while you use TwinVisit, and signing out clears the token. Local storage also keeps your connection mode, guide language, per-clone talk session, speech-recognition preference and a random Maya demo id; session storage holds a one-time reload flag.
 
 ## Honest scope
 

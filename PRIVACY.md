@@ -148,7 +148,7 @@ automatically: no push, no email. Your in-app "due today" list
 is the whole delivery, and what happens next (a capsule, a room)
 is your tap.
 
-**What your browser stores.** Your browser keeps the sign-in token in session storage. Local storage keeps your connection mode, guide language, per-clone talk session, speech-recognition preference and a random Maya demo id; session storage also holds a one-time reload flag. The sign-in token is never in local storage.
+**What your browser stores.** Your browser keeps the sign-in token in local storage so closing the app does not sign you out; sessions last 90 days and renew while you use TwinVisit, and signing out clears the token. Local storage also keeps your connection mode, guide language, per-clone talk session, speech-recognition preference and a random Maya demo id; session storage holds a one-time reload flag.
 
 ## Family vault and safe-words
 
@@ -201,11 +201,9 @@ checking time whether or not the account exists.
 
 ## Sessions
 
-Sign-in tokens expire after 7 days by default. The token is kept
-in your tab's session storage — never in local storage — so a page
-reload (common on phones while the camera is recording) restores
-your session instead of signing you out, and it is cleared when
-you close the tab. The trade-off, stated plainly: while the token
+Sign-in tokens expire after 90 days by default and renew while
+you use TwinVisit. The token is kept in local storage so closing
+the app does not sign you out; signing out clears it. The trade-off, stated plainly: while the token
 is stored, what protects it is the app's defence against
 cross-site scripting — a strict Content Security Policy, and all
 user text shown only as plain text, never as markup the browser

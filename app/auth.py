@@ -5,7 +5,7 @@ iterations (hashes written by the first release, at 200,000
 iterations with no round count stored, still verify). Sessions are
 random bearer tokens; only the token hash is stored, and every
 session carries an expiry — an expired token is rejected and removed.
-Session lifetime defaults to 7 days and can be tuned with
+Session lifetime defaults to 90 days, renewed while used, and can be tuned with
 TWINVISIT_SESSION_TTL_DAYS.
 """
 import hashlib
@@ -28,9 +28,9 @@ _MAX_ROUNDS = 2_000_000
 
 def _session_ttl_days() -> float:
     try:
-        return float(os.environ.get("TWINVISIT_SESSION_TTL_DAYS", "7"))
+        return float(os.environ.get("TWINVISIT_SESSION_TTL_DAYS", "90"))
     except ValueError:
-        return 7.0
+        return 90.0
 
 
 def hash_password(password: str) -> str:
@@ -145,6 +145,16 @@ def current_user(authorization: str = Header(default="")) -> dict:
                 # A malformed stored expiry is a dead session, not a
                 # 500: delete the row and answer 401 like expiry.
                 expires = None
+            if expires is not None and expires > datetime.now(timezone.utc) \
+                    and expires - datetime.now(timezone.utc) < timedelta(
+                        days=_session_ttl_days() / 2):
+                # Sliding renewal: active users stay signed in.
+                renewed = datetime.now(timezone.utc) + timedelta(
+                    days=_session_ttl_days())
+                conn.execute(
+                    "UPDATE sessions SET expires_at = ? WHERE token_hash = ?",
+                    (renewed.strftime("%Y-%m-%d %H:%M:%S"), _hash_token(token)))
+                conn.commit()
             if expires is None or expires <= datetime.now(timezone.utc):
                 conn.execute(
                     "DELETE FROM sessions WHERE token_hash = ?", (_hash_token(token),)

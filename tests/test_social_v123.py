@@ -89,10 +89,10 @@ def _setup(client, token, username, pub):
     assert r.status_code == 200, r.text
 
 
-def test_shell_127_and_ui():
-    assert "SHELL_VERSION = 127" in (ROOT / "app/main.py").read_text()
-    assert "SHELL_VERSION = 127" in JS
-    assert "twinvisit-shell-v127" in (ROOT / "static/sw.js").read_text()
+def test_shell_128_and_ui():
+    assert "SHELL_VERSION = 128" in (ROOT / "app/main.py").read_text()
+    assert "SHELL_VERSION = 128" in JS
+    assert "twinvisit-shell-v128" in (ROOT / "static/sw.js").read_text()
     for i in ("view-social", "home-messages", "social-search",
               "social-conversations", "social-messages", "social-input",
               "social-call-overlay", "social-call-accept",
@@ -104,7 +104,7 @@ def test_shell_127_and_ui():
     assert "indexedDB" in JS and "stun:stun.l.google.com" in JS
     assert "social-msg" in CSS
     assert "/logo-mark.webp" in HTML and "icon-192.png" in HTML  # v126 infinity-heart logo
-    # v127: Messages clutter gone, settings behind gear
+    # v128: Messages clutter gone, settings behind gear
     assert "Private chats and calls" not in HTML
     assert 'id="social-me"' not in HTML
     assert 'id="social-settings-btn"' in HTML

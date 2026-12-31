@@ -45,29 +45,34 @@ window.addEventListener("error", (e) => reportError("window", e.error || e.messa
 window.addEventListener("unhandledrejection", (e) => reportError("promise", e.reason));
 
 /* ---------- session token storage ---------- */
-/* The token's one storage key. sessionStorage only — it survives a
-   reload of this tab and dies with the tab. The token is never in
-   local storage. One unrelated exception exists, far below: the
-   connection-mode picture preference (Full / Light / Voice only)
-   is kept in local storage under its own key, CONN_MODE_KEY, so
-   the setting survives a reload. It holds nothing but that one
-   word — no token, no account data, nothing personal. The
-   guided-enrollment language choice is kept the same way, under
-   GUIDE_LANG_KEY: one language code, nothing personal. */
+/* Persistent sign-in (v128): the token lives in local storage so
+   closing the app/tab on iPhone does not sign you out. Older
+   builds kept it in session storage, which iOS clears when the
+   app closes — that was the "keeps signing out" bug. A legacy
+   session-storage token is migrated on first read. Signing out
+   clears both. Server sessions last 90 days and renew while used. */
 const TOKEN_KEY = "twinvisit_token";
 
 function saveToken(token) {
   state.token = token;
-  try { sessionStorage.setItem(TOKEN_KEY, token); } catch (e) { /* storage unavailable: page memory still works */ }
+  try { localStorage.setItem(TOKEN_KEY, token); } catch (e) { /* storage unavailable: page memory still works */ }
+  try { sessionStorage.removeItem(TOKEN_KEY); } catch (e) { /* nothing stored */ }
 }
 
 function clearToken() {
   state.token = "";
+  try { localStorage.removeItem(TOKEN_KEY); } catch (e) { /* nothing stored */ }
   try { sessionStorage.removeItem(TOKEN_KEY); } catch (e) { /* nothing stored */ }
 }
 
 function storedToken() {
-  try { return sessionStorage.getItem(TOKEN_KEY) || ""; } catch (e) { return ""; }
+  try {
+    const saved = localStorage.getItem(TOKEN_KEY);
+    if (saved) return saved;
+    const legacy = sessionStorage.getItem(TOKEN_KEY) || "";
+    if (legacy) saveToken(legacy);
+    return legacy;
+  } catch (e) { return ""; }
 }
 
 /* Upload with real progress (XHR): a big guided video on a
@@ -6780,7 +6785,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 127;
+const SHELL_VERSION = 128;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

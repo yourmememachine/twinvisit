@@ -90,7 +90,7 @@ because the app is storage-minimal by design:
      served with `Cache-Control: no-store`, request bodies are
      capped (small for JSON calls, about 6 MB on the sample route),
      and the interactive API schema pages are disabled. Optional tuning variables are documented in the
-     code: `TWINVISIT_SESSION_TTL_DAYS` (default 7),
+     code: `TWINVISIT_SESSION_TTL_DAYS` (default 90),
      `TWINVISIT_MAX_CLONES_PER_USER` (default 5),
      `TWINVISIT_MAX_SAMPLE_BYTES_PER_USER` (default 25 MB), and
      `TWINVISIT_RL_<SCOPE>_MAX` for rate limits.
@@ -117,10 +117,10 @@ Without a key, nothing leaves the server.
      Policy that only allows scripts from the app and the one pinned,
      integrity-checked pose-tracking library, plus `nosniff` and
      frame denial on every response. Sign-in tokens are kept in the
-     tab's session storage in the browser, never in local storage:
+     local storage in the browser (persistent sign-in, 90-day sliding session):
      a page reload (common on phones under camera-recording memory
      pressure) restores the session instead of signing the user out,
-     the token is cleared when the tab closes, and the strict CSP
+     signing out clears the token, and the strict CSP
      plus text-only rendering of user text are the XSS defences
      that protect the stored token.
 5. **Data migration to R2 (only when outgrowing one host).** Move the
