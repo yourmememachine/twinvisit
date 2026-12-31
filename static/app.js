@@ -6780,7 +6780,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 126;
+const SHELL_VERSION = 127;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */
@@ -7151,10 +7151,13 @@ const socialEncrypt = (text) => socialEncryptWith(socialState.aesKey, text);
 const socialDecrypt = (c, n) => socialDecryptWith(socialState.aesKey, c, n);
 
 function socialError(msg) { $("social-error").textContent = msg || ""; }
-function socialTime(epochOrText) {
-  const d = typeof epochOrText === "number"
+function socialDate(epochOrText) {
+  return typeof epochOrText === "number"
     ? new Date(epochOrText * 1000)
     : new Date(String(epochOrText).replace(" ", "T") + "Z");
+}
+function socialTime(epochOrText) {
+  const d = socialDate(epochOrText);
   if (isNaN(d)) return "";
   const today = new Date();
   const sameDay = d.toDateString() === today.toDateString();
@@ -7190,9 +7193,6 @@ async function openSocial() {
   } catch (e) { /* list below surfaces errors */ }
   const hasName = !!(socialState.me && socialState.me.username);
   $("social-username-card").classList.toggle("hidden", hasName);
-  $("social-me").textContent = hasName
-    ? "You are @" + socialState.me.username + " · encrypted on this device"
-    : "";
   refreshPushButton();
   await loadSocialConversations();
   startSocialPolling();
@@ -7219,6 +7219,15 @@ async function loadSocialConversations() {
     }
   } catch (e) { /* signed out mid-load */ }
 }
+function socialPreview(username) {
+  try { return localStorage.getItem("tv_preview_" + username) || ""; }
+  catch (e) { return ""; }
+}
+function socialSavePreview(username, text) {
+  if (!username || !text) return;
+  try { localStorage.setItem("tv_preview_" + username, text.slice(0, 90)); }
+  catch (e) { /* device storage full */ }
+}
 function socialConvRow(person) {
   const li = document.createElement("li");
   const btn = document.createElement("button");
@@ -7231,15 +7240,29 @@ function socialConvRow(person) {
   const name = document.createElement("strong");
   name.textContent = person.display_name || ("@" + person.username);
   const sub = document.createElement("span"); sub.className = "fine";
+  sub.className = "fine social-preview";
   sub.textContent = person.typing ? "typing…"
-    : "@" + person.username + (person.muted ? " · muted 🔕" : "") +
-      (person.blocked ? " · blocked" : "");
+    : (socialPreview(person.username) || "@" + person.username) +
+      (person.muted ? " 🔕" : "") + (person.blocked ? " · blocked" : "");
   who.append(name, sub); btn.append(avatar, who);
+  const side = document.createElement("span"); side.className = "social-conv-side";
+  if (person.last_at) {
+    const when = document.createElement("span"); when.className = "social-conv-time";
+    const d = socialDate(person.last_at), now = new Date();
+    when.textContent = d.toDateString() === now.toDateString()
+      ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+      : (now - d < 172800000 ? "Yesterday"
+        : d.toLocaleDateString([], { month: "short", day: "numeric" }));
+    side.appendChild(when);
+  }
   if (person.unread) {
     const badge = document.createElement("span");
     badge.className = "unread"; badge.textContent = person.unread;
-    btn.appendChild(badge);
+    side.appendChild(badge);
   }
+  if (side.children.length) btn.appendChild(side);
+  if (socialState.peer && socialState.peer.username === person.username)
+    btn.classList.add("active");
   btn.addEventListener("click", () => openSocialThread(person));
   li.appendChild(btn);
   return li;
@@ -7250,12 +7273,12 @@ function socialGroupRow(group) {
   btn.className = "social-conv";
   const avatar = document.createElement("span");
   avatar.className = "social-avatar";
-  avatar.textContent = "👥";
+  avatar.textContent = (group.name || "G").slice(0, 1).toUpperCase();
   const who = document.createElement("span"); who.className = "who";
   const name = document.createElement("strong");
   name.textContent = group.name;
   const sub = document.createElement("span"); sub.className = "fine";
-  sub.textContent = group.members.length + " people · encrypted";
+  sub.className = "fine social-preview"; sub.textContent = group.members.length + " people";
   who.append(name, sub); btn.append(avatar, who);
   btn.addEventListener("click", () => openSocialGroup(group));
   li.appendChild(btn);
@@ -7277,8 +7300,11 @@ async function openSocialThread(person) {
     ? await socialDeriveKey(person.public_key) : null;
   $("social-thread").classList.remove("hidden");
   document.body.classList.add("social-thread-open");
+  $("social-search").value = ""; $("social-results").innerHTML = "";
   $("social-peer-name").textContent =
     person.display_name || ("@" + person.username);
+  $("social-peer-avatar").textContent =
+    (person.display_name || person.username || "?").slice(0, 1).toUpperCase();
   renderSocialPeerSub();
   $("social-call-audio").classList.remove("hidden");
   $("social-call-video").classList.remove("hidden");
@@ -7295,6 +7321,8 @@ async function openSocialGroup(group) {
   $("social-thread").classList.remove("hidden");
   document.body.classList.add("social-thread-open");
   $("social-peer-name").textContent = group.name;
+  $("social-peer-avatar").textContent =
+    (group.name || "G").slice(0, 1).toUpperCase();
   $("social-peer-sub").textContent =
     group.members.map((m) => "@" + m.username).join(", ");
   $("social-call-audio").classList.add("hidden");
@@ -7382,7 +7410,20 @@ function renderSocialMessages(scroll) {
   let matches = 0;
   const entries = [...socialState.messages.values()]
     .sort((a, b) => a.meta.id - b.meta.id);
+  let lastDay = "";
   for (const entry of entries) {
+    const day = socialDate(entry.meta.at);
+    const dayKey = day.toDateString();
+    if (dayKey !== lastDay) {
+      lastDay = dayKey;
+      const pill = document.createElement("div");
+      pill.className = "social-day-pill";
+      const today = new Date(), yday = new Date(Date.now() - 86400000);
+      pill.textContent = dayKey === today.toDateString() ? "Today"
+        : dayKey === yday.toDateString() ? "Yesterday"
+        : day.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+      box.appendChild(pill);
+    }
     const el = socialBubbleEl(entry);
     if (query) {
       const hit = (entry.text || "").toLowerCase().includes(query);
@@ -7395,6 +7436,11 @@ function renderSocialMessages(scroll) {
   $("social-chat-search-count").textContent = query
     ? matches + (matches === 1 ? " match" : " matches") : "";
   renderPinnedBar();
+  if (socialState.peer && entries.length) {
+    const last = entries[entries.length - 1];
+    socialSavePreview(socialState.peer.username,
+      last.text || (last.payload ? "📎 Attachment" : ""));
+  }
   if (scroll || nearBottom) box.scrollTop = box.scrollHeight;
 }
 function renderPinnedBar() {
@@ -7653,7 +7699,7 @@ async function sendSocialMessage() {
   if (!socialState.aesKey) {
     socialError("This person has not set up encrypted messages yet."); return;
   }
-  input.value = "";
+  input.value = ""; socialComposerToggle();
   try {
     if (socialState.editing) {
       const sealed = await socialEncrypt(text);
@@ -7727,6 +7773,34 @@ async function sendSocialAttachment(file, target, key, kind, caption, forwarded)
     attachment_id: up.id, forwarded: !!forwarded, ...sealedMsg } });
 }
 $("social-send").addEventListener("click", sendSocialMessage);
+function socialComposerToggle() {
+  const has = $("social-input").value.trim().length > 0;
+  $("social-send").classList.toggle("hidden", !has);
+  $("social-voice").classList.toggle("hidden", has && !socialState.voiceRecorder);
+}
+$("social-input").addEventListener("input", socialComposerToggle);
+$("social-settings-btn").addEventListener("click", (e) => {
+  const panel = $("social-settings");
+  panel.classList.toggle("hidden");
+  e.currentTarget.setAttribute("aria-expanded",
+    panel.classList.contains("hidden") ? "false" : "true");
+});
+$("social-emoji").addEventListener("click", () => {
+  const row = $("social-emoji-row");
+  if (!row.children.length) {
+    "😊😂❤️👍🙏🎉😮😢🔥👏".split(/(?=\p{Extended_Pictographic})/u)
+      .filter(Boolean).forEach((em) => {
+        const b = document.createElement("button");
+        b.type = "button"; b.textContent = em; b.className = "social-emoji-btn";
+        b.addEventListener("click", () => {
+          $("social-input").value += em; socialComposerToggle();
+          $("social-input").focus();
+        });
+        row.appendChild(b);
+      });
+  }
+  row.classList.toggle("hidden");
+});
 $("social-input").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendSocialMessage(); }
 });

@@ -1988,3 +1988,62 @@ body.demo-fullscreen #view-demo .call-btn.end,body.clone-fullscreen #view-chat .
 .social-avatar{background:#0E7C86;color:#fff}
 .brand{color:#fff}.brand-visit{color:#1FB6B2}
 .brand{gap:8px}.brand-visit{margin-left:-8px}
+
+/* ---- v127 Messages declutter + reference message box ---- */
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+#view-social{max-width:1180px;margin:0 auto}
+.social-layout{background:#0B1118;border-color:rgba(255,255,255,.07);min-height:min(72dvh,760px)}
+.social-list{flex:0 0 340px;width:340px;background:#0E1620;border-right:1px solid rgba(255,255,255,.07);padding:10px 8px}
+.social-list-head{padding:2px 8px 8px}
+.social-list-title{margin:0;font-size:19px;color:#EDF3F7}
+.social-list-head .btn{color:#9FB0BE;padding:6px 8px;min-height:36px}
+.social-search{display:block;padding:0 4px 8px}
+.social-search input{background:#1B2733;border-radius:999px;color:#EDF3F7}
+.social-search input::placeholder{color:#7E8FA0}
+.social-conv{min-height:74px;padding:10px;border-bottom:none;border-radius:14px;gap:12px}
+.social-conv:hover,.social-conv.active{background:#1B2733}
+.social-conv .who strong{color:#EDF3F7;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.social-preview{display:block;color:#93A5B8;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.social-conv-side{display:flex;flex-direction:column;align-items:flex-end;gap:5px;flex:0 0 auto}
+.social-conv-time{color:#93A5B8;font-size:12px;white-space:nowrap}
+.social-conv .unread{background:#25C05E;color:#06130B;min-width:22px;height:22px}
+.social-settings{background:#141E2A;border:1px solid rgba(255,255,255,.08);margin:0 4px 10px;padding:14px}
+.social-settings.hidden{display:none}
+.social-thread{background:#0B1118;padding:0 0 10px}
+.social-thread-head{min-height:64px;padding:8px 14px;border-bottom:1px solid rgba(255,255,255,.07);background:#101923}
+#social-peer-avatar{width:42px;height:42px;flex-basis:42px;font-size:17px}
+.social-peer strong{color:#EDF3F7;font-size:16.5px}
+.social-peer span{color:#93A5B8;font-size:13px}
+.social-thread-head .btn{color:#C7D3DD;font-size:19px;padding:8px;min-height:42px}
+#social-back{font-size:28px;line-height:1}
+.social-messages{padding:16px 5% 10px;gap:5px;min-height:300px}
+.social-day-pill{align-self:center;background:#1B2733;color:#C7D3DD;border-radius:999px;padding:5px 14px;font-size:12.5px;margin:4px 0 10px}
+.social-msg{max-width:68%;padding:8px 12px 6px;border-radius:14px;font-size:15.5px}
+.social-msg.me{background:#2E7D52;color:#fff;border-bottom-right-radius:4px}
+.social-msg.them{background:#202C36;color:#EDF3F7;border-bottom-left-radius:4px}
+.social-msg-meta{color:rgba(255,255,255,.72)}
+.social-msg.me .social-msg-meta.read,.social-msg-meta.read{color:#53BDEB}
+.social-composer{background:transparent;border-radius:0;padding:6px 12px;gap:10px;align-items:center}
+.social-composer-pill{flex:1;display:flex;align-items:center;gap:2px;background:#1B2733;border-radius:999px;padding:4px 8px;min-width:0}
+.social-composer-pill textarea{flex:1;background:transparent;border:none;color:#EDF3F7;min-height:42px;padding:11px 6px;font-size:16px;resize:none;outline:none}
+.social-composer-pill textarea::placeholder{color:#7E8FA0}
+.social-composer-pill .btn{background:transparent;border:none;color:#C7D3DD;font-size:20px;min-height:42px;padding:6px}
+.social-round-btn{flex:0 0 52px;width:52px;height:52px;border-radius:50%;border:none;background:#25C05E;color:#06130B;font-size:22px;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.social-round-btn.hidden{display:none}
+.social-round-btn.recording{background:#E5484D;color:#fff}
+.social-emoji-row{display:flex;gap:4px;padding:4px 16px;flex-wrap:wrap}
+.social-emoji-row.hidden{display:none}
+.social-emoji-btn{background:transparent;border:none;font-size:24px;cursor:pointer;padding:4px}
+@media(max-width:760px){
+  #view-social{margin:0 -12px}
+  .social-layout{min-height:calc(100dvh - 190px);border-radius:0}
+  .social-list{flex:none;width:100%;border-right:none}
+  .social-thread{width:100%}
+  body.social-thread-open .social-list{display:none}
+  .social-msg{max-width:82%}
+  .social-messages{max-height:calc(100dvh - 330px);padding:14px 14px 8px}
+  .social-composer{padding:6px 10px}
+}
+.social-peer strong,.social-peer span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.social-thread-head{gap:4px}
+.social-thread-head .btn{font-size:17px;padding:6px 5px}

@@ -3389,7 +3389,7 @@ def ensure_face_bank(video, folder, windows=None, force=False) -> bool:
     return True
 
 
-SHELL_VERSION = 126
+SHELL_VERSION = 127
 
 
 @app.get("/api/build")

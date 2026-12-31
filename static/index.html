@@ -875,11 +875,6 @@
 
   <!-- Messages: people-to-people, end-to-end encrypted -->
   <section id="view-social" class="view hidden">
-    <div class="social-head">
-      <h1>Messages</h1>
-      <p class="lede">Private chats and calls with your people. Messages are encrypted on your device — TwinVisit cannot read them.</p>
-      <p id="social-me" class="fine"></p>
-    </div>
     <div id="social-username-card" class="card hidden">
       <h2>Choose your username</h2>
       <p class="fine">People find you by this name. Your encryption key is made on this device and never leaves it.</p>
@@ -887,23 +882,24 @@
       <button id="social-username-save" class="btn primary wide big">Save username</button>
       <p id="social-username-error" class="error" role="alert"></p>
     </div>
-    <div class="social-settings card" id="social-settings">
-      <div class="social-setting-row">
+    <div class="social-layout">
+      <aside class="social-list card">
+        <label class="social-search"><span class="sr-only">Search</span><input id="social-search" type="search" autocomplete="off" autocapitalize="none" placeholder="Search"></label>
+        <ul id="social-results" class="list"></ul>
+        <div class="social-list-head">
+          <h2 class="social-list-title">Chats</h2>
+          <button id="social-show-archived" class="btn small ghost" aria-pressed="false">Archived</button>
+          <button id="social-new-group" class="btn small ghost" aria-label="New group">＋</button>
+          <button id="social-settings-btn" class="btn small ghost" aria-label="Message settings" aria-expanded="false">⚙</button>
+        </div>
+        <div class="social-settings card hidden" id="social-settings">
+          <div class="social-setting-row">
         <span>Notifications</span>
         <button id="social-push-btn" class="btn small">Turn on</button>
       </div>
       <p class="fine" id="social-push-note">Get told about new messages and calls when TwinVisit is closed. On iPhone, add TwinVisit to your Home Screen first — notifications only work in the installed app.</p>
       <label class="social-toggle"><input type="checkbox" id="social-presence-toggle" checked> Show online &amp; last seen</label>
       <label class="social-toggle"><input type="checkbox" id="social-receipts-toggle" checked> Read receipts (blue ticks)</label>
-    </div>
-    <div class="social-layout">
-      <aside class="social-list card">
-        <label class="social-search">Find people <input id="social-search" type="search" autocomplete="off" autocapitalize="none" placeholder="Search username"></label>
-        <ul id="social-results" class="list"></ul>
-        <div class="social-list-head">
-          <h2 class="social-list-title">Chats</h2>
-          <button id="social-show-archived" class="btn small ghost" aria-pressed="false">Archived</button>
-          <button id="social-new-group" class="btn small ghost">New group</button>
         </div>
         <ul id="social-conversations" class="list"></ul>
         <ul id="social-groups" class="list"></ul>
@@ -911,11 +907,12 @@
       </aside>
       <main id="social-thread" class="social-thread card hidden">
         <div class="social-thread-head">
-          <button id="social-back" class="btn small ghost">‹ Chats</button>
+          <button id="social-back" class="btn small ghost" aria-label="Back to chats">‹</button>
+          <span id="social-peer-avatar" class="social-avatar">?</span>
           <div class="social-peer"><strong id="social-peer-name"></strong><span id="social-peer-sub" class="fine"></span></div>
+          <button id="social-call-video" class="btn small ghost" aria-label="Video call">🎥</button>
+          <button id="social-call-audio" class="btn small ghost" aria-label="Voice call">📞</button>
           <button id="social-search-btn" class="btn small ghost" aria-label="Search in chat">🔍</button>
-          <button id="social-call-audio" class="btn small" aria-label="Voice call">📞</button>
-          <button id="social-call-video" class="btn small" aria-label="Video call">🎥</button>
           <button id="social-chat-menu-btn" class="btn small ghost" aria-label="Chat options">⋮</button>
         </div>
         <div id="social-chat-search" class="social-chat-search hidden">
@@ -928,12 +925,16 @@
           <span id="social-reply-text"></span>
           <button id="social-reply-cancel" class="btn small ghost" aria-label="Cancel reply">✕</button>
         </div>
+        <div id="social-emoji-row" class="social-emoji-row hidden"></div>
         <div class="social-composer">
-          <button id="social-attach" class="btn small ghost" aria-label="Attach photo or file">📎</button>
-          <input id="social-file" type="file" class="hidden" aria-label="Choose a photo or file">
-          <textarea id="social-input" rows="1" placeholder="Message" aria-label="Message"></textarea>
-          <button id="social-voice" class="btn small ghost" aria-label="Voice note">🎤</button>
-          <button id="social-send" class="btn primary">Send</button>
+          <div class="social-composer-pill">
+            <button id="social-emoji" class="btn small ghost" aria-label="Emoji">😊</button>
+            <textarea id="social-input" rows="1" placeholder="Type a message..." aria-label="Type a message"></textarea>
+            <button id="social-attach" class="btn small ghost" aria-label="Attach photo or file">📎</button>
+            <input id="social-file" type="file" class="hidden" aria-label="Choose a photo or file">
+          </div>
+          <button id="social-voice" class="social-round-btn" aria-label="Voice note">🎤</button>
+          <button id="social-send" class="social-round-btn hidden" aria-label="Send">➤</button>
         </div>
         <p id="social-error" class="error" role="alert"></p>
       </main>
