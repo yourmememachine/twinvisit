@@ -2047,3 +2047,7 @@ body.demo-fullscreen #view-demo .call-btn.end,body.clone-fullscreen #view-chat .
 .social-peer strong,.social-peer span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .social-thread-head{gap:4px}
 .social-thread-head .btn{font-size:17px;padding:6px 5px}
+
+/* ---- v129 messaging: long-press menu, online presence ---- */
+#social-peer-sub.online{color:#25D366;font-weight:600}
+.social-msg{-webkit-touch-callout:none;touch-action:manipulation}

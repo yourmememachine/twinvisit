@@ -6785,7 +6785,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 128;
+const SHELL_VERSION = 129;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */
@@ -7292,6 +7292,7 @@ function socialGroupRow(group) {
 function renderSocialPeerSub() {
   const p = socialState.peer;
   if (!p) return;
+  $("social-peer-sub").classList.toggle("online", !!p.online && !p.typing);
   $("social-peer-sub").textContent = p.typing ? "typing…"
     : p.online ? "online"
     : p.last_seen ? socialLastSeen(p.last_seen)
@@ -7512,6 +7513,24 @@ function socialBubbleEl(entry) {
     div.appendChild(row);
   }
   if (!socialState.group && !m.deleted_everyone) {
+    let pressTimer = null, pressX = 0, pressY = 0;
+    const cancelPress = () => { clearTimeout(pressTimer); pressTimer = null; };
+    div.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      pressX = e.clientX; pressY = e.clientY;
+      cancelPress();
+      pressTimer = setTimeout(() => showSocialMessageMenu(entry, div), 500);
+    });
+    div.addEventListener("pointermove", (e) => {
+      if (Math.abs(e.clientX - pressX) > 10 ||
+          Math.abs(e.clientY - pressY) > 10) cancelPress();
+    });
+    ["pointerup", "pointercancel", "pointerleave"].forEach((ev) =>
+      div.addEventListener(ev, cancelPress));
+    div.addEventListener("contextmenu", (e) => {
+      e.preventDefault(); cancelPress();
+      showSocialMessageMenu(entry, div);
+    });
     const btn = document.createElement("button");
     btn.className = "social-msg-menu-btn";
     btn.textContent = "⌄";
@@ -7599,8 +7618,8 @@ function showSocialMenu(items, anchor) {
   menu.classList.remove("hidden");
   if (anchor) {
     const r = anchor.getBoundingClientRect();
-    menu.style.top = Math.min(window.innerHeight - menu.offsetHeight - 12,
-      r.bottom + 6) + "px";
+    menu.style.top = Math.max(8, Math.min(window.innerHeight - menu.offsetHeight - 12,
+      r.bottom + 6)) + "px";
     menu.style.left = Math.max(8,
       Math.min(window.innerWidth - menu.offsetWidth - 8, r.left - 140)) + "px";
   }
@@ -7704,7 +7723,7 @@ async function sendSocialMessage() {
   if (!socialState.aesKey) {
     socialError("This person has not set up encrypted messages yet."); return;
   }
-  input.value = ""; socialComposerToggle();
+  input.value = ""; socialComposerToggle(); input.focus();
   try {
     if (socialState.editing) {
       const sealed = await socialEncrypt(text);
@@ -7723,14 +7742,14 @@ async function sendSocialMessage() {
     await pollSocialMessages(true);
     loadSocialConversations();
   } catch (e) {
-    input.value = text;
+    input.value = text; socialComposerToggle(); input.focus();
     socialError(e.message || "Could not send. Try again.");
   }
 }
 async function sendSocialGroupMessage(text) {
   const group = socialState.group;
   const input = $("social-input");
-  input.value = "";
+  input.value = ""; socialComposerToggle(); input.focus();
   try {
     const copies = [];
     for (const member of group.members) {
@@ -7743,7 +7762,7 @@ async function sendSocialGroupMessage(text) {
     socialError("");
     await pollSocialMessages(true);
   } catch (e) {
-    input.value = text;
+    input.value = text; socialComposerToggle(); input.focus();
     socialError(e.message || "Could not send. Try again.");
   }
 }
