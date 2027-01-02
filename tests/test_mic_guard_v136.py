@@ -48,10 +48,10 @@ def test_mic_streams_tracked_on_every_acquire_path():
 
 
 def test_shell_136_calls_pricing_still_removed():
-    assert "SHELL_VERSION = 138" in (ROOT / "app/main.py").read_text()
-    assert "SHELL_VERSION = 138" in APP
-    assert "twinvisit-shell-v138" in (ROOT / "static/sw.js").read_text()
-    assert "/app.js?v=138" in HTML and "/style.css?v=138" in HTML
+    assert "SHELL_VERSION = 139" in (ROOT / "app/main.py").read_text()
+    assert "SHELL_VERSION = 139" in APP
+    assert "twinvisit-shell-v139" in (ROOT / "static/sw.js").read_text()
+    assert "/app.js?v=139" in HTML and "/style.css?v=139" in HTML
     assert "const SOCIAL_CALLS_ENABLED = false;" in APP
     assert "const PRICING_UI_ENABLED = false;" in APP
     assert "MEDIA_TAP_SELECTOR" in APP

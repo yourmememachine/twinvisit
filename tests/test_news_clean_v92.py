@@ -14,4 +14,4 @@ def test_prompts_no_labels():
     assert "never mention dates, sources, categories" in b
     assert "keep date + source" not in b and "include the date and source" not in b
     assert "Today's news ({_day})" not in m and "brain.news_answer" in m
-    assert "SHELL_VERSION = 138" in m
+    assert "SHELL_VERSION = 139" in m

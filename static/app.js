@@ -331,7 +331,7 @@ function cameraErrorMessage(e, what) {
   return name ? msg + " (" + name + ")" : msg;
 }
 /* Plain getUserMedia, called synchronously inside the tap before
-   ANY await, delay, AudioContext or audio-session change: iOS
+   ANY await, delay or AudioContext: iOS
    (especially the installed PWA) throws InvalidStateError when
    the camera/mic is asked for after the gesture is spent.
    Every media tap (record, call, accept, test, mic, voice note,
@@ -341,6 +341,10 @@ function plainMediaPromise(opts = {}) {
   const wantVideo = opts.video !== false, wantAudio = !!opts.audio;
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)
     return null;
+  /* iOS refuses capture (InvalidStateError) while the audio session
+     is "playback", which primeSpeech() leaves set after earlier taps.
+     Switch synchronously, still inside the tap, before asking. */
+  if (wantAudio) setAudioSession("play-and-record");
   try {
     return navigator.mediaDevices.getUserMedia(
       wantVideo && wantAudio ? { video: true, audio: true }
@@ -377,6 +381,7 @@ async function acquireMedia(opts) {
           plainErr && ["InvalidStateError", "NotReadableError",
             "AbortError", "OverconstrainedError"].includes(plainErr.name)) {
         try {
+          setAudioSession("play-and-record");
           const audioOnly = await navigator.mediaDevices.getUserMedia(
             { audio: true });
           if (audioOnly.getAudioTracks().length) {
@@ -435,6 +440,7 @@ async function acquireMedia(opts) {
     let partial = plainPartial; plainPartial = null;
     for (const c of attempts) {
       try {
+        if (c.audio) setAudioSession("play-and-record");
         const stream = await navigator.mediaDevices.getUserMedia(c);
         const hasV = stream.getVideoTracks().length > 0;
         const hasA = stream.getAudioTracks().length > 0;
@@ -7176,7 +7182,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 138;
+const SHELL_VERSION = 139;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

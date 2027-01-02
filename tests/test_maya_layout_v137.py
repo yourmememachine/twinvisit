@@ -4,8 +4,8 @@ HTML=(ROOT/'static/index.html').read_text(); CSS=(ROOT/'static/style.css').read_
 
 def test_v137_layout():
     assert 'Chat with Maya</span>' in HTML
-    assert 'SHELL_VERSION = 138' in MAIN and 'SHELL_VERSION = 138' in JS
-    assert 'twinvisit-shell-v138' in SW and '/app.js?v=138' in HTML and '/style.css?v=138' in HTML
+    assert 'SHELL_VERSION = 139' in MAIN and 'SHELL_VERSION = 139' in JS
+    assert 'twinvisit-shell-v139' in SW and '/app.js?v=139' in HTML and '/style.css?v=139' in HTML
     assert 'top: calc(env(safe-area-inset-top, 0px) + 86px)' in CSS
     assert 'top: calc(env(safe-area-inset-top, 0px) + 150px)' in CSS
     assert 'display: inline-flex !important' in CSS  # watermark always, incl chat
