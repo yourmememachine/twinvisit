@@ -17,6 +17,6 @@ def test_maya_base_only_kept():
         assert f"maya-{n}.webp" not in HTML
 
 def test_shell_v107():
-    assert "SHELL_VERSION = 137" in (ROOT / "app/main.py").read_text()
-    assert "SHELL_VERSION = 137" in JS
-    assert "/app.js?v=137" in HTML
+    assert "SHELL_VERSION = 138" in (ROOT / "app/main.py").read_text()
+    assert "SHELL_VERSION = 138" in JS
+    assert "/app.js?v=138" in HTML

@@ -95,7 +95,7 @@ def test_billing_dormant_nothing_blocks(client):
 
 
 def test_shell_135():
-    assert "SHELL_VERSION = 137" in (ROOT / "app/main.py").read_text()
-    assert "SHELL_VERSION = 137" in JS
-    assert "twinvisit-shell-v137" in (ROOT / "static/sw.js").read_text()
-    assert "/app.js?v=137" in HTML and "/style.css?v=137" in HTML
+    assert "SHELL_VERSION = 138" in (ROOT / "app/main.py").read_text()
+    assert "SHELL_VERSION = 138" in JS
+    assert "twinvisit-shell-v138" in (ROOT / "static/sw.js").read_text()
+    assert "/app.js?v=138" in HTML and "/style.css?v=138" in HTML

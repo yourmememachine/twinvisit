@@ -4523,7 +4523,7 @@ async function listenByRecording(opts) {
     if (source) { try { source.disconnect(); } catch (e) {} source = null; }
     stopStreamTracks(stream); stream = null;
     if (st.recognition === sentinel) st.recognition = null;
-    opts.button.textContent = "🎤";
+    opts.button.textContent = "🎤"; opts.button.classList?.remove("listening");
     setAudioSession("playback");
   };
   const fail = (msg) => {
@@ -4534,7 +4534,7 @@ async function listenByRecording(opts) {
     if (rec && rec.state !== "inactive") { try { rec.stop(); } catch (e) {} }
     else fail(MIC_HELP["no-speech"]);
   };
-  opts.button.textContent = "●";
+  opts.button.textContent = "●"; opts.button.classList?.add("listening");
   opts.onStart();
   // Pause any voice before listening, but NEVER strip src from
   // the tap-unlocked element: resetting src re-locks iOS playback.
@@ -4631,7 +4631,7 @@ function listenOnce(opts) {
     clearTimeout(startTimer); clearTimeout(maxTimer); clearTimeout(stopTimer);
     rec.onresult = rec.onerror = rec.onend = rec.onstart = rec.onaudiostart = null;
     if (st.recognition === rec) st.recognition = null;
-    opts.button.textContent = "🎤";
+    opts.button.textContent = "🎤"; opts.button.classList?.remove("listening");
     setAudioSession("playback");
     opts.onDone();
     // iOS often ends without ever marking a result final.
@@ -4670,7 +4670,7 @@ function listenOnce(opts) {
   };
   rec.onerror = (ev) => { failure = (ev && ev.error) || "no-speech"; finish(); };
   rec.onend = finish;
-  opts.button.textContent = "●";
+  opts.button.textContent = "●"; opts.button.classList?.add("listening");
   opts.onStart();
   // Pause any voice before listening, but NEVER strip src from
   // the tap-unlocked element: resetting src re-locks iOS playback,
@@ -7176,7 +7176,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 137;
+const SHELL_VERSION = 138;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

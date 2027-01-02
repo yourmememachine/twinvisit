@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TwinVisit">
-<link rel="stylesheet" href="/style.css?v=137">
+<link rel="stylesheet" href="/style.css?v=138">
 <link rel="preload" as="image" href="/avatar/maya.webp">
 <link rel="preload" as="image" href="/avatar/clone.webp">
 </head>
@@ -39,7 +39,7 @@
       <div class="landing-actions">
         <button id="welcome-create" class="btn primary big">Create my Twin</button>
         <button id="welcome-demo" class="btn demo-quiet">See how it works</button>
-        <button id="welcome-chat" class="maya-chat-icon" aria-label="Chat with Maya by message" title="Chat with Maya">💬<span>Chat with Maya</span></button>
+        <button id="welcome-chat" class="maya-chat-icon" aria-label="Chat with Maya by message" title="Chat with Maya"><span>Chat with Maya</span></button>
         <p class="center">Already have an account? <button id="welcome-signin" class="linklike">Sign in</button></p>
         <label class="landing-language">Your language
           <select id="landing-language" aria-label="Your language"></select>
@@ -117,7 +117,7 @@
 
   <!-- Demo: a fictional sample clone, no sign-up -->
   <section id="view-demo" class="view hidden">
-    <div id="maya-tabs" role="tablist" aria-label="Maya chat or call"><button id="maya-tab-chat" role="tab" aria-selected="false">💬 Chat</button><button id="maya-tab-call" role="tab" aria-selected="true" class="on">📞 Call</button></div>
+    <div id="maya-tabs" role="tablist" aria-label="Maya chat or call"><button id="maya-tab-chat" role="tab" aria-selected="false">Chat</button><button id="maya-tab-call" role="tab" aria-selected="true" class="on">Call</button></div>
     <div class="talk-stage" id="demo-stage" role="button" aria-label="Maya, the demo clone. Tap to interrupt while she is speaking.">
       <div class="demo-topbar"><img class="maya-header-avatar" src="/avatar/maya.webp" alt="" draggable="false"><span class="maya-header-text"><strong>Maya</strong><small>Demo clone · <span id="demo-memory-indicator">Memory on</span></small></span><select id="demo-language" aria-label="Maya language"><option value="en-US">English</option><option value="hi-IN">हिन्दी</option><option value="te-IN">తెలుగు</option><option value="es-ES">Español</option><option value="fr-FR">Français</option><option value="zh-CN">中文</option></select><button id="demo-more" class="demo-pill btnlike" aria-expanded="false">More</button></div>
       <span class="stage-name">Maya</span><span class="call-timer hidden" id="demo-timer" aria-hidden="true">00:00</span><span class="emo-label hidden" id="demo-emo"></span>
@@ -126,7 +126,7 @@
       <div class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></div>
       <p id="demo-hint" class="chat-hint hidden">Tap to interrupt</p>
       <p id="demo-status" class="chat-status" aria-live="polite">Here with you</p>
-      <p id="demo-diag" class="chat-diag" aria-hidden="true"></p><span id="build-stamp" class="build-stamp">build v137</span>
+      <p id="demo-diag" class="chat-diag" aria-hidden="true"></p><span id="build-stamp" class="build-stamp">build v138</span>
       <span class="watermark">TwinVisit</span>
     </div>
     <div class="chat-scroll" id="demo-scroll">
@@ -171,7 +171,7 @@
       <button class="btn action" data-go="clones">Memories</button>
       <button class="btn action" data-go="settings">Settings</button>
     </div>
-    <button id="home-maya-chat" class="maya-chat-icon home" aria-label="Chat with Maya by message" title="Chat with Maya">💬<span>Chat with Maya</span></button>
+    <button id="home-maya-chat" class="maya-chat-icon home" aria-label="Chat with Maya by message" title="Chat with Maya"><span>Chat with Maya</span></button>
   </section>
 
   <!-- Create: one screen, three gentle sections -->
@@ -856,6 +856,6 @@
 </nav>
 
 <script src="/vendor/mediapipe-pose/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk"></script>
-<script src="/app.js?v=137"></script>
+<script src="/app.js?v=138"></script>
 </body>
 </html>
