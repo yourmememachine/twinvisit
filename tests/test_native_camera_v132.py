@@ -46,9 +46,9 @@ def test_native_fallback_ui():
 
 
 def test_shell_132():
-    assert "SHELL_VERSION = 141" in (ROOT / "app/main.py").read_text()
-    assert "SHELL_VERSION = 141" in JS
-    assert "twinvisit-shell-v141" in (ROOT / "static/sw.js").read_text()
+    assert "SHELL_VERSION = 142" in (ROOT / "app/main.py").read_text()
+    assert "SHELL_VERSION = 142" in JS
+    assert "twinvisit-shell-v142" in (ROOT / "static/sw.js").read_text()
 
 
 @pytest.fixture()

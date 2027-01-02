@@ -5446,8 +5446,8 @@ function demoSend(textOverride, spokenOverride, opts) {
   learnFromDemoText(text, lang);
   return (async () => {
     let answer = null, answerLang = lang, answerEmotion = null;
-    try {
-      replyTiming = { sent: Date.now() };
+    replyTiming = { sent: Date.now() };
+    for (let attempt = 0; attempt < 2 && !answer; attempt++) { try {
       const ctl = new AbortController(); demoAbortCtl = ctl;
       const killer = setTimeout(() => ctl.abort(), imageAsk ? 120000 : 16000); // image made server-side first (v119)
       const res = await fetch("/api/demo/chat/stream", {
@@ -5475,11 +5475,12 @@ function demoSend(textOverride, spokenOverride, opts) {
       } else if (res.ok) { const out = await res.json(); answer = out.answer;
         answerEmotion = out.emotion || null;
         answerLang = out.language || lang || detectLanguage(text) || "en-US"; }
-    } catch (e) { /* localized fallback below */ }
+      if (!answer && attempt === 0) await chatSleep(700);
+    } catch (e) { if (attempt === 0) await chatSleep(700); } }
     if (turnId !== demoTurnSeq) return; // End/Chat during thinking: no resurrection
     const finalAnswer = answer || demoReply(text, answerLang);
     if (replyTiming) { replyTiming.answered = Date.now(); showReplyTiming(); }
-    if (thinkingLi) { if (answer) showMayaReply(finalAnswer, thinkingLi); else thinkingLi.remove(); }
+    if (thinkingLi) showMayaReply(finalAnswer, thinkingLi); // never silent: fallback bubble too
     pushDemoHistory(text, finalAnswer);
     // Answer + voice + next mic turn all follow the asked language.
     demoMemory.language = picked; // picker stays as the user set it
@@ -7273,7 +7274,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 141;
+const SHELL_VERSION = 142;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

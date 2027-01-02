@@ -2,8 +2,8 @@ import pathlib
 ROOT=pathlib.Path(__file__).parent.parent
 HTML=(ROOT/'static/index.html').read_text(); CSS=(ROOT/'static/style.css').read_text(); JS=(ROOT/'static/app.js').read_text(); SW=(ROOT/'static/sw.js').read_text(); MAIN=(ROOT/'app/main.py').read_text()
 def test_v138():
-    assert 'SHELL_VERSION = 141' in MAIN and 'SHELL_VERSION = 141' in JS
-    assert 'twinvisit-shell-v141' in SW and '/app.js?v=141' in HTML and '/style.css?v=141' in HTML
+    assert 'SHELL_VERSION = 142' in MAIN and 'SHELL_VERSION = 142' in JS
+    assert 'twinvisit-shell-v142' in SW and '/app.js?v=142' in HTML and '/style.css?v=142' in HTML
     assert '>Chat</button>' in HTML and '>Call</button>' in HTML
     assert '💬 Chat' not in HTML and '📞 Call' not in HTML
     assert '💬<span>Chat with Maya' not in HTML and 'Chat with Maya</span>' in HTML

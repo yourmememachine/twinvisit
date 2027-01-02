@@ -14,7 +14,7 @@ def test_timing_text_answer_and_voice():
     start = JS.index("let replyTiming = null;")
     fn = JS[start:JS.index("\nfunction interruptDemo()", start)]
     code = """
-const SHELL_VERSION = 141;
+const SHELL_VERSION = 142;
 const el = { textContent: "" };
 const $ = () => el;
 """ + fn + """
@@ -27,8 +27,8 @@ console.log(el.textContent);
 """
     out = subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True)
     assert out.stdout.splitlines() == [
-        "build v141 · answer 2.4s",
-        "build v141 · answer 2.4s · voice 1.8s",
+        "build v142 · answer 2.4s",
+        "build v142 · answer 2.4s · voice 1.8s",
     ]
 
 
@@ -41,8 +41,8 @@ def test_timing_hooks_and_more_only():
 
 
 def test_shell_140():
-    assert "SHELL_VERSION = 141" in MAIN and "SHELL_VERSION = 141" in JS
-    assert "twinvisit-shell-v141" in SW
-    assert "/app.js?v=141" in HTML and "/style.css?v=141" in HTML
-    assert "/app.js?v=141" in SW and "/style.css?v=141" in SW
-    assert "build v141" in HTML
+    assert "SHELL_VERSION = 142" in MAIN and "SHELL_VERSION = 142" in JS
+    assert "twinvisit-shell-v142" in SW
+    assert "/app.js?v=142" in HTML and "/style.css?v=142" in HTML
+    assert "/app.js?v=142" in SW and "/style.css?v=142" in SW
+    assert "build v142" in HTML

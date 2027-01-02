@@ -22,6 +22,6 @@ def test_mouth_silence_closed_no_dancing():
     assert '.chat-clone-video.mouth-pulse,.chat-clone-video.mouth-open' in CSS
     assert 'animation:none!important;transform:none!important' in CSS
 def test_shell141():
-    assert 'SHELL_VERSION = 141' in (ROOT/'app/main.py').read_text()
-    assert 'SHELL_VERSION = 141' in JS
-    assert 'twinvisit-shell-v141' in (ROOT/'static/sw.js').read_text()
+    assert 'SHELL_VERSION = 142' in (ROOT/'app/main.py').read_text()
+    assert 'SHELL_VERSION = 142' in JS
+    assert 'twinvisit-shell-v142' in (ROOT/'static/sw.js').read_text()
