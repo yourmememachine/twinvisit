@@ -3,11 +3,11 @@ ROOT = Path(__file__).resolve().parent.parent
 JS = (ROOT / "static/app.js").read_text()
 
 def test_shell88_everywhere():
-    assert "SHELL_VERSION = 133" in (ROOT/"app/main.py").read_text()
-    assert "SHELL_VERSION = 133" in JS
-    assert "twinvisit-shell-v133" in (ROOT/"static/sw.js").read_text()
+    assert "SHELL_VERSION = 134" in (ROOT/"app/main.py").read_text()
+    assert "SHELL_VERSION = 134" in JS
+    assert "twinvisit-shell-v134" in (ROOT/"static/sw.js").read_text()
     html = (ROOT/"static/index.html").read_text()
-    assert "/app.js?v=133" in html and "/style.css?v=133" in html
+    assert "/app.js?v=134" in html and "/style.css?v=134" in html
 
 def test_iphone_recording_first():
     assert "function isIOSDevice()" in JS

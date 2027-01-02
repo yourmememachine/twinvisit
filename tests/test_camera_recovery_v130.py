@@ -10,7 +10,7 @@ def test_registry_and_force_release():
     assert "function releaseKnownMedia" in JS
     assert "async function forceReleaseAndAcquire" in JS
     assert "forceReleaseAndAcquire({ stopFirst: [oldConsent, oldMirror] })" in JS
-    assert "forceReleaseAndAcquire({ stopFirst: [oldMirror, consentStream] })" in JS
+    assert "forceReleaseAndAcquire({ plainPromise, stopFirst: [oldMirror, consentStream] })" in JS
 
 
 def test_release_delay_and_longer_second_retry():
@@ -27,8 +27,8 @@ def test_permission_denied_no_retry():
 
 
 def test_no_direct_getusermedia_outside_helper():
-    assert JS.count("navigator.mediaDevices.getUserMedia") == 4  # 2 guards + helper + sync plain-first (v132)
-    assert "socialGetMedia" in JS and "forceReleaseAndAcquire(\n    { audio: true" in JS
+    assert JS.count("navigator.mediaDevices.getUserMedia") == 5  # plain helper guard+call, audio fallback, recovery guard+call (v134)
+    assert "socialGetMedia" in JS and "allowAudioOnlyFallback: kind === \"video\"" in JS
 
 
 def test_safari_guidance_only_true_inapp():
@@ -52,6 +52,6 @@ def test_audio_unlock_untouched_by_release():
 
 
 def test_shell_132():
-    assert "SHELL_VERSION = 133" in (ROOT / "app/main.py").read_text()
-    assert "SHELL_VERSION = 133" in JS
-    assert "twinvisit-shell-v133" in (ROOT / "static/sw.js").read_text()
+    assert "SHELL_VERSION = 134" in (ROOT / "app/main.py").read_text()
+    assert "SHELL_VERSION = 134" in JS
+    assert "twinvisit-shell-v134" in (ROOT / "static/sw.js").read_text()

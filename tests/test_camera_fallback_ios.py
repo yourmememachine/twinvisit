@@ -19,7 +19,7 @@ def test_old_tracks_stopped_first():
 
 
 def test_no_direct_getusermedia_outside_helper():
-    assert JS.count("navigator.mediaDevices.getUserMedia") == 4  # 2 guards + helper + sync plain-first (v132)  # check + helper
+    assert JS.count("navigator.mediaDevices.getUserMedia") == 5  # plain helper guard+call, audio fallback, recovery guard+call (v134)
 
 
 def test_inapp_safari_message():

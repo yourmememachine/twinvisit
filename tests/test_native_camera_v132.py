@@ -19,7 +19,7 @@ PW = "Str0ng!Pass-42"
 def test_plain_attempt_synchronous_in_tap_before_audiocontext():
     handler = JS.split('$("consent-rec-btn").addEventListener')[1]
     plain = handler.index(
-        "navigator.mediaDevices.getUserMedia({ video: true, audio: true })")
+        "plainMediaPromise({ video: true, audio: true })")
     # No await / AudioContext / delay before the plain attempt.
     before = re.sub(r"/\*.*?\*/", "", handler[:plain], flags=re.S)
     before = before.replace('("click", async () => {', "")
@@ -30,7 +30,7 @@ def test_plain_attempt_synchronous_in_tap_before_audiocontext():
     assert handler.index("window.AudioContext") > plain
     # Recovery retries only after plain failure.
     assert handler.index("forceReleaseAndAcquire") > plain
-    assert "plain-first" in handler
+    assert "plain-first" in JS  # logged in acquireMedia (v134)
 
 
 def test_native_fallback_ui():
@@ -46,9 +46,9 @@ def test_native_fallback_ui():
 
 
 def test_shell_132():
-    assert "SHELL_VERSION = 133" in (ROOT / "app/main.py").read_text()
-    assert "SHELL_VERSION = 133" in JS
-    assert "twinvisit-shell-v133" in (ROOT / "static/sw.js").read_text()
+    assert "SHELL_VERSION = 134" in (ROOT / "app/main.py").read_text()
+    assert "SHELL_VERSION = 134" in JS
+    assert "twinvisit-shell-v134" in (ROOT / "static/sw.js").read_text()
 
 
 @pytest.fixture()

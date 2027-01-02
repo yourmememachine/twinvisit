@@ -2,8 +2,8 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent.parent
 JS=(ROOT/'static/app.js').read_text(); MAIN=(ROOT/'app/main.py').read_text()
 def test_shell91():
-    assert 'SHELL_VERSION = 133' in MAIN and 'SHELL_VERSION = 133' in JS
-    assert 'twinvisit-shell-v133' in (ROOT/'static/sw.js').read_text()
+    assert 'SHELL_VERSION = 134' in MAIN and 'SHELL_VERSION = 134' in JS
+    assert 'twinvisit-shell-v134' in (ROOT/'static/sw.js').read_text()
 def test_picker_to_mic_asr():
     assert 'function listenLanguage(which)' in JS
     assert 'const lang = listenLanguage(which);' in JS

@@ -307,9 +307,68 @@ function cameraErrorMessage(e, what) {
   // Safe diagnostic: error name only, no device/user data.
   return name ? msg + " (" + name + ")" : msg;
 }
+/* Plain getUserMedia, called synchronously inside the tap before
+   ANY await, delay, AudioContext or audio-session change: iOS
+   (especially the installed PWA) throws InvalidStateError when
+   the camera/mic is asked for after the gesture is spent.
+   Every media tap (record, call, accept, test, mic, voice note,
+   camera toggles, mirror, room) creates this promise first and
+   hands it to acquireMedia; recovery retries run only on failure. */
+function plainMediaPromise(opts = {}) {
+  const wantVideo = opts.video !== false, wantAudio = !!opts.audio;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)
+    return null;
+  try {
+    return navigator.mediaDevices.getUserMedia(
+      wantVideo && wantAudio ? { video: true, audio: true }
+      : wantVideo ? { video: true } : { audio: true });
+  } catch (e) { return Promise.reject(e); }
+}
 async function acquireMedia(opts) {
   const wantVideo = opts.video !== false, wantAudio = !!opts.audio;
   const keep = opts.keep || [];
+  let plainPartial = null;
+  if (opts.plainPromise) {
+    try {
+      const stream = await opts.plainPromise;
+      const hasV = stream.getVideoTracks().length > 0;
+      const hasA = stream.getAudioTracks().length > 0;
+      if ((!wantVideo || hasV) && (!wantAudio || hasA))
+        return trackMediaStream(stream);
+      if (opts.allowAudioOnlyFallback && wantVideo && wantAudio && hasA && !hasV) {
+        stream.audioOnlyFallback = true;
+        return trackMediaStream(stream);
+      }
+      plainPartial = stream; // one kind only: recovery fetches the other
+    } catch (plainErr) {
+      if (plainErr && (plainErr.name === "NotAllowedError" ||
+                       plainErr.name === "SecurityError"))
+        throw plainErr; // permission refusal: retrying only re-prompts
+      logCameraError(plainErr, "plain-first");
+      /* Video stuck (InvalidStateError & friends) on a call:
+         fall back to an audio-only call at once, still inside
+         the tap's momentum, instead of failing the whole call.
+         Only if audio also fails do the recovery retries run. */
+      if (opts.allowAudioOnlyFallback && wantVideo && wantAudio &&
+          plainErr && ["InvalidStateError", "NotReadableError",
+            "AbortError", "OverconstrainedError"].includes(plainErr.name)) {
+        try {
+          const audioOnly = await navigator.mediaDevices.getUserMedia(
+            { audio: true });
+          if (audioOnly.getAudioTracks().length) {
+            audioOnly.audioOnlyFallback = true;
+            return trackMediaStream(audioOnly);
+          }
+          stopStreamTracks(audioOnly);
+        } catch (audioErr) {
+          if (audioErr && (audioErr.name === "NotAllowedError" ||
+                           audioErr.name === "SecurityError"))
+            throw audioErr;
+          logCameraError(audioErr, "plain-audio-fallback");
+        }
+      }
+    }
+  }
   // Force-release: caller-named streams plus every known stream
   // conflicting with this request, then give iOS time to let go.
   (opts.stopFirst || []).forEach(stopStreamTracks);
@@ -349,7 +408,7 @@ async function acquireMedia(opts) {
   let lastErr = null;
   const loggedNames = new Set();
   for (let round = 0; round < 2; round++) {
-    let partial = null;
+    let partial = plainPartial; plainPartial = null;
     for (const c of attempts) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia(c);
@@ -357,6 +416,11 @@ async function acquireMedia(opts) {
         const hasA = stream.getAudioTracks().length > 0;
         if ((!wantVideo || hasV) && (!wantAudio || hasA)) {
           if (partial) { partial.getTracks().forEach((t) => stream.addTrack(t)); }
+          return trackMediaStream(stream);
+        }
+        if (opts.allowAudioOnlyFallback && wantVideo && wantAudio &&
+            hasA && !hasV && !partial) {
+          stream.audioOnlyFallback = true;
           return trackMediaStream(stream);
         }
         // One kind only: keep it and let the next attempt fetch the other.
@@ -1894,11 +1958,7 @@ $("consent-rec-btn").addEventListener("click", async () => {
      when getUserMedia is called after the user gesture has been
      spent on timers / audio-session setup. Only if this plain
      attempt fails do the force-release recovery retries run. */
-  let plainPromise = null;
-  try {
-    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia)
-      plainPromise = navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-  } catch (e) { plainPromise = Promise.reject(e); }
+  const plainPromise = plainMediaPromise({ video: true, audio: true });
   updateCreateFinish();
   try {
     if (!plainPromise) {
@@ -2448,9 +2508,10 @@ function setupPose(videoEl, canvas) {
 }
 
 $("mirror-start").addEventListener("click", async () => {
+  const plainPromise = plainMediaPromise({ video: true, audio: true });
   try {
     const oldMirror = state.mirrorStream; state.mirrorStream = null;
-    state.mirrorStream = await forceReleaseAndAcquire({ stopFirst: [oldMirror, consentStream] });
+    state.mirrorStream = await forceReleaseAndAcquire({ plainPromise, stopFirst: [oldMirror, consentStream] });
     consentStream = null;
     $("mirror-you").srcObject = state.mirrorStream;
     $("mirror-clone").srcObject = state.mirrorStream;
@@ -2728,15 +2789,26 @@ window.addEventListener("pageshow", () => { speechPrimed = false; if (!unlockedA
    Maya's first reply could land on a locked iOS audio session.
    Capture phase runs inside the gesture; primeSpeech() is a
    no-op once unlocked. */
-/* Recording taps are EXEMPT: primeSpeech creates an AudioContext
+/* Media taps are EXEMPT: primeSpeech creates an AudioContext
    and flips the iOS audio session to playback, which can make
-   the following getUserMedia throw InvalidStateError. The
-   Record tap must reach the camera first, untouched. */
+   the following getUserMedia throw InvalidStateError (Dilip's
+   @amu call, v133). Record, call, accept, test-call, mic/Talk,
+   voice-note, camera-toggle, mirror and room taps must reach
+   the camera/microphone first, untouched. */
+const MEDIA_TAP_SELECTOR =
+  "#consent-rec-btn, #create-finish, #record-retake, " +
+  "#native-camera-btn, #native-audio-btn, " +
+  "#social-call-video, #social-call-audio, #social-call-accept, " +
+  "#social-call-end, #social-call-mute, #social-call-camera, " +
+  "#social-call-speaker, #social-test-call-btn, #social-voice, " +
+  "#demo-talk, #chat-talk, #demo-mic, #chat-mic, " +
+  "#demo-camera-toggle, #chat-camera-toggle, " +
+  "#mirror-start, #mirror-record, #room-cam, #showtell-cam, " +
+  "#room-takeover, #guest-talk-btn, " +
+  "#chat-record-face, #chat-record-face-stage, #home-record-face";
 function primeSpeechUnlessRecording(e) {
   const t = e && e.target;
-  if (t && t.closest && t.closest(
-      "#consent-rec-btn, #create-finish, #record-retake, " +
-      "#native-camera-btn, #native-audio-btn")) return;
+  if (t && t.closest && t.closest(MEDIA_TAP_SELECTOR)) return;
   primeSpeech();
 }
 document.addEventListener("pointerdown", primeSpeechUnlessRecording, true);
@@ -4355,8 +4427,9 @@ function stopChatCamera() {
 }
 $("chat-camera-toggle").addEventListener("click", async () => {
   if (chatState.cameraStream) { stopChatCamera(); return; }
+  const plainPromise = plainMediaPromise({ video: true, audio: false });
   try {
-    const stream = await forceReleaseAndAcquire({ video: true, audio: false });
+    const stream = await forceReleaseAndAcquire({ video: true, audio: false, plainPromise });
     chatState.cameraStream = stream;
     const video = $("chat-camera");
     video.srcObject = stream;
@@ -4414,6 +4487,9 @@ function recordingFirstWanted() {
 async function listenByRecording(opts) {
   const st = opts.state;
   if (st.recognition) { st.finishListening(); return; }
+  // Plain mic synchronously in the Talk/mic tap, before onStart,
+  // pausing voice, or flipping the audio session.
+  const plainPromise = plainMediaPromise({ video: false, audio: true });
   const sentinel = { asrFallback: true };
   st.recognition = sentinel;
   let stream = null, rec = null, chunks = [], done = false;
@@ -4441,7 +4517,7 @@ async function listenByRecording(opts) {
   if (unlockedAudio && !unlockedAudio.paused) unlockedAudio.pause();
   setAudioSession("play-and-record");
   try {
-    stream = await acquireMedia({ video: false, audio: true, keep: [chatState.cameraStream, demoState.cameraStream, socialState.localStream] });
+    stream = await acquireMedia({ video: false, audio: true, plainPromise, keep: [chatState.cameraStream, demoState.cameraStream, socialState.localStream] });
   } catch (e) {
     fail(MIC_HELP["not-allowed"]); return;
   }
@@ -4726,7 +4802,8 @@ function continuousLoop(which) {
 }
 function startContinuous(which) {
   if (continuousOn(which)) return;
-  primeSpeech();
+  // No primeSpeech here: the mic tap must reach getUserMedia
+  // first (see MEDIA_TAP_SELECTOR); voice unlock rides earlier taps.
   if (micMuted) setMicMuted(false);
   const st = which === "demo" ? demoState : chatState;
   st.noSpeechStreak = 0;
@@ -5415,8 +5492,9 @@ function stopDemoCamera() {
 }
 $("demo-camera-toggle").addEventListener("click", async () => {
   if (demoState.cameraStream) { stopDemoCamera(); return; }
+  const plainPromise = plainMediaPromise({ video: true, audio: false });
   try {
-    const stream = await forceReleaseAndAcquire({ video: true, audio: false });
+    const stream = await forceReleaseAndAcquire({ video: true, audio: false, plainPromise });
     demoState.cameraStream = stream;
     const video = $("demo-camera");
     video.srcObject = stream;
@@ -5519,7 +5597,6 @@ $("demo-forget").addEventListener("click", async () => {
   setDemoMode("idle");
 });
 $("demo-talk").addEventListener("click", () => {
-  primeSpeech();
   if (demoContinuous) { stopDemoContinuous(); return; }
   if (micMuted) setMicMuted(false); // pressing Talk means "hear me"
   startDemoContinuous();
@@ -6680,11 +6757,12 @@ $("room-handback").addEventListener("click", async () => {
 });
 
 async function startRoomCamera() {
+  const plainPromise = plainMediaPromise({ video: true, audio: true });
   const seq = roomState.cameraSeq;
   const roomId = roomState.room && roomState.room.id;
   try {
     const oldRoom = roomState.stream; roomState.stream = null;
-    const fresh = await forceReleaseAndAcquire({ stopFirst: [oldRoom], keep: [roomState.showStream] });
+    const fresh = await forceReleaseAndAcquire({ plainPromise, stopFirst: [oldRoom], keep: [roomState.showStream] });
     if (seq !== roomState.cameraSeq || !roomState.room || roomState.room.id !== roomId) {
       fresh.getTracks().forEach((t) => t.stop()); // left while asking
       return;
@@ -6699,11 +6777,12 @@ $("room-cam").addEventListener("click", startRoomCamera);
 
 /* ----- show & tell ----- */
 $("showtell-cam").addEventListener("click", async () => {
+  const plainPromise = plainMediaPromise({ video: true, audio: false });
   const seq = roomState.cameraSeq;
   const roomId = roomState.room && roomState.room.id;
   try {
     const oldShow = roomState.showStream; roomState.showStream = null;
-    const freshShow = await forceReleaseAndAcquire({ video: true, audio: false, facing: "environment", stopFirst: [oldShow], keep: [roomState.stream] });
+    const freshShow = await forceReleaseAndAcquire({ video: true, audio: false, facing: "environment", plainPromise, stopFirst: [oldShow], keep: [roomState.stream] });
     if (seq !== roomState.cameraSeq || !roomState.room || roomState.room.id !== roomId) {
       freshShow.getTracks().forEach((t) => t.stop());
       return;
@@ -6957,7 +7036,6 @@ $("chat-more").addEventListener("click", () => {
   $("chat-more").setAttribute("aria-expanded", opening ? "true" : "false");
 });
 $("chat-talk").addEventListener("click", () => {
-  primeSpeech();
   if (chatContinuous) { stopChatContinuous(); return; }
   if (micMuted) setMicMuted(false);
   startChatContinuous();
@@ -7074,7 +7152,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 133;
+const SHELL_VERSION = 134;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */
@@ -8165,9 +8243,10 @@ $("social-voice").addEventListener("click", async () => {
     socialState.voiceRecorder.stop();
     return;
   }
+  const plainPromise = plainMediaPromise({ video: false, audio: true });
   try {
     const stream = await acquireMedia({ video: false, audio: true,
-      keep: [socialState.localStream] });
+      plainPromise, keep: [socialState.localStream] });
     const recorder = makeRecorder(stream, "audio").rec;
     const chunks = [];
     recorder.ondataavailable = (e) => chunks.push(e.data);
@@ -8390,6 +8469,7 @@ function socialCallDetail() {
   const fmt = (o) => Object.entries(o).map(([k, v]) => k + "×" + v).join(", ") || "none yet";
   const pc = socialState.pc;
   $("social-call-detail").textContent =
+    (socialState.mediaNote ? socialState.mediaNote + " · " : "") +
     "Connection: " + (pc ? pc.connectionState : "—") +
     " · ICE: " + (pc ? pc.iceConnectionState : "—") +
     " · sent: " + fmt(socialState.iceLocal) +
@@ -8496,12 +8576,18 @@ async function socialRestartIce() {
       "Failed — could not reconnect; the free relay may be busy. Try again.");
   }
 }
-async function socialGetMedia(kind) {
+async function socialGetMedia(kind, plainPromise) {
   const stream = await forceReleaseAndAcquire(
-    { audio: true, video: kind === "video" });
+    { audio: true, video: kind === "video", plainPromise,
+      allowAudioOnlyFallback: kind === "video" });
   socialState.localStream = stream;
+  const hasVideo = stream.getVideoTracks().length > 0;
+  socialState.mediaNote = (kind === "video" && !hasVideo)
+    ? "Camera stuck — audio-only call" : "";
   $("social-local-video").srcObject = stream;
-  $("social-local-video").classList.toggle("hidden", kind !== "video");
+  $("social-local-video").classList.toggle("hidden", !hasVideo);
+  $("social-call-camera").classList.toggle("hidden", !hasVideo);
+  if (socialState.mediaNote) socialCallDetail();
   return stream;
 }
 async function socialApplyRemoteIce() {
@@ -8575,11 +8661,18 @@ function socialPollCall() {
 }
 async function startSocialCall(kind) {
   if (!socialState.peer || socialState.call) return;
+  // Plain camera/mic synchronously inside the call tap, before
+  // any UI work, await, or audio priming.
+  const plainPromise = plainMediaPromise(
+    { video: kind === "video", audio: true });
   const peer = socialState.peer;
   const seq = ++socialState.callSeq;
   try {
+    socialState.mediaNote = "";
     socialCallUi("@" + peer.username, "Calling…", false);
-    const stream = await socialGetMedia(kind);
+    const stream = await socialGetMedia(kind, plainPromise);
+    if (kind === "video" && !stream.getVideoTracks().length)
+      kind = "audio"; // camera stuck: audio-only call, note shown
     const pc = await socialMakePeer();
     stream.getTracks().forEach((t) => pc.addTrack(t, stream));
     const offer = await pc.createOffer();
@@ -8616,9 +8709,13 @@ async function startSocialCall(kind) {
 async function acceptSocialCall() {
   const call = socialState.call;
   if (!call) return;
+  // Plain camera/mic synchronously inside the Accept tap.
+  const plainPromise = plainMediaPromise(
+    { video: call.kind === "video", audio: true });
   try {
+    socialState.mediaNote = "";
     socialCallUi("@" + call.peer, "Connecting…", false);
-    const stream = await socialGetMedia(call.kind);
+    const stream = await socialGetMedia(call.kind, plainPromise);
     const pc = await socialMakePeer();
     stream.getTracks().forEach((t) => pc.addTrack(t, stream));
     await pc.setRemoteDescription(JSON.parse(call.offer));
@@ -8645,7 +8742,8 @@ function endSocialCall(notify) {
     api("/api/social/calls/" + call.id + path, { method: "POST" }).catch(() => {});
   }
   if (socialState.pc) { try { socialState.pc.close(); } catch (e) {} }
-  socialState.pc = null; socialState.call = null; socialState.iceQueue = [];
+  socialState.pc = null; socialState.call = null; socialState.mediaNote = "";
+  socialState.iceQueue = [];
   socialState.remoteIceQueue = [];
   if (socialState.localStream)
     socialState.localStream.getTracks().forEach((t) => t.stop());
@@ -8677,15 +8775,18 @@ function startIncomingCallPolling() {
   }, 3000);
 }
 async function socialTestCallSetup() {
+  // Plain mic synchronously inside the Test tap.
+  const plainPromise = plainMediaPromise({ video: false, audio: true });
   const note = $("social-test-call-note");
   if (socialState.peer) {
+    if (plainPromise) plainPromise.then(stopStreamTracks, () => {});
     note.textContent = "Placing an audio test call to @" + socialState.peer.username + "…";
     return startSocialCall("audio");
   }
   note.textContent = "Checking microphone and relay…";
   let stream = null, pc = null;
   try {
-    stream = await forceReleaseAndAcquire({ audio: true, video: false });
+    stream = await forceReleaseAndAcquire({ audio: true, video: false, plainPromise });
     pc = new RTCPeerConnection(SOCIAL_ICE);
     stream.getTracks().forEach((t) => pc.addTrack(t, stream));
     const types = {};
