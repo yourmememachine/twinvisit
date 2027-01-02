@@ -149,6 +149,65 @@ function stopStreamTracks(stream) {
   if (!stream) return;
   try { stream.getTracks().forEach((t) => { try { t.stop(); } catch (e) {} }); } catch (e) {}
 }
+/* Registry of every camera/mic stream this page has opened, so a
+   stuck iOS camera can be force-released even when the holder is
+   another screen (mirror, room, social call, voice note). Canvas
+   capture streams are never registered: they hold no camera. */
+const knownMediaStreams = new Set();
+const knownRecorders = new Set();
+function trackMediaStream(stream) {
+  if (stream) knownMediaStreams.add(stream);
+  return stream;
+}
+function streamHasLive(stream, kind) {
+  try {
+    const tracks = kind === "video" ? stream.getVideoTracks() : stream.getAudioTracks();
+    return tracks.some((t) => t.readyState !== "ended");
+  } catch (e) { return false; }
+}
+/* Stop known streams that conflict with the wanted kinds (a
+   video-only request must not kill a live mic recording, and a
+   mic request must not kill a camera preview), plus recorders
+   riding on a stopped stream. Explicit keep-list wins. Returns
+   how many live streams were stopped. Never touches the unlocked
+   Maya/clone <audio> element or its src. */
+function releaseKnownMedia(opts = {}) {
+  const keep = new Set((opts.keep || []).filter(Boolean));
+  const stopped = [];
+  for (const stream of [...knownMediaStreams]) {
+    const liveV = streamHasLive(stream, "video");
+    const liveA = streamHasLive(stream, "audio");
+    if (!liveV && !liveA) { knownMediaStreams.delete(stream); continue; }
+    if (keep.has(stream)) continue;
+    const conflicts = (opts.wantVideo && liveV) || (opts.wantAudio && liveA) ||
+      (!opts.wantVideo && !opts.wantAudio);
+    if (!conflicts) continue;
+    stopped.push(stream);
+    knownMediaStreams.delete(stream);
+  }
+  for (const rec of [...knownRecorders]) {
+    if (!rec || rec.state === "inactive") { knownRecorders.delete(rec); continue; }
+    if (rec.stream && stopped.includes(rec.stream)) {
+      try { rec.stop(); } catch (e) { /* already stopping */ }
+    }
+  }
+  for (const stream of stopped) stopStreamTracks(stream);
+  if (stopped.length) {
+    document.querySelectorAll("video").forEach((v) => {
+      if (v.srcObject && stopped.includes(v.srcObject)) v.srcObject = null;
+    });
+  }
+  return stopped.length;
+}
+function cameraDiagnostic(e) {
+  const name = (e && e.name) || "Error";
+  return name + " inapp=" + inAppBrowser() + " safari=" + realSafari();
+}
+function logCameraError(e, phase) {
+  const detail = cameraDiagnostic(e) + " phase=" + phase;
+  try { console.warn("Camera error:", detail); } catch (err) { /* no console */ }
+  reportError("camera", new Error(detail));
+}
 const IN_APP_TOKENS =
   /FBAN|FBAV|FBIOS|FB_IAB|Instagram|Line\/|MicroMessenger|Twitter|Snapchat|TikTok|WhatsApp|Telegram|GSA\/|Messenger|Pinterest|Reddit|LinkedInApp|KakaoTalk|Viber|Discord|Slack|WeChat/;
 function realSafari() {
@@ -231,30 +290,40 @@ function cameraErrorMessage(e, what) {
   // InvalidStateError (busy camera etc.) gets the retry message
   // below, never the "open in Safari" wall it is already inside.
   if (name === "InvalidStateError" && inAppBrowser()) showSafariCameraOverlay();
+  let msg;
   if (name === "NotAllowedError" || name === "SecurityError")
-    return thing + " blocked. Tap Allow when asked — if no popup, iPhone Settings → Safari → Camera → Allow and Microphone → Allow, then tap Record again.";
-  if (name === "InvalidStateError" && inAppBrowser())
-    return thing + " can't start inside this app's browser. Open twinvisit.com in Safari (the blue compass app), sign in there, and tap Record — Safari can use your camera and microphone.";
-  if (name === "InvalidStateError")
-    return thing + " got stuck starting. Close other apps using the camera, refresh this page, and tap Record again. If it still fails, open twinvisit.com in Safari.";
-  if (name === "NotFoundError" || name === "OverconstrainedError")
-    return "No camera or microphone found on this device. Try another phone or browser, then tap Record again.";
-  if (name === "NotReadableError" || name === "AbortError")
-    return "Camera is busy in another app. Close it, then tap Record again.";
-  return thing + " could not start. Please allow camera + microphone and tap Record again — or open twinvisit.com in Safari.";
+    msg = thing + " blocked. Tap Allow when asked — if no popup, iPhone Settings → Safari → Camera → Allow and Microphone → Allow, then tap Record again.";
+  else if (name === "InvalidStateError" && inAppBrowser())
+    msg = thing + " can't start inside this app's browser. Open twinvisit.com in Safari (the blue compass app), sign in there, and tap Record — Safari can use your camera and microphone.";
+  else if (name === "InvalidStateError")
+    msg = thing + " got stuck starting. Close other apps using the camera, fully close TwinVisit and reopen it, then tap Record again. If it still fails, check iPhone Settings → Safari → Camera and Microphone are set to Allow, or restart the phone.";
+  else if (name === "NotFoundError" || name === "OverconstrainedError")
+    msg = "No camera or microphone found on this device. Try another phone or browser, then tap Record again.";
+  else if (name === "NotReadableError" || name === "AbortError")
+    msg = "Camera is busy in another app. Close it, then tap Record again.";
+  else
+    msg = thing + " could not start. Please allow camera + microphone and tap Record again.";
+  // Safe diagnostic: error name only, no device/user data.
+  return name ? msg + " (" + name + ")" : msg;
 }
 async function acquireMedia(opts) {
   const wantVideo = opts.video !== false, wantAudio = !!opts.audio;
+  const keep = opts.keep || [];
+  // Force-release: caller-named streams plus every known stream
+  // conflicting with this request, then give iOS time to let go.
   (opts.stopFirst || []).forEach(stopStreamTracks);
-  if (opts.stopFirst && opts.stopFirst.some(Boolean))
-    await new Promise((r) => setTimeout(r, 300)); // let iOS release the camera
+  const released = releaseKnownMedia({ wantVideo, wantAudio, keep });
+  if (released || (opts.stopFirst && opts.stopFirst.some(Boolean)) || opts.forceRelease)
+    await new Promise((r) => setTimeout(r, opts.releaseDelay ?? 600));
   // Always try getUserMedia first, even when the UA looks in-app:
   // detection is a hint, not proof (SFSafariViewController and some
   // WKWebViews can use the camera). The Safari overlay appears only
   // after a real InvalidStateError failure in a non-Safari browser.
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    const e = new Error("no mediaDevices"); e.name = "InvalidStateError";
+    logCameraError(e, "no-mediadevices");
     if (inAppBrowser()) showSafariCameraOverlay();
-    const e = new Error("no mediaDevices"); e.name = "InvalidStateError"; throw e;
+    throw e;
   }
   const facing = opts.facing || "user";
   const idealVideo = { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } };
@@ -272,31 +341,60 @@ async function acquireMedia(opts) {
     attempts.push({ video: false, audio: idealAudio });
     attempts.push({ video: false, audio: true });
   }
-  let lastErr = null, partial = null;
-  for (const c of attempts) {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia(c);
-      const hasV = stream.getVideoTracks().length > 0;
-      const hasA = stream.getAudioTracks().length > 0;
-      if ((!wantVideo || hasV) && (!wantAudio || hasA)) {
-        if (partial) { partial.getTracks().forEach((t) => stream.addTrack(t)); }
-        return stream;
+  // Two rounds: the full fallback chain, then — for stuck/busy
+  // errors only — release everything again, wait longer, and run
+  // the chain once more. A permission refusal stops at once:
+  // retrying only re-prompts.
+  let lastErr = null;
+  const loggedNames = new Set();
+  for (let round = 0; round < 2; round++) {
+    let partial = null;
+    for (const c of attempts) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia(c);
+        const hasV = stream.getVideoTracks().length > 0;
+        const hasA = stream.getAudioTracks().length > 0;
+        if ((!wantVideo || hasV) && (!wantAudio || hasA)) {
+          if (partial) { partial.getTracks().forEach((t) => stream.addTrack(t)); }
+          return trackMediaStream(stream);
+        }
+        // One kind only: keep it and let the next attempt fetch the other.
+        if (!partial) partial = stream;
+        else { stream.getTracks().forEach((t) => partial.addTrack(t)); }
+        if ((!wantVideo || partial.getVideoTracks().length) &&
+            (!wantAudio || partial.getAudioTracks().length))
+          return trackMediaStream(partial);
+      } catch (e) {
+        lastErr = e;
+        if (!loggedNames.has(e && e.name)) {
+          loggedNames.add(e && e.name);
+          logCameraError(e, "round" + round);
+        }
+        if (e && (e.name === "NotAllowedError" || e.name === "SecurityError")) {
+          stopStreamTracks(partial);
+          throw e;
+        }
+        await new Promise((r) => setTimeout(r, 250));
       }
-      // One kind only: keep it and let the next attempt fetch the other.
-      if (!partial) partial = stream;
-      else { stream.getTracks().forEach((t) => partial.addTrack(t)); }
-      if ((!wantVideo || partial.getVideoTracks().length) &&
-          (!wantAudio || partial.getAudioTracks().length)) return partial;
-    } catch (e) {
-      lastErr = e;
-      if (e && (e.name === "NotAllowedError" || e.name === "SecurityError")) break;
-      await new Promise((r) => setTimeout(r, 250));
     }
+    stopStreamTracks(partial);
+    const retryable = lastErr && ["InvalidStateError", "NotReadableError",
+      "AbortError", "OverconstrainedError"].includes(lastErr.name);
+    if (round === 0 && retryable) {
+      releaseKnownMedia({ wantVideo, wantAudio, keep });
+      await new Promise((r) => setTimeout(r, opts.retryDelay ?? 1000));
+      continue;
+    }
+    break;
   }
-  stopStreamTracks(partial);
   if (lastErr && lastErr.name === "InvalidStateError" && inAppBrowser())
     showSafariCameraOverlay();
   throw lastErr || new Error("camera unavailable");
+}
+/* Record-button entry point: force-release every known stream,
+   wait for iOS, acquire with fallbacks + the longer second retry. */
+async function forceReleaseAndAcquire(opts = {}) {
+  return acquireMedia({ video: true, audio: true, ...opts, forceRelease: true });
 }
 
 let toastTimer = null;
@@ -527,6 +625,8 @@ function extForMime(mime, fallback) {
 function makeRecorder(stream, kind) {
   const mime = pickMime(kind);
   const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+  knownRecorders.add(rec);
+  rec.addEventListener("stop", () => knownRecorders.delete(rec));
   return { rec, mime: rec.mimeType || mime };
 }
 /* Safari/iOS MediaRecorder can yield empty/invalid MP4 chunks with a
@@ -1693,7 +1793,7 @@ $("consent-rec-btn").addEventListener("click", async () => {
   try {
     const oldConsent = consentStream, oldMirror = state.mirrorStream;
     consentStream = null; state.mirrorStream = null;
-    consentStream = await acquireMedia({ video: true, audio: true, stopFirst: [oldConsent, oldMirror] });
+    consentStream = await forceReleaseAndAcquire({ stopFirst: [oldConsent, oldMirror] });
   } catch (e) {
     $("create-error").textContent = cameraErrorMessage(e);
     $("consent-rec-label").textContent = "Tap Record to try again";
@@ -2172,7 +2272,7 @@ function setupPose(videoEl, canvas) {
 $("mirror-start").addEventListener("click", async () => {
   try {
     const oldMirror = state.mirrorStream; state.mirrorStream = null;
-    state.mirrorStream = await acquireMedia({ video: true, audio: true, stopFirst: [oldMirror, consentStream] });
+    state.mirrorStream = await forceReleaseAndAcquire({ stopFirst: [oldMirror, consentStream] });
     consentStream = null;
     $("mirror-you").srcObject = state.mirrorStream;
     $("mirror-clone").srcObject = state.mirrorStream;
@@ -4077,7 +4177,7 @@ function stopChatCamera() {
 $("chat-camera-toggle").addEventListener("click", async () => {
   if (chatState.cameraStream) { stopChatCamera(); return; }
   try {
-    const stream = await acquireMedia({ video: true, audio: false });
+    const stream = await forceReleaseAndAcquire({ video: true, audio: false });
     chatState.cameraStream = stream;
     const video = $("chat-camera");
     video.srcObject = stream;
@@ -4086,8 +4186,8 @@ $("chat-camera-toggle").addEventListener("click", async () => {
     setCallBtn(toggle, "\u{1F4F7}", "Camera on");
     toggle.setAttribute("aria-pressed", "true");
   } catch (e) {
-    $("chat-error").textContent =
-      "Camera could not start. You can still talk — the camera is optional.";
+    $("chat-error").textContent = cameraErrorMessage(e, "Camera") +
+      " You can still talk — the camera is optional.";
   }
 });
 
@@ -4162,7 +4262,7 @@ async function listenByRecording(opts) {
   if (unlockedAudio && !unlockedAudio.paused) unlockedAudio.pause();
   setAudioSession("play-and-record");
   try {
-    stream = await acquireMedia({ video: false, audio: true });
+    stream = await acquireMedia({ video: false, audio: true, keep: [chatState.cameraStream, demoState.cameraStream, socialState.localStream] });
   } catch (e) {
     fail(MIC_HELP["not-allowed"]); return;
   }
@@ -5127,7 +5227,7 @@ function stopDemoCamera() {
 $("demo-camera-toggle").addEventListener("click", async () => {
   if (demoState.cameraStream) { stopDemoCamera(); return; }
   try {
-    const stream = await acquireMedia({ video: true, audio: false });
+    const stream = await forceReleaseAndAcquire({ video: true, audio: false });
     demoState.cameraStream = stream;
     const video = $("demo-camera");
     video.srcObject = stream;
@@ -5136,8 +5236,8 @@ $("demo-camera-toggle").addEventListener("click", async () => {
     setCallBtn(toggle, "\u{1F4F7}", "Camera on");
     toggle.setAttribute("aria-pressed", "true");
   } catch (e) {
-    $("demo-status").textContent =
-      "Camera could not start — you can still talk";
+    $("demo-status").textContent = cameraErrorMessage(e, "Camera") +
+      " You can still talk.";
   }
 });
 
@@ -6395,7 +6495,7 @@ async function startRoomCamera() {
   const roomId = roomState.room && roomState.room.id;
   try {
     const oldRoom = roomState.stream; roomState.stream = null;
-    const fresh = await acquireMedia({ video: true, audio: true, stopFirst: [oldRoom] });
+    const fresh = await forceReleaseAndAcquire({ stopFirst: [oldRoom], keep: [roomState.showStream] });
     if (seq !== roomState.cameraSeq || !roomState.room || roomState.room.id !== roomId) {
       fresh.getTracks().forEach((t) => t.stop()); // left while asking
       return;
@@ -6414,7 +6514,7 @@ $("showtell-cam").addEventListener("click", async () => {
   const roomId = roomState.room && roomState.room.id;
   try {
     const oldShow = roomState.showStream; roomState.showStream = null;
-    const freshShow = await acquireMedia({ video: true, audio: false, facing: "environment", stopFirst: [oldShow] });
+    const freshShow = await forceReleaseAndAcquire({ video: true, audio: false, facing: "environment", stopFirst: [oldShow], keep: [roomState.stream] });
     if (seq !== roomState.cameraSeq || !roomState.room || roomState.room.id !== roomId) {
       freshShow.getTracks().forEach((t) => t.stop());
       return;
@@ -6785,7 +6885,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 129;
+const SHELL_VERSION = 130;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */
@@ -7711,8 +7811,11 @@ function startSocialPolling() {
   }, 3000);
 }
 function stopSocialPolling() {
-  if (socialState.pollTimer) clearInterval(socialState.pollTimer);
-  socialState.pollTimer = null;
+  // boot() can call show() before socialState is initialised.
+  try {
+    if (socialState.pollTimer) clearInterval(socialState.pollTimer);
+    socialState.pollTimer = null;
+  } catch (e) { /* not initialised yet: nothing polling */ }
 }
 async function sendSocialMessage() {
   const input = $("social-input");
@@ -7872,8 +7975,9 @@ $("social-voice").addEventListener("click", async () => {
     return;
   }
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const recorder = new MediaRecorder(stream);
+    const stream = await acquireMedia({ video: false, audio: true,
+      keep: [socialState.localStream] });
+    const recorder = makeRecorder(stream, "audio").rec;
     const chunks = [];
     recorder.ondataavailable = (e) => chunks.push(e.data);
     recorder.onstop = async () => {
@@ -7898,7 +8002,7 @@ $("social-voice").addEventListener("click", async () => {
     socialError("Recording… tap ⏹ to send.");
     setTimeout(() => { if (socialState.voiceRecorder === recorder) recorder.stop(); },
       120000);
-  } catch (e) { socialError("Microphone was not allowed."); }
+  } catch (e) { socialError(cameraErrorMessage(e, "Microphone")); }
 });
 $("social-search-btn").addEventListener("click", () => {
   const bar = $("social-chat-search");
@@ -8152,12 +8256,8 @@ async function socialRestartIce() {
   }
 }
 async function socialGetMedia(kind) {
-  const stream = await navigator.mediaDevices.getUserMedia(
-    { audio: true,
-      video: kind === "video"
-        ? { facingMode: "user", width: { ideal: 1280 },
-            height: { ideal: 720 } }
-        : false });
+  const stream = await forceReleaseAndAcquire(
+    { audio: true, video: kind === "video" });
   socialState.localStream = stream;
   $("social-local-video").srcObject = stream;
   $("social-local-video").classList.toggle("hidden", kind !== "video");
@@ -8257,7 +8357,7 @@ async function startSocialCall(kind) {
     $("social-call-status").textContent = e.message &&
       e.message.includes("can't be made")
       ? e.message
-      : "Camera or microphone was not allowed, or the call could not start.";
+      : cameraErrorMessage(e);
     setTimeout(() => endSocialCall(true), 1800);
   }
 }
@@ -8278,8 +8378,7 @@ async function acceptSocialCall() {
     socialState.restartSeqSeen = 0; socialState.restartAnsweredSeq = 0;
     socialPollCall();
   } catch (e) {
-    $("social-call-status").textContent =
-      "Camera or microphone was not allowed.";
+    $("social-call-status").textContent = cameraErrorMessage(e);
     setTimeout(() => endSocialCall(true), 1600);
   }
 }
