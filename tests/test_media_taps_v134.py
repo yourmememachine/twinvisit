@@ -8,8 +8,7 @@ def seg(start, end):
 
 def test_media_tap_selector_covers_all():
     sel = seg("const MEDIA_TAP_SELECTOR =", "function primeSpeechUnlessRecording")
-    for bid in ("social-call-video","social-call-audio","social-call-accept",
-                "social-test-call-btn","social-voice","demo-talk","chat-talk",
+    for bid in ("social-voice","demo-talk","chat-talk",
                 "demo-mic","chat-mic","demo-camera-toggle","chat-camera-toggle",
                 "mirror-start","room-cam","showtell-cam","consent-rec-btn",
                 "native-camera-btn"):
@@ -22,7 +21,7 @@ def test_plain_first_in_call_accept_test():
     assert start.index("plainMediaPromise(") < start.index("await socialGetMedia")
     accept = seg("async function acceptSocialCall", "function endSocialCall")
     assert accept.index("plainMediaPromise(") < accept.index("socialCallUi(")
-    test = seg("async function socialTestCallSetup", '$("social-test-call-btn")')
+    test = seg("async function socialTestCallSetup", 'if (SOCIAL_CALLS_ENABLED')
     assert test.index("plainMediaPromise(") < test.index("forceReleaseAndAcquire")
 
 def test_plain_first_other_media_taps():
@@ -52,6 +51,6 @@ def test_audio_only_call_fallback():
     assert 'kind = "audio"' in start
 
 def test_shell_134():
-    assert "SHELL_VERSION = 134" in (ROOT / "app/main.py").read_text()
-    assert "SHELL_VERSION = 134" in JS
-    assert "twinvisit-shell-v134" in (ROOT / "static/sw.js").read_text()
+    assert "SHELL_VERSION = 135" in (ROOT / "app/main.py").read_text()
+    assert "SHELL_VERSION = 135" in JS
+    assert "twinvisit-shell-v135" in (ROOT / "static/sw.js").read_text()

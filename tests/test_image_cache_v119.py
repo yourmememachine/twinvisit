@@ -47,4 +47,4 @@ def test_client_retry3_and_shell():
     assert "n < 3" in JS and "imageAsk ? 120000" in JS
     assert "(?:id|prompt)=" in JS
     assert "brain.cached_image(id)" in MAIN
-    assert "SHELL_VERSION = 134" in MAIN and "SHELL_VERSION = 134" in JS
+    assert "SHELL_VERSION = 135" in MAIN and "SHELL_VERSION = 135" in JS

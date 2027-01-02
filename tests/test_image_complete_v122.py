@@ -115,6 +115,6 @@ def test_cached_partial_is_evicted_and_regenerated(monkeypatch):
 def test_no_repair_code_left_and_shell_122():
     src = (ROOT / "app/brain.py").read_text()
     assert 'raw + b"\\xff\\xd9"' not in src
-    assert "SHELL_VERSION = 134" in (ROOT / "app/main.py").read_text()
-    assert "SHELL_VERSION = 134" in (ROOT / "static/app.js").read_text()
-    assert "twinvisit-shell-v134" in (ROOT / "static/sw.js").read_text()
+    assert "SHELL_VERSION = 135" in (ROOT / "app/main.py").read_text()
+    assert "SHELL_VERSION = 135" in (ROOT / "static/app.js").read_text()
+    assert "twinvisit-shell-v135" in (ROOT / "static/sw.js").read_text()

@@ -42,7 +42,7 @@ def test_maya_english_voice_is_hfc_female():
 def test_shell_v71():
     assert "SHELL_VERSION = 73" in (ROOT / "app/main.py").read_text()
     assert "SHELL_VERSION = 73" in (ROOT / "static/app.js").read_text()
-    assert "twinvisit-shell-v134" in (ROOT / "static/sw.js").read_text()
+    assert "twinvisit-shell-v135" in (ROOT / "static/sw.js").read_text()
 
 
 

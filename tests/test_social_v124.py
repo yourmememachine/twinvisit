@@ -97,7 +97,7 @@ def test_ui_and_turn_and_push_wiring():
               "social-receipts-toggle", "social-pinned-bar",
               "social-attach", "social-voice", "social-menu",
               "social-new-group", "social-show-archived",
-              "social-call-speaker", "social-chat-search-input"):
+              "social-chat-search-input"):
         assert f'id="{i}"' in HTML, i
     assert "openrelay.metered.ca" in JS and "turn.bistri.com" in JS
     assert "relay.metered.ca" not in JS.replace("openrelay.metered.ca", "")

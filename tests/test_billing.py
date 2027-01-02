@@ -31,6 +31,9 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("TWINVISIT_FREE_TALK_SECONDS", "600")
     monkeypatch.setenv("TWINVISIT_FREE_MAX_FAMILY", "1")
     monkeypatch.setenv("TWINVISIT_FREE_MAX_MEMORIES", "10")
+    # Dormant billing logic is exercised with enforcement on;
+    # production default (v135) is off — see test_no_calls_no_pricing_v135.
+    monkeypatch.setenv("TWINVISIT_BILLING_ENFORCEMENT", "1")
     from app import db, mailer, ratelimit
     ratelimit.reset()
     mailer.outbox.clear()
@@ -309,22 +312,16 @@ def test_webhook_unconfigured_and_cancel_free(client):
     assert res.status_code == 409
 
 
-def test_pricing_ui_present():
+def test_pricing_ui_removed_v135():
     html = (ROOT / "static/index.html").read_text()
     js = (ROOT / "static/app.js").read_text()
-    assert "10 minutes free" in html
-    assert "Start free. Continue for $5/month billed annually." in html
-    assert "$7.99" in html and "$59.99" in html
-    assert "$14.99" in html and "$119.99" in html
-    assert "$4.99 per 100" in html
-    assert "Export your memories" in html or "export your memories" in html
-    assert 'id="view-plans"' in html
-    assert "talk_minutes_remaining" in js
-    assert "PRICE_I18N" in js
-    for code in ("hi-IN", "te-IN", "zh-CN", "ar-SA"):
-        assert code in js.split("PRICE_I18N")[1].split("};")[0]
-    assert "twinvisit-shell-v134" in (ROOT / "static/sw.js").read_text()
-    # No payment secrets in the repo surface.
+    # No pricing visible anywhere in the app UI (owner, v135).
+    for needle in ("Start free. Continue", "$7.99", "$59.99",
+                   "$14.99", "$119.99", "$4.99", "See plans",
+                   'id="view-plans"', "plan-buy", "Your plan"):
+        assert needle not in html, needle
+    assert "const PRICING_UI_ENABLED = false" in js
+    assert "twinvisit-shell-v135" in (ROOT / "static/sw.js").read_text()
     for path in ("app/billing.py", "static/app.js", "static/index.html"):
         text = (ROOT / path).read_text()
         assert "sk_live" not in text and "whsec_" not in text

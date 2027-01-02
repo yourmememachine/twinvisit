@@ -552,6 +552,7 @@ function greetAvatar(id) {
 }
 
 function show(view) {
+  if (view === "plans") view = "home"; // pricing UI removed for now
   if (view === "talk") view = "chat"; // declutter: Talk means the video call
   if (view === "lines") view = "talk"; // say-a-line / translate screen
   /* Leaving Maya must never leak typing mode: it hid every call
@@ -566,7 +567,7 @@ function show(view) {
     .forEach(([v, sheet, btn]) => {
       if (view === v) { $(sheet).classList.add("hidden"); $(btn).setAttribute("aria-expanded", "false"); }
     });
-  ["auth", "demo", "home", "create", "chat", "mirror", "talk", "clones", "privacy", "connections", "settings", "live", "plans", "social"].forEach((v) => {
+  ["auth", "demo", "home", "create", "chat", "mirror", "talk", "clones", "privacy", "connections", "settings", "live", "social"].forEach((v) => {
     $("view-" + v).classList.toggle("hidden", v !== view);
   });
   window.scrollTo(0, 0);
@@ -601,10 +602,8 @@ function show(view) {
     ["conn-error", "shared-error", "inbox-error"].forEach((i) => { const e = $(i); if (e) e.textContent = ""; });
     loadConnections(); loadInbox();
   }
-  if (view === "settings") { loadVault(); loadPlan(); }
+  if (view === "settings") { loadVault(); }
   if (view === "social") openSocial(); else stopSocialPolling();
-  if (view === "plans") loadPlan();
-  if (view === "home" || view === "chat") loadPlan();
   if (view === "live") {
     loadLive();
     /* Returning to a still-open room resumes its polling (leaving
@@ -2798,9 +2797,7 @@ window.addEventListener("pageshow", () => { speechPrimed = false; if (!unlockedA
 const MEDIA_TAP_SELECTOR =
   "#consent-rec-btn, #create-finish, #record-retake, " +
   "#native-camera-btn, #native-audio-btn, " +
-  "#social-call-video, #social-call-audio, #social-call-accept, " +
-  "#social-call-end, #social-call-mute, #social-call-camera, " +
-  "#social-call-speaker, #social-test-call-btn, #social-voice, " +
+  "#social-voice, " +
   "#demo-talk, #chat-talk, #demo-mic, #chat-mic, " +
   "#demo-camera-toggle, #chat-camera-toggle, " +
   "#mirror-start, #mirror-record, #room-cam, #showtell-cam, " +
@@ -4285,15 +4282,13 @@ async function chatSend(textOverride, spokenLanguage, opts) {
     chatState.sessionId = res.session_id;
     try { localStorage.setItem("twinvisit-talk-" + clone.id, String(res.session_id)); } catch (e) {}
     chatState.lang = res.language || chatState.lang;
-    if (res.billing) renderPlan(res.billing);
     if (speakReply) await chatSpeakReply(res.answer, clone, res.language, startedAt, res.emotion);
     else { chatBubble(res.answer, false); setChatMode("idle"); }
     renderPastTalks();
   } catch (e) {
     setChatMode("idle");
     $("chat-error").textContent = e.message;
-    if (e.status === 402) { loadPlan(); show("plans"); }
-    else scheduleRelisten("chat", 500);
+    scheduleRelisten("chat", 500);
   }
 }
 $("chat-send").addEventListener("click", () => chatSend());
@@ -7152,7 +7147,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 134;
+const SHELL_VERSION = 135;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */
@@ -7271,7 +7266,10 @@ function syncKeyboardInset() {
   syncKeyboardInset();
 })();
 
-/* ---------- plans: Free 10 minutes, Plus, Legacy Family ---------- */
+/* ---------- plans: pricing UI removed for now (owner) ----------
+   Backend billing stays dormant; nothing here may render pricing,
+   plan lines or metering prompts while this is false. */
+const PRICING_UI_ENABLED = false;
 const PRICE_I18N = {
   "en-US": ["Start free. Continue for $5/month billed annually.", "10 minutes free — talk with your Twin, no card needed"],
   "hi-IN": ["मुफ़्त शुरू कीजिए। सालाना भुगतान पर $5/माह से जारी रखिए।", "10 मिनट मुफ़्त — अपने Twin से बात कीजिए, कार्ड नहीं चाहिए"],
@@ -7289,6 +7287,7 @@ const PRICE_I18N = {
   "zh-TW": ["免費開始。年付每月僅需 $5 繼續使用。", "免費 10 分鐘 — 和你的 Twin 聊天，無需銀行卡"],
 };
 function applyPricingLanguage(code) {
+  if (!PRICING_UI_ENABLED) return;
   const t = PRICE_I18N[code] || PRICE_I18N["en-US"];
   if ($("pricing-heading")) $("pricing-heading").textContent = t[0];
   if ($("plans-heading")) $("plans-heading").textContent = t[0];
@@ -7314,6 +7313,7 @@ function planLineText(plan) {
 }
 
 function renderPlan(plan) {
+  if (!PRICING_UI_ENABLED) return;
   state.plan = plan;
   const line = planLineText(plan);
   if ($("home-plan-line")) $("home-plan-line").textContent = line;
@@ -7357,6 +7357,7 @@ function renderPlan(plan) {
 }
 
 async function loadPlan() {
+  if (!PRICING_UI_ENABLED) return;
   if (!state.token) { renderPlan(null); return; }
   try { renderPlan(await api("/api/billing/me")); }
   catch (e) { /* plan line simply stays as-is */ }
@@ -7404,6 +7405,7 @@ $("plan-cancel")?.addEventListener("click", async () => {
 
 /* Returning from hosted checkout. */
 (function billingReturn() {
+  if (!PRICING_UI_ENABLED) return;
   const q = window.location.hash;
   if (q !== "#billing-success" && q !== "#billing-cancelled") return;
   history.replaceState(null, "", window.location.pathname);
@@ -7425,6 +7427,11 @@ applyPricingLanguage(state.guideLanguage || "en-US");
    Calls are WebRTC peer-to-peer; the server only carries signaling.
    Free public demo TURN relays help strict NATs, but they can be
    busy or down — the call screen says so honestly on failure. */
+/* People calls removed for now (owner): Messages is text,
+   attachments, voice notes and groups only. Call code below stays
+   dormant behind this flag; no call UI exists in the DOM and no
+   incoming-call polling runs while it is false. */
+const SOCIAL_CALLS_ENABLED = false;
 const socialState = { me: null, keyPair: null, peer: null, group: null,
   aesKey: null, keyCache: {}, pollTimer: null, incomingTimer: null,
   call: null, pc: null, localStream: null, iceAfter: 0, callTimer: null,
@@ -7681,8 +7688,6 @@ async function openSocialThread(person) {
   $("social-peer-avatar").textContent =
     (person.display_name || person.username || "?").slice(0, 1).toUpperCase();
   renderSocialPeerSub();
-  $("social-call-audio").classList.remove("hidden");
-  $("social-call-video").classList.remove("hidden");
   $("social-messages").innerHTML = "";
   socialError(person.public_key ? ""
     : "This person has not set up encrypted messages yet.");
@@ -7700,8 +7705,6 @@ async function openSocialGroup(group) {
     (group.name || "G").slice(0, 1).toUpperCase();
   $("social-peer-sub").textContent =
     group.members.map((m) => "@" + m.username).join(", ");
-  $("social-call-audio").classList.add("hidden");
-  $("social-call-video").classList.add("hidden");
   $("social-messages").innerHTML = "";
   socialError("");
   await pollSocialMessages(true);
@@ -8437,7 +8440,7 @@ $("social-push-btn").addEventListener("click", async () => {
       await api("/api/social/push/subscribe",
         { method: "POST", body: sub.toJSON() });
       $("social-push-note").textContent =
-        "Notifications are on — new messages and calls will reach this " +
+        "Notifications are on — new messages will reach this " +
         "device even when TwinVisit is closed.";
     }
   } catch (e) {
@@ -8466,6 +8469,7 @@ function socialCandidateType(candidate) {
   return m ? m[1] : "unknown";
 }
 function socialCallDetail() {
+  if (!$("social-call-detail")) return;
   const fmt = (o) => Object.entries(o).map(([k, v]) => k + "×" + v).join(", ") || "none yet";
   const pc = socialState.pc;
   $("social-call-detail").textContent =
@@ -8482,6 +8486,7 @@ function socialSetCallState(stateName, status) {
   socialCallDetail();
 }
 function socialCallUi(name, status, incoming) {
+  if (!SOCIAL_CALLS_ENABLED || !$("social-call-overlay")) return;
   $("social-call-overlay").classList.remove("hidden");
   $("social-call-name").textContent = name;
   socialSetCallState(incoming ? "ringing" : "connecting", status);
@@ -8660,6 +8665,7 @@ function socialPollCall() {
   }, 1200);
 }
 async function startSocialCall(kind) {
+  if (!SOCIAL_CALLS_ENABLED) return;
   if (!socialState.peer || socialState.call) return;
   // Plain camera/mic synchronously inside the call tap, before
   // any UI work, await, or audio priming.
@@ -8707,6 +8713,7 @@ async function startSocialCall(kind) {
   }
 }
 async function acceptSocialCall() {
+  if (!SOCIAL_CALLS_ENABLED) return;
   const call = socialState.call;
   if (!call) return;
   // Plain camera/mic synchronously inside the Accept tap.
@@ -8748,11 +8755,12 @@ function endSocialCall(notify) {
   if (socialState.localStream)
     socialState.localStream.getTracks().forEach((t) => t.stop());
   socialState.localStream = null;
-  $("social-remote-video").srcObject = null;
-  $("social-local-video").srcObject = null;
-  $("social-call-overlay").classList.add("hidden");
+  if ($("social-remote-video")) $("social-remote-video").srcObject = null;
+  if ($("social-local-video")) $("social-local-video").srcObject = null;
+  if ($("social-call-overlay")) $("social-call-overlay").classList.add("hidden");
 }
 function startIncomingCallPolling() {
+  if (!SOCIAL_CALLS_ENABLED) return;
   if (socialState.incomingTimer) return;
   socialState.incomingTimer = setInterval(async () => {
     if (!state.user || socialState.call || socialState.incomingPollBusy) return;
@@ -8775,6 +8783,7 @@ function startIncomingCallPolling() {
   }, 3000);
 }
 async function socialTestCallSetup() {
+  if (!SOCIAL_CALLS_ENABLED) return;
   // Plain mic synchronously inside the Test tap.
   const plainPromise = plainMediaPromise({ video: false, audio: true });
   const note = $("social-test-call-note");
@@ -8808,6 +8817,7 @@ async function socialTestCallSetup() {
     if (stream) stream.getTracks().forEach((t) => t.stop());
   }
 }
+if (SOCIAL_CALLS_ENABLED && $("social-test-call-btn")) {
 $("social-test-call-btn").addEventListener("click", socialTestCallSetup);
 $("social-call-audio").addEventListener("click", () => startSocialCall("audio"));
 $("social-call-video").addEventListener("click", () => startSocialCall("video"));
@@ -8840,3 +8850,4 @@ $("social-call-speaker").addEventListener("click", async (e) => {
   remote.muted = false;
   remote.volume = 1;
 });
+}

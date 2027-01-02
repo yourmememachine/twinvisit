@@ -126,7 +126,16 @@ def _parse_stamp(value):
         return None
 
 
+def enforcement_enabled() -> bool:
+    """Pricing/metering removed for now (owner): billing logic
+    stays dormant and nothing blocks use unless explicitly
+    re-enabled with TWINVISIT_BILLING_ENFORCEMENT=1."""
+    return os.environ.get("TWINVISIT_BILLING_ENFORCEMENT") == "1"
+
+
 def is_exempt(user: dict, row=None) -> bool:
+    if not enforcement_enabled():
+        return True
     if (user.get("email") or "").lower() in owner_emails():
         return True
     row = row if row is not None else _row(user["id"])

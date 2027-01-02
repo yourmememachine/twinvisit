@@ -13,13 +13,14 @@ def test_no_fake_language_prepend_and_presence_exists():
     assert 'renderSocialPeerSub' in JS and 'socialLastSeen(p.last_seen)' in JS
     assert 'loadSocialConversations();\n  }, 3000)' in JS
 def test_shell_133():
-    assert 'SHELL_VERSION = 134' in (ROOT/'app/main.py').read_text()
-    assert 'twinvisit-shell-v134' in (ROOT/'static/sw.js').read_text()
+    assert 'SHELL_VERSION = 135' in (ROOT/'app/main.py').read_text()
+    assert 'twinvisit-shell-v135' in (ROOT/'static/sw.js').read_text()
 
 def test_call_state_test_button_and_ice_guards():
     html=(ROOT/'static/index.html').read_text()
-    assert 'id="social-test-call-btn"' in html and 'Test audio call' in html
-    assert 'id="social-call-detail"' in html and 'data-state="idle"' in html
+    # v135: people-call UI removed from DOM entirely
+    assert 'id="social-test-call-btn"' not in html and 'Test audio call' not in html
+    assert 'id="social-call-detail"' not in html
     for needle in ('socialSetCallState("ringing", "Ringing…")',
                    'socialSetCallState("connected", "Connected")',
                    'socialSetCallState("failed"',

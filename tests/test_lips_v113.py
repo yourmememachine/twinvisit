@@ -5,9 +5,9 @@ ROOT = Path(__file__).resolve().parent.parent
 JS = (ROOT/"static/app.js").read_text(); CSS = (ROOT/"static/style.css").read_text()
 
 def test_shell_v113():
-    assert "SHELL_VERSION = 134" in (ROOT/"app/main.py").read_text()
-    assert "SHELL_VERSION = 134" in JS
-    assert "twinvisit-shell-v134" in (ROOT/"static/sw.js").read_text()
+    assert "SHELL_VERSION = 135" in (ROOT/"app/main.py").read_text()
+    assert "SHELL_VERSION = 135" in JS
+    assert "twinvisit-shell-v135" in (ROOT/"static/sw.js").read_text()
 
 def test_predecode_and_lead_offset():
     # levels decode in parallel with play start, not after onplaying
