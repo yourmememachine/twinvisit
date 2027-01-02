@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TwinVisit">
-<link rel="stylesheet" href="/style.css?v=140">
+<link rel="stylesheet" href="/style.css?v=141">
 <link rel="preload" as="image" href="/avatar/maya.webp">
 <link rel="preload" as="image" href="/avatar/clone.webp">
 </head>
@@ -126,7 +126,7 @@
       <div class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></div>
       <p id="demo-hint" class="chat-hint hidden">Tap to interrupt</p>
       <p id="demo-status" class="chat-status" aria-live="polite">Here with you</p>
-      <p id="demo-diag" class="chat-diag" aria-hidden="true"></p><span id="build-stamp" class="build-stamp">build v140</span>
+      <p id="demo-diag" class="chat-diag" aria-hidden="true"></p><span id="build-stamp" class="build-stamp">build v141</span>
       <span class="watermark">TwinVisit</span>
     </div>
     <div class="chat-scroll" id="demo-scroll">
@@ -222,7 +222,7 @@
         <span id="consent-timer" class="record-timer" aria-live="polite"></span>
       </div>
       <div id="native-capture-fallback" class="native-capture">
-        <p class="fine center">Or record with your phone camera — about 35 seconds: read the phrase above, then the paragraph aloud.</p>
+        <p class="fine center">Or record with your phone camera — about 35 seconds: quiet room, even light facing you, phone steady — read the phrase above, then the paragraph aloud.</p>
         <button id="native-camera-btn" type="button" class="btn secondary wide">Use iPhone Camera instead</button>
         <input id="native-camera-input" type="file" accept="video/*" capture="user" class="hidden" aria-label="Record with iPhone Camera">
         <button id="native-audio-btn" type="button" class="btn small ghost">Use voice recorder instead (voice only)</button>
@@ -234,7 +234,7 @@
       </div>
       <p id="guide-stop-note" class="fine center">You can stop at any time — nothing is saved until you finish.</p>
       <p id="record-prompt" class="phrase hidden" aria-live="polite"></p>
-      <p class="fine" id="record-guide-note">Face the light, phone at eye level. Read aloud, then follow the prompts.</p>
+      <p class="fine" id="record-guide-note">Quiet room. Even light on your face — face a window or lamp. Phone steady at eye level, head and shoulders filling the guide. Read aloud, then follow the prompts. Dark, noisy or shaky takes are rejected so your Twin learns you properly.</p>
       <p id="sample-status" class="fine center">One guided recording. It stops by itself.</p>
       <label class="checkbox"><input id="record-quick" type="checkbox"> <span id="record-quick-label">Quick mode — calm face + reading only (about 35 seconds)</span></label>
       <audio id="sample-preview" controls class="hidden"></audio>
@@ -856,6 +856,6 @@
 </nav>
 
 <script src="/vendor/mediapipe-pose/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk"></script>
-<script src="/app.js?v=140"></script>
+<script src="/app.js?v=141"></script>
 </body>
 </html>

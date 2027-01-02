@@ -37,8 +37,8 @@ def test_every_acquire_audio_attempt_sets_capture_session():
 
 
 def test_shell_139():
-    assert "SHELL_VERSION = 140" in (ROOT / "app/main.py").read_text()
-    assert "SHELL_VERSION = 140" in JS
-    assert "twinvisit-shell-v140" in (ROOT / "static/sw.js").read_text()
+    assert "SHELL_VERSION = 141" in (ROOT / "app/main.py").read_text()
+    assert "SHELL_VERSION = 141" in JS
+    assert "twinvisit-shell-v141" in (ROOT / "static/sw.js").read_text()
     html = (ROOT / "static/index.html").read_text()
-    assert "/app.js?v=140" in html and "/style.css?v=140" in html
+    assert "/app.js?v=141" in html and "/style.css?v=141" in html

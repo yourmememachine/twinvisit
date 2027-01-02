@@ -2137,3 +2137,8 @@ body.demo-fullscreen #maya-tabs { border: 0; box-shadow: none;
   #auth-welcome .hero { font-size: 54px; }
   #auth-welcome .landing-actions { max-width: 520px; }
 }
+
+/* v141: still face only — mouth/blink move, never whole-frame sway. */
+.chat-clone-video.mouth-pulse,.chat-clone-video.mouth-open{
+  animation:none!important;transform:none!important}
+#demo-avatar .face-base,#chat-avatar .face-base{animation:none!important}

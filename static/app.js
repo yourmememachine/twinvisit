@@ -2197,6 +2197,9 @@ $("consent-rec-btn").addEventListener("click", async () => {
      only counts when real speech is heard; silence extends the
      step with a plain hint instead of accepting a dead sample. */
   let micAnalyser = null, micData = null, voicedTicks = 0, readTicks = 0;
+  const quality = { n:0, brightness:0, uneven:0, faceContrast:0, shake:0,
+                    prevAll:null, ambient:[], speech:[] };
+  state.recordingQuality = null;
   try {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (AC && consentStream.getAudioTracks().length) {
@@ -2265,6 +2268,17 @@ $("consent-rec-btn").addEventListener("click", async () => {
     }
     stepIdx++; stepStart = now;
     if (stepIdx >= steps.length) {
+      if (quality.n) {
+        const med = (a) => a.length ? [...a].sort((x,y)=>x-y)[Math.floor(a.length/2)] : null;
+        const amb = med(quality.ambient), sp = med(quality.speech.filter((v)=>v>0.03));
+        state.recordingQuality = {
+          brightness: quality.brightness / quality.n,
+          uneven: quality.uneven / quality.n,
+          faceContrast: quality.faceContrast / quality.n,
+          shake: quality.shake / Math.max(1, quality.n - 1),
+          noiseRatio: amb != null && sp ? amb / sp : null,
+        };
+      }
       state.expressionWindows = windows;
       $("guide-progress-fill").style.width = "100%";
       $("guide-instruction").textContent = gt.done;
@@ -2290,6 +2304,11 @@ $("consent-rec-btn").addEventListener("click", async () => {
       "\u25cf " + Math.floor(elapsed()) + "s";
     const s = sampleFace();
     if (s) {
+      quality.n++; quality.brightness += s.all;
+      quality.uneven += Math.abs(s.left - s.right);
+      quality.faceContrast += Math.abs(s.centre - s.edge);
+      if (quality.prevAll != null) quality.shake += Math.abs(s.all - quality.prevAll);
+      quality.prevAll = s.all;
       const hint = s.all < 35 ? gt.light
         : s.all > 235 ? gt.bright
         : Math.abs(s.centre - s.edge) < 6 ? gt.closer
@@ -2309,8 +2328,13 @@ $("consent-rec-btn").addEventListener("click", async () => {
         }
       }
     }
+    if (step.name !== "read") {
+      const ambient = micLevel();
+      if (ambient >= 0 && step.name === "neutral") quality.ambient.push(ambient);
+    }
     if (step.name === "read") {
       const level = micLevel();
+      if (level >= 0) quality.speech.push(level);
       if (level >= 0) {
         readTicks++;
         if (level > 0.03) voicedTicks++;
@@ -2439,6 +2463,36 @@ $("create-finish").addEventListener("click", async () => {
   }
 });
 
+
+/* Recording quality verdict from measured take stats. Pure and
+   testable: dark/bright/uneven light, face too small (centre-edge
+   contrast proxy), shaky (frame-to-frame change), noisy room
+   (ambient level vs speech level), clipping. Severe = reject and
+   re-record; mild = warn but keep the take. */
+function assessRecordingQuality(q) {
+  q = q || {};
+  const issues = [], severe = [];
+  const add = (code, bad, msg) => { issues.push(msg); if (bad) severe.push(code); };
+  if (q.brightness != null) {
+    if (q.brightness < 28) add("dark", true, "Too dark — face a window or lamp with even light, then re-record.");
+    else if (q.brightness < 45) add("dark", false, "A bit dark — more even light on your face will help.");
+    else if (q.brightness > 242) add("bright", true, "Too bright — move out of harsh light, then re-record.");
+    else if (q.brightness > 225) add("bright", false, "Very bright — softer, even light works best.");
+  }
+  if (q.uneven != null && q.uneven > 70) add("uneven", q.uneven > 110,
+    "Light is uneven — face the light straight on so both sides match, then re-record.");
+  if (q.faceContrast != null && q.faceContrast < 5) add("small", q.faceContrast < 2.5,
+    "Face too small or too far — move closer so your head and shoulders fill the guide, then re-record.");
+  if (q.shake != null && q.shake > 14) add("shaky", q.shake > 24,
+    "Too shaky — prop the phone steady at eye level, then re-record.");
+  if (q.noiseRatio != null && q.noiseRatio > 0.45) add("noisy", q.noiseRatio > 0.75,
+    "Room too noisy — record in a quiet room, close to the phone, then re-record.");
+  if (q.clipping != null && q.clipping > 0.02) add("clipping", q.clipping > 0.08,
+    "Voice is clipping — move a little farther from the phone, then re-record.");
+  return { verdict: severe.length ? "reject" : issues.length ? "warn" : "ok",
+           issues, severe };
+}
+
 /* Sample quality gate: a mostly-silent recording cannot teach
    the clone a voice. Decode locally, measure voiced frames,
    and ask for a re-record with a clear reason instead of
@@ -2463,12 +2517,13 @@ async function checkSampleQuality(blob, takeId) {
     const buf = await audioCtx.decodeAudioData(await blob.arrayBuffer());
     const ch = buf.getChannelData(0);
     const frame = Math.floor(buf.sampleRate / 10);
-    let frames = 0, voiced = 0;
+    let frames = 0, voiced = 0, clipped = 0, total = 0;
+    const frameRms = [];
     for (let i = 0; i + frame < ch.length; i += frame) {
       let sum = 0;
-      for (let j = i; j < i + frame; j += 8) sum += ch[j] * ch[j];
+      for (let j = i; j < i + frame; j += 8) { sum += ch[j] * ch[j]; total++; if (Math.abs(ch[j]) > 0.98) clipped++; }
       const rms = Math.sqrt(sum / (frame / 8));
-      frames++;
+      frames++; frameRms.push(rms);
       if (rms > 0.02) voiced++;
     }
     const ratio = frames ? voiced / frames : 0;
@@ -2485,8 +2540,27 @@ async function checkSampleQuality(blob, takeId) {
         }, 2500); }
       return;
     }
+    const sortedRms = [...frameRms].sort((a,b)=>a-b);
+    const noiseFloor = sortedRms[Math.floor(sortedRms.length*0.1)] || 0;
+    const speechLevel = sortedRms[Math.floor(sortedRms.length*0.75)] || 0;
+    const verdict = assessRecordingQuality({
+      ...(state.recordingQuality || {}),
+      clipping: total ? clipped / total : 0,
+      noiseRatio: state.recordingQuality && state.recordingQuality.noiseRatio != null
+        ? state.recordingQuality.noiseRatio
+        : (speechLevel ? noiseFloor / speechLevel : null),
+    });
+    if (verdict.verdict === "reject") {
+      consentPhase = "idle"; state.sampleBlob = null; state.cloneVideoBlob = null;
+      $("sample-status").textContent = verdict.issues.join(" ");
+      $("record-retake").classList.remove("hidden");
+      updateCreateFinish();
+      return;
+    }
     consentPhase = "idle"; consentAutoRetakes = 0;
-    $("sample-status").textContent = guideText().good;
+    $("sample-status").textContent = verdict.verdict === "warn"
+      ? guideText().good + " " + verdict.issues.join(" ")
+      : guideText().good;
   } catch (e) {
     consentPhase = "idle";
     $("sample-status").textContent = guideText().recorded;
@@ -3530,7 +3604,7 @@ async function startElementMouth(bytes, audio, levelsReady) {
     const raw = audio.paused || audio.ended ? 0 : mouthLevelAt(levels, t);
     /* Frame-rate independent smoothing: fast attack (tau 25ms),
        soft release (tau 45ms) so syllables read but don't jitter. */
-    const tau = raw > smooth ? 0.025 : 0.045;
+    const tau = raw > smooth ? 0.018 : 0.055;
     smooth += (raw - smooth) * (1 - Math.exp(-dt / tau));
     if (smooth < 0.015) smooth = 0;
     const level = Math.min(1, smooth);
@@ -3540,13 +3614,13 @@ async function startElementMouth(bytes, audio, levelsReady) {
       /* Hysteresis + 50ms min-hold: no closed/open flicker. */
       const want = level <= 0.08 ? "closed" : level > 0.42 ? "open"
         : viseme === "open" && level > 0.30 ? "open" : "mid";
-      if (want !== viseme && now - visemeAt >= 50) {
+      if (want !== viseme && now - visemeAt >= 40) {
         viseme = want; visemeAt = now;
         avatar.dataset.viseme = viseme;
       }
     }
     const wantOpen = level > (open ? 0.10 : 0.18);
-    if (wantOpen !== open && now - changedAt >= 70) {
+    if (wantOpen !== open && now - changedAt >= 50) {
       open = wantOpen; changedAt = now;
       if (avatar) avatar.classList.toggle("mouth-pulse", open);
       if (video) video.classList.toggle("mouth-open", open);
@@ -3554,10 +3628,10 @@ async function startElementMouth(bytes, audio, levelsReady) {
   };
   /* Timer-driven, not rAF: rAF can be throttled/paused by the
      browser (headless proof froze mid-sentence), which freezes
-     the mouth while the voice keeps going. 30ms ticks track the
+     the mouth while the voice keeps going. 16ms ticks track the
      audio clock regardless. */
   tick();
-  amplitudeRaf = setInterval(tick, 30);
+  amplitudeRaf = setInterval(tick, 16);
 }
 function stopAmplitudeMouth() {
   mouthRun += 1;
@@ -3844,6 +3918,7 @@ let visemeText = "", visemeStartedAt = 0;
 function visemeIndex(level, count) {
   if (!count) return 0;
   const amp = Math.min(1, Math.max(0, level || 0) * 1.4);
+  if (amp < 0.04) return 0; // silence: lips closed, text never opens them
   let openness = amp;
   if (visemeText) {
     const charsPerSec = 12;
@@ -3853,7 +3928,7 @@ function visemeIndex(level, count) {
       : "bmp".includes(ch) ? 0.08
       : "fvsz".includes(ch) ? 0.40
       : ch === " " ? 0.12 : 0.55;
-    openness = Math.max(amp, cls * (0.5 + 0.5 * amp));
+    openness = Math.min(1, amp * (0.55 + 0.65 * cls));
   }
   return Math.min(count - 1, Math.floor(openness * count));
 }
@@ -3906,9 +3981,10 @@ function drawBankFace(ctx, w, h, level) {
     ctx.drawImage(off, px, py, pw, ph);
     ctx.restore();
   };
-  if (chatState.mode === "speaking" && bank.visemes.length) {
+  if (chatState.mode === "speaking" && bank.visemes.length && level > 0.03) {
     const idx = visemeIndex(level, bank.visemes.length);
-    patch(bank.visemes[idx], masks.mouth, 0.9);
+    if (idx > 0) patch(bank.visemes[idx], masks.mouth,
+                       Math.min(0.95, 0.45 + level * 0.6));
   }
   if (!drawBankFace._nextBlink) drawBankFace._nextBlink = performance.now() + 2600 + Math.random() * 2400;
   const blinkPhase = performance.now() - (drawBankFace._nextBlink - 150);
@@ -7197,7 +7273,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 140;
+const SHELL_VERSION = 141;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

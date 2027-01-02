@@ -17,11 +17,11 @@ BRAIN = (ROOT / "app" / "brain.py").read_text()
 
 
 def test_shell_v60_everywhere():
-    assert "SHELL_VERSION = 140" in MAIN and "SHELL_VERSION = 140" in JS
-    assert "twinvisit-shell-v140" in SW
-    assert "/app.js?v=140" in SW and "/style.css?v=140" in SW
+    assert "SHELL_VERSION = 141" in MAIN and "SHELL_VERSION = 141" in JS
+    assert "twinvisit-shell-v141" in SW
+    assert "/app.js?v=141" in SW and "/style.css?v=141" in SW
     html = (ROOT / "static" / "index.html").read_text()
-    assert "/app.js?v=140" in html and "/style.css?v=140" in html
+    assert "/app.js?v=141" in html and "/style.css?v=141" in html
 
 
 def test_force_clear_input_all_send_paths():

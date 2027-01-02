@@ -14,10 +14,10 @@ SW = (ROOT / "static" / "sw.js").read_text()
 
 
 def test_shell_v99():
-    assert "SHELL_VERSION = 140" in MAIN and "SHELL_VERSION = 140" in JS
-    assert "twinvisit-shell-v140" in SW
-    assert "/app.js?v=140" in SW and "/style.css?v=140" in SW
-    assert "/app.js?v=140" in HTML and "/style.css?v=140" in HTML
+    assert "SHELL_VERSION = 141" in MAIN and "SHELL_VERSION = 141" in JS
+    assert "twinvisit-shell-v141" in SW
+    assert "/app.js?v=141" in SW and "/style.css?v=141" in SW
+    assert "/app.js?v=141" in HTML and "/style.css?v=141" in HTML
 
 
 def test_emotion_class_actually_added():
