@@ -56,7 +56,7 @@ def test_grounding_preserved():
 
 def test_shell_v97():
     assert "SHELL_VERSION = 123" in (ROOT / "app/main.py").read_text()
-    assert "twinvisit-shell-v123" in (ROOT / "static/sw.js").read_text()
+    assert "twinvisit-shell-v132" in (ROOT / "static/sw.js").read_text()
 
 def test_news_topic():
     assert brain.news_topic("Latest news about OpenAI") == "openai"

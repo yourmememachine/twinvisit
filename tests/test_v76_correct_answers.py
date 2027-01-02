@@ -7,7 +7,7 @@ def test_no_hear_maya():
 def test_shell_v76():
     assert "SHELL_VERSION = 123" in (ROOT/"app/main.py").read_text()
     assert "SHELL_VERSION = 123" in (ROOT/"static/app.js").read_text()
-    assert "twinvisit-shell-v123" in (ROOT/"static/sw.js").read_text()
+    assert "twinvisit-shell-v132" in (ROOT/"static/sw.js").read_text()
 def test_common_answers_correct():
     assert "New Delhi" in topic_answer("what is capital of india")
     assert "Paris" in topic_answer("capital of France?")

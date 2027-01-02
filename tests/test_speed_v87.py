@@ -3,7 +3,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def test_shell87():
     assert "SHELL_VERSION = 123" in (ROOT/"app/main.py").read_text()
-    assert "twinvisit-shell-v123" in (ROOT/"static/sw.js").read_text()
+    assert "twinvisit-shell-v132" in (ROOT/"static/sw.js").read_text()
 
 def test_timeouts():
     brain = (ROOT/"app/brain.py").read_text()

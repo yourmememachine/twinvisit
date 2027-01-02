@@ -7,4 +7,4 @@ def test_v80_gemini_model_and_shell():
     assert 'brain.env' in brain
     assert "SHELL_VERSION = 123" in (ROOT/"app/main.py").read_text()
     assert "SHELL_VERSION = 123" in (ROOT/"static/app.js").read_text()
-    assert "twinvisit-shell-v123" in (ROOT/"static/sw.js").read_text()
+    assert "twinvisit-shell-v132" in (ROOT/"static/sw.js").read_text()

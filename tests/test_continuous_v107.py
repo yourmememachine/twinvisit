@@ -19,4 +19,4 @@ def test_maya_base_only_kept():
 def test_shell_v107():
     assert "SHELL_VERSION = 123" in (ROOT / "app/main.py").read_text()
     assert "SHELL_VERSION = 123" in JS
-    assert "/app.js?v=109" in HTML
+    assert "/app.js?v=132" in HTML

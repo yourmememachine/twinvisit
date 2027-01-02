@@ -144,7 +144,7 @@ def test_mic_language_follows_reply_in_shell():
     assert "demoMemory.language = answerLang" in js
     assert "history: demoHistory.slice(-12)" in js
     assert "SHELL_VERSION = 123" in js
-    assert "twinvisit-shell-v123" in (ROOT / "static/sw.js").read_text()
+    assert "twinvisit-shell-v132" in (ROOT / "static/sw.js").read_text()
 
 
 def test_composer_clears_after_send_all_layouts():

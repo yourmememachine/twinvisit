@@ -32,5 +32,5 @@ def test_lips_voice_kept():
 def test_shell_v105():
     assert "SHELL_VERSION = 123" in (ROOT / "app/main.py").read_text()
     assert "SHELL_VERSION = 123" in JS
-    assert "twinvisit-shell-v123" in (ROOT / "static/sw.js").read_text()
-    assert "/app.js?v=109" in HTML and "/style.css?v=109" in HTML
+    assert "twinvisit-shell-v132" in (ROOT / "static/sw.js").read_text()
+    assert "/app.js?v=132" in HTML and "/style.css?v=132" in HTML

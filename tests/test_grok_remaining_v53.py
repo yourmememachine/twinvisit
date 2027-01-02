@@ -59,4 +59,4 @@ def test_load_smoke_script():
 
 def test_shell_v60():
     assert "SHELL_VERSION = 123" in MAIN and "SHELL_VERSION = 123" in JS
-    assert "twinvisit-shell-v123" in (ROOT / "static" / "sw.js").read_text()
+    assert "twinvisit-shell-v132" in (ROOT / "static" / "sw.js").read_text()

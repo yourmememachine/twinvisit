@@ -33,7 +33,7 @@ def test_picker_persistence_and_no_override():
     assert '$("demo-language").value = answerLang' not in js
     assert '$("demo-language").value = mem.language;\n  saveDemoMemory' not in js
     # Picker wins over detection.
-    assert 'picked !== "en-US" ? picked : detected' in js
+    assert 'picked !== "en-US" ? picked : (spokenOverride || detected)' in js
     # English "a" is not Portuguese: distinctive hints + >=2.
     assert "bestScore >= 2" in js
     assert '"pt-PT", ["o", "a"' not in js

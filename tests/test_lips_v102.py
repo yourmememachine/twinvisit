@@ -7,7 +7,7 @@ JS = (ROOT/"static/app.js").read_text(); CSS = (ROOT/"static/style.css").read_te
 def test_shell_v102():
     assert "SHELL_VERSION = 123" in (ROOT/"app/main.py").read_text()
     assert "SHELL_VERSION = 123" in JS
-    assert "twinvisit-shell-v123" in (ROOT/"static/sw.js").read_text()
+    assert "twinvisit-shell-v132" in (ROOT/"static/sw.js").read_text()
 
 def test_real_amplitude_no_webaudio_routing():
     assert "decodeAudioData(raw)" in JS  # decode a copy

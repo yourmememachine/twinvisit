@@ -7,8 +7,8 @@ const SHELL_CACHE = "twinvisit-shell-v132";
 const SHELL_FILES = [
   "/",
   "/index.html",
-  "/style.css?v=109",
-  "/app.js?v=109",
+  "/style.css?v=132",
+  "/app.js?v=132",
   "/test-tone.m4a",
   "/logo.webp",
   "/logo-mark.webp",
