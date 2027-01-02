@@ -321,7 +321,7 @@ def test_pricing_ui_removed_v135():
                    'id="view-plans"', "plan-buy", "Your plan"):
         assert needle not in html, needle
     assert "const PRICING_UI_ENABLED = false" in js
-    assert "twinvisit-shell-v136" in (ROOT / "static/sw.js").read_text()
+    assert "twinvisit-shell-v137" in (ROOT / "static/sw.js").read_text()
     for path in ("app/billing.py", "static/app.js", "static/index.html"):
         text = (ROOT / path).read_text()
         assert "sk_live" not in text and "whsec_" not in text

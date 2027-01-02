@@ -2055,3 +2055,33 @@ body.demo-fullscreen #view-demo .call-btn.end,body.clone-fullscreen #view-chat .
 .native-capture{margin:10px 0 4px;text-align:center}.native-capture.attention{padding:12px;border:1px solid rgba(224,196,138,.55);border-radius:16px;background:rgba(224,196,138,.08)}
 .native-capture p{margin:0 0 12px;line-height:1.45}
 .native-capture .btn{margin-top:8px}
+
+/* v137: Maya screen layout. Header, then tabs, then watermark: no overlap.
+   The watermark stays on screen at all times, Chat and Call. */
+body.demo-fullscreen #maya-tabs {
+  top: calc(env(safe-area-inset-top, 0px) + 86px); }
+body.demo-fullscreen #maya-tabs button {
+  display: flex; flex-direction: row; align-items: center; justify-content: center;
+  gap: 6px; min-height: 44px; white-space: nowrap; }
+body.demo-fullscreen #demo-stage .watermark {
+  position: fixed; z-index: 11; display: inline-flex !important;
+  top: calc(env(safe-area-inset-top, 0px) + 150px); bottom: auto; right: 14px; }
+body.demo-fullscreen #demo-scroll {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 180px); }
+body.demo-fullscreen .call-controls .call-btn {
+  width: 76px; height: 76px; min-width: 76px; min-height: 76px;
+  flex: 0 0 76px; padding: 0; border-radius: 50%; }
+/* Build number: only while the More sheet is open. */
+#build-stamp { display: none; }
+#view-demo:has(#demo-more-sheet:not(.hidden)) #build-stamp { display: block; }
+body.demo-fullscreen.maya-chat-mode #maya-tabs {
+  top: calc(env(safe-area-inset-top, 0px) + 86px); }
+body.demo-fullscreen.maya-chat-mode #demo-scroll {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 146px); }
+/* v137 chat-mode specificity: watermark always, content below it */
+body.demo-fullscreen.maya-chat-mode #demo-stage .watermark {
+  display: inline-flex !important; position: fixed; z-index: 11;
+  top: calc(env(safe-area-inset-top, 0px) + 150px); bottom: auto; right: 14px; }
+body.demo-fullscreen.maya-chat-mode #view-demo #demo-scroll {
+  top: calc(env(safe-area-inset-top, 0px) + 36px);
+  padding-top: calc(env(safe-area-inset-top, 0px) + 146px); }

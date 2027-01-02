@@ -90,9 +90,9 @@ def _setup(client, token, username, pub):
 
 
 def test_shell_132_and_ui():
-    assert "SHELL_VERSION = 136" in (ROOT / "app/main.py").read_text()
-    assert "SHELL_VERSION = 136" in JS
-    assert "twinvisit-shell-v136" in (ROOT / "static/sw.js").read_text()
+    assert "SHELL_VERSION = 137" in (ROOT / "app/main.py").read_text()
+    assert "SHELL_VERSION = 137" in JS
+    assert "twinvisit-shell-v137" in (ROOT / "static/sw.js").read_text()
     for i in ("view-social", "social-search",
               "social-conversations", "social-messages", "social-input",
               "social-attach", "social-voice", "social-send"):
