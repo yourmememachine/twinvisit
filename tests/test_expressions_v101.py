@@ -23,4 +23,4 @@ def test_angry_lexicon():
     assert emotion_for("That is unfair and terrible")=="angry"
     assert emotion_for("Wow, unbelievable!")=="surprised"
 def test_shell_v101():
-    assert "SHELL_VERSION = 139" in (ROOT/"app/main.py").read_text()
+    assert "SHELL_VERSION = 140" in (ROOT/"app/main.py").read_text()

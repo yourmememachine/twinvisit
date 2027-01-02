@@ -51,6 +51,6 @@ def test_audio_only_call_fallback():
     assert 'kind = "audio"' in start
 
 def test_shell_134():
-    assert "SHELL_VERSION = 139" in (ROOT / "app/main.py").read_text()
-    assert "SHELL_VERSION = 139" in JS
-    assert "twinvisit-shell-v139" in (ROOT / "static/sw.js").read_text()
+    assert "SHELL_VERSION = 140" in (ROOT / "app/main.py").read_text()
+    assert "SHELL_VERSION = 140" in JS
+    assert "twinvisit-shell-v140" in (ROOT / "static/sw.js").read_text()

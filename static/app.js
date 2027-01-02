@@ -5281,6 +5281,9 @@ async function demoSpeakReply(answer, startedAt, lang, skipBubbles, serverEmotio
     if (bytes && voiceOn) {
       setDemoMode("speaking");
       let heard = false;
+      if (i === 0 && replyTiming && !replyTiming.voiced) {
+        replyTiming.voiced = Date.now(); showReplyTiming(); // first sound is ready
+      }
       heard = await playCloneAudio(bytes, "demo"); // mouth follows the audio
       if (!heard) heard = await playCloneAudio(bytes, "demo"); // same bytes/element retry
       if (!heard) continue; // one bad clause never kills the story
@@ -5314,6 +5317,16 @@ async function demoSpeakReply(answer, startedAt, lang, skipBubbles, serverEmotio
     setDemoMode("idle");
     scheduleRelisten("demo"); // hands-free: listen again
   }
+}
+
+/* Where the wait goes, shown beside the build number (More sheet). */
+let replyTiming = null;
+function showReplyTiming() {
+  const t = replyTiming, el = $("build-stamp");
+  if (!t || !t.answered || !el) return;
+  const secs = (ms) => (ms / 1000).toFixed(1) + "s";
+  el.textContent = "build v" + SHELL_VERSION + " · answer " + secs(t.answered - t.sent) +
+    (t.voiced ? " · voice " + secs(t.voiced - t.answered) : "");
 }
 
 function interruptDemo() {
@@ -5358,6 +5371,7 @@ function demoSend(textOverride, spokenOverride, opts) {
   return (async () => {
     let answer = null, answerLang = lang, answerEmotion = null;
     try {
+      replyTiming = { sent: Date.now() };
       const ctl = new AbortController(); demoAbortCtl = ctl;
       const killer = setTimeout(() => ctl.abort(), imageAsk ? 120000 : 16000); // image made server-side first (v119)
       const res = await fetch("/api/demo/chat/stream", {
@@ -5388,6 +5402,7 @@ function demoSend(textOverride, spokenOverride, opts) {
     } catch (e) { /* localized fallback below */ }
     if (turnId !== demoTurnSeq) return; // End/Chat during thinking: no resurrection
     const finalAnswer = answer || demoReply(text, answerLang);
+    if (replyTiming) { replyTiming.answered = Date.now(); showReplyTiming(); }
     if (thinkingLi) { if (answer) showMayaReply(finalAnswer, thinkingLi); else thinkingLi.remove(); }
     pushDemoHistory(text, finalAnswer);
     // Answer + voice + next mic turn all follow the asked language.
@@ -7182,7 +7197,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 139;
+const SHELL_VERSION = 140;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

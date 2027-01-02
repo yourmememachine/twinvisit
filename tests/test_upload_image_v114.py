@@ -11,9 +11,9 @@ from app.main import _sniff_upload, _extract_upload_text
 
 
 def test_shell_114():
-    assert "SHELL_VERSION = 139" in MAIN
-    assert "SHELL_VERSION = 139" in JS
-    assert "twinvisit-shell-v139" in (ROOT / "static/sw.js").read_text()
+    assert "SHELL_VERSION = 140" in MAIN
+    assert "SHELL_VERSION = 140" in JS
+    assert "twinvisit-shell-v140" in (ROOT / "static/sw.js").read_text()
 
 
 def test_image_detector_broad():

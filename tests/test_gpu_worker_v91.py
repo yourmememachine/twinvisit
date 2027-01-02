@@ -151,7 +151,7 @@ def test_no_provider_names_in_hook_or_ui():
 
 
 def test_shell91():
-    assert "SHELL_VERSION = 139" in (ROOT / "app/main.py").read_text()
-    assert "SHELL_VERSION = 139" in (ROOT / "static/app.js").read_text()
-    assert "twinvisit-shell-v139" in (ROOT / "static/sw.js").read_text()
-    assert "/app.js?v=139" in (ROOT / "static/index.html").read_text()
+    assert "SHELL_VERSION = 140" in (ROOT / "app/main.py").read_text()
+    assert "SHELL_VERSION = 140" in (ROOT / "static/app.js").read_text()
+    assert "twinvisit-shell-v140" in (ROOT / "static/sw.js").read_text()
+    assert "/app.js?v=140" in (ROOT / "static/index.html").read_text()

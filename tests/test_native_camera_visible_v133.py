@@ -13,8 +13,8 @@ def test_no_fake_language_prepend_and_presence_exists():
     assert 'renderSocialPeerSub' in JS and 'socialLastSeen(p.last_seen)' in JS
     assert 'loadSocialConversations();\n  }, 3000)' in JS
 def test_shell_133():
-    assert 'SHELL_VERSION = 139' in (ROOT/'app/main.py').read_text()
-    assert 'twinvisit-shell-v139' in (ROOT/'static/sw.js').read_text()
+    assert 'SHELL_VERSION = 140' in (ROOT/'app/main.py').read_text()
+    assert 'twinvisit-shell-v140' in (ROOT/'static/sw.js').read_text()
 
 def test_call_state_test_button_and_ice_guards():
     html=(ROOT/'static/index.html').read_text()
