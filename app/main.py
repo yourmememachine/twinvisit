@@ -438,7 +438,7 @@ def _integrity_conflict(request: Request, exc: sqlite3.IntegrityError):
 _JSON_BODY_LIMIT = 64 * 1024
 _SAMPLE_BODY_LIMIT = 6 * 1024 * 1024
 _TRANSCRIBE_BODY_LIMIT = 9 * 1024 * 1024  # mic question + multipart overhead
-_VIDEO_BODY_LIMIT = 42 * 1024 * 1024  # 30s recording + multipart overhead
+_VIDEO_BODY_LIMIT = 122 * 1024 * 1024  # native iPhone Camera take + multipart overhead
 _UPLOAD_BODY_LIMIT = 26 * 1024 * 1024  # Maya file/photo + multipart overhead (v116)
 _SOCIAL_ATTACH_LIMIT = 17 * 1024 * 1024  # encrypted message attachment + framing
 
@@ -2992,9 +2992,10 @@ def _extract_voice_from_video(data: bytes):
 async def upload_voice_sample(
     clone_id: int,
     request: Request,
-    file: UploadFile = File(...),
+    file: UploadFile | None = File(None),
     phrase: str = Form(...),
     recorded_in_browser: bool = Form(False),
+    capture_source: str = Form("browser"),
     language: str = Form(languages.DEFAULT_LANGUAGE),
     user: dict = Depends(auth.current_user),
     background: BackgroundTasks = None,
@@ -3018,10 +3019,17 @@ async def upload_voice_sample(
     # judged on voiced speech only, never on which language it is.
     if not languages.is_allowed(language):
         raise HTTPException(status_code=422, detail="Unsupported language")
-    if not recorded_in_browser:
+    # Browser recorder, or the native-camera fallback when
+    # getUserMedia fails on the phone (capture_source is the
+    # owner's attestation, same trust level as recorded_in_browser;
+    # phrase + voiced-speech + sniff checks below still gate it).
+    if capture_source not in ("browser", "native_camera", "native_audio",
+                              "stored_clone_video"):
+        raise HTTPException(status_code=422, detail="Unknown capture source")
+    if not recorded_in_browser and capture_source == "browser":
         raise HTTPException(
             status_code=422,
-            detail="Voice samples must be recorded in the browser, not uploaded as files",
+            detail="Voice samples must be recorded in the browser or with your phone Camera, not uploaded as files",
         )
     if phrases.normalize(phrase) != phrases.normalize(clone["consent_phrase"]):
         raise HTTPException(
@@ -3029,13 +3037,26 @@ async def upload_voice_sample(
             detail="The sample must be this clone's exact consent phrase",
         )
     data = bytearray()
-    while True:
-        chunk = await file.read(64 * 1024)
-        if not chunk:
-            break
-        data += chunk
-        if len(data) > 42 * 1024 * 1024:
-            raise HTTPException(status_code=413, detail="Voice sample is too large")
+    if capture_source == "stored_clone_video":
+        # Native Camera flow: the video already uploaded (and was
+        # watermarked) via clone-video; extract the voice from
+        # that stored copy instead of uploading the file twice.
+        stored = clone.get("clone_video_path")
+        if not stored or not Path(stored).exists():
+            raise HTTPException(
+                status_code=422,
+                detail="Face video not saved yet. Record with iPhone Camera again.")
+        data = bytearray(Path(stored).read_bytes())
+    else:
+        if file is None:
+            raise HTTPException(status_code=422, detail="Voice sample is empty. Next: tap Record again and read the full paragraph aloud.")
+        while True:
+            chunk = await file.read(64 * 1024)
+            if not chunk:
+                break
+            data += chunk
+            if len(data) > 42 * 1024 * 1024:
+                raise HTTPException(status_code=413, detail="Voice sample is too large")
     if len(data) == 0:
         raise HTTPException(status_code=422, detail="Voice sample is empty. Next: tap Record again in Safari and finish the guided steps.")
     if len(data) < MIN_VOICE_SAMPLE_BYTES:
@@ -3129,7 +3150,7 @@ def download_voice_sample(clone_id: int, user: dict = Depends(auth.current_user)
 
 # ---------- clone video + cloned voice ----------
 
-MAX_CLONE_VIDEO_BYTES = 40 * 1024 * 1024
+MAX_CLONE_VIDEO_BYTES = 120 * 1024 * 1024
 
 
 # The ISO BMFF major brands that carry video (the generic MP4
@@ -3142,7 +3163,7 @@ MAX_CLONE_VIDEO_BYTES = 40 * 1024 * 1024
 _VIDEO_FTYP_BRANDS = (
     b"isom", b"iso2", b"iso3", b"iso4", b"iso5", b"iso6",
     b"avc1", b"avc2", b"mp41", b"mp42", b"dash",
-    b"M4V ", b"M4VH", b"av01", b"vp09", b"hvc1", b"hev1",
+    b"M4V ", b"M4VH", b"av01", b"vp09", b"hvc1", b"hev1", b"qt  ",
 )
 
 
@@ -3162,6 +3183,7 @@ async def upload_clone_video(
     request: Request,
     file: UploadFile = File(...),
     recorded_in_browser: bool = Form(False),
+    capture_source: str = Form("browser"),
     expression_windows: str = Form(""),
     user: dict = Depends(auth.current_user),
 ):
@@ -3171,10 +3193,15 @@ async def upload_clone_video(
     per clone, deletable with the clone/account."""
     _rate("upload_user", str(user["id"]), 20, 3600)
     clone = _own_clone(clone_id, user)
-    if not recorded_in_browser:
+    if capture_source not in ("browser", "native_camera"):
+        raise HTTPException(status_code=422, detail="Unknown capture source")
+    if not recorded_in_browser and capture_source == "browser":
         raise HTTPException(
             status_code=422,
-            detail="Clone video must be recorded in the browser, not uploaded as a file")
+            detail="Clone video must be recorded in the browser or with your phone Camera, not uploaded as a file")
+    # Native Camera video arrives unmarked: the server watermark
+    # burn below is mandatory (enabled() has no off switch) and
+    # failure refuses the save, so no unmarked video is stored.
     folder = db.uploads_dir(user["id"], clone_id)
     tmp = folder / f".video-{secrets.token_hex(6)}.tmp"
     renamed = False
@@ -3200,7 +3227,7 @@ async def upload_clone_video(
                 if total > MAX_CLONE_VIDEO_BYTES:
                     raise HTTPException(
                         status_code=413,
-                        detail="Clone video is too large (40 MB max)")
+                        detail="Clone video is too large (120 MB max). Record a shorter take, about 35 seconds.")
                 if len(head) < 16:
                     head += chunk[:16 - len(head)]
                 fh.write(chunk)
@@ -3389,7 +3416,7 @@ def ensure_face_bank(video, folder, windows=None, force=False) -> bool:
     return True
 
 
-SHELL_VERSION = 131
+SHELL_VERSION = 132
 
 
 @app.get("/api/build")

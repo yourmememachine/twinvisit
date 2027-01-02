@@ -25,6 +25,7 @@ const state = {
   recordedChunks: [],
   sampleBlob: null,
   sampleMime: "",
+  captureSource: "browser", // browser | native_camera | native_audio
   poseLandmarks: null,
 };
 
@@ -617,7 +618,11 @@ function pickMime(kind) {
 }
 function extForMime(mime, fallback) {
   if (!mime) return fallback;
+  if (mime.includes("quicktime")) return "mov";
   if (mime.includes("mp4")) return "mp4";
+  if (mime.includes("mpeg")) return "mp3";
+  if (mime.includes("wav")) return "wav";
+  if (mime.includes("aac")) return "aac";
   if (mime.includes("ogg")) return "ogg";
   if (mime.includes("webm")) return "webm";
   return fallback;
@@ -1802,6 +1807,68 @@ function createNextAction(message) {
   return m + " Next: tap Create again; if it repeats, tap Record again.";
 }
 
+/* Native capture fallback: installed-PWA / stuck-camera iPhones
+   can throw InvalidStateError for every getUserMedia attempt.
+   The phone's own Camera app always works: capture=user opens
+   it, the returned video feeds the same clone flow (server
+   extracts the voice, burns the watermark, cuts the face bank).
+   Audio-only capture is the last resort (voice now, face later). */
+function showNativeCaptureFallback() {
+  const box = $("native-capture-fallback");
+  if (box) { box.classList.remove("hidden"); flashEl(box); }
+}
+function acceptNativeCapture(file, kind) {
+  if (!file) return;
+  const isVideo = kind === "video";
+  const maxBytes = (isVideo ? 120 : 20) * 1024 * 1024;
+  if (file.size < MIN_RECORDING_BYTES) {
+    $("create-error").textContent = "That recording is too short. Record about 35 seconds reading the phrase and paragraph aloud.";
+    return;
+  }
+  if (file.size > maxBytes) {
+    $("create-error").textContent = "That recording is too large. Record a shorter take (about 35 seconds) on Wi-Fi.";
+    return;
+  }
+  if (isVideo && file.type && !file.type.startsWith("video/") &&
+      !/\.(mov|mp4|m4v)$/i.test(file.name || "")) {
+    $("create-error").textContent = "That file is not a video. Use iPhone Camera and record yourself reading aloud.";
+    return;
+  }
+  consentPhase = "idle";
+  state.captureSource = isVideo ? "native_camera" : "native_audio";
+  state.sampleBlob = file;
+  state.sampleMime = file.type || (isVideo ? "video/quicktime" : "audio/mp4");
+  state.cloneVideoBlob = isVideo ? file : null;
+  state.cloneVideoMime = isVideo ? state.sampleMime : "";
+  state.expressionWindows = null;
+  const url = URL.createObjectURL(file);
+  if (isVideo) {
+    const v = $("consent-video");
+    v.srcObject = null; v.src = url; v.controls = true;
+    v.classList.remove("hidden");
+  }
+  const preview = $("sample-preview");
+  preview.src = url; preview.classList.remove("hidden");
+  $("record-retake").classList.remove("hidden");
+  $("create-error").textContent = "";
+  $("sample-status").textContent = isVideo
+    ? "iPhone Camera recording received. Tick the 3 boxes below, then tap Create my clone — your voice and face come from this recording."
+    : "Voice recording received. Tick the 3 boxes below, then tap Create my clone. You can add your face later.";
+  $("consent-rec-label").textContent = "Record again";
+  updateCreateFinish();
+  flashEl($("create-finish"));
+}
+$("native-camera-btn").addEventListener("click", () => $("native-camera-input").click());
+$("native-audio-btn").addEventListener("click", () => $("native-audio-input").click());
+$("native-camera-input").addEventListener("change", (e) => {
+  acceptNativeCapture(e.target.files && e.target.files[0], "video");
+  e.target.value = "";
+});
+$("native-audio-input").addEventListener("change", (e) => {
+  acceptNativeCapture(e.target.files && e.target.files[0], "audio");
+  e.target.value = "";
+});
+
 $("consent-rec-btn").addEventListener("click", async () => {
   $("create-error").textContent = "";
   if (consentPhase === "acquiring" || consentPhase === "countdown" || consentPhase === "stopping" || consentPhase === "checking") return;
@@ -1814,25 +1881,55 @@ $("consent-rec-btn").addEventListener("click", async () => {
   const takeId = ++consentTakeSeq;
   consentPhase = "acquiring";
   state.sampleBlob = null; state.cloneVideoBlob = null; state.expressionWindows = null;
+  state.captureSource = "browser";
   $("consent-rec-label").textContent = "Getting camera…";
+  if (!state.draft) {
+    consentPhase = "idle";
+    $("create-error").textContent = "One moment — getting your phrase ready.";
+    return;
+  }
+  /* FIRST attempt synchronously inside this tap, plain
+     constraints, before ANY await, delay, or AudioContext:
+     iOS (especially the installed PWA) throws InvalidStateError
+     when getUserMedia is called after the user gesture has been
+     spent on timers / audio-session setup. Only if this plain
+     attempt fails do the force-release recovery retries run. */
+  let plainPromise = null;
+  try {
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia)
+      plainPromise = navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+  } catch (e) { plainPromise = Promise.reject(e); }
+  updateCreateFinish();
+  try {
+    if (!plainPromise) {
+      const e = new Error("no mediaDevices"); e.name = "InvalidStateError";
+      throw e;
+    }
+    try {
+      consentStream = trackMediaStream(await plainPromise);
+    } catch (plainErr) {
+      if (plainErr && (plainErr.name === "NotAllowedError" || plainErr.name === "SecurityError"))
+        throw plainErr; // permission refusal: retrying only re-prompts
+      logCameraError(plainErr, "plain-first");
+      const oldConsent = consentStream, oldMirror = state.mirrorStream;
+      consentStream = null; state.mirrorStream = null;
+      consentStream = await forceReleaseAndAcquire({ stopFirst: [oldConsent, oldMirror] });
+    }
+  } catch (e) {
+    consentPhase = "idle";
+    $("create-error").textContent = cameraErrorMessage(e) +
+      " Or use your iPhone Camera instead — button below.";
+    $("consent-rec-label").textContent = "Tap Record to try again";
+    showNativeCaptureFallback();
+    flashEl($("create-error"));
+    return;
+  }
+  /* Audio session only AFTER the camera is ours. */
   try { const AC = window.AudioContext || window.webkitAudioContext;
     if (AC && !audioCtx) audioCtx = new AC();
     if (audioCtx && audioCtx.resume) audioCtx.resume().catch(() => {});
     if (typeof setAudioSession === "function") setAudioSession("play-and-record");
   } catch (e) {}
-  updateCreateFinish();
-  if (!state.draft) { $("create-error").textContent = "One moment — getting your phrase ready."; return; }
-  try {
-    const oldConsent = consentStream, oldMirror = state.mirrorStream;
-    consentStream = null; state.mirrorStream = null;
-    consentStream = await forceReleaseAndAcquire({ stopFirst: [oldConsent, oldMirror] });
-  } catch (e) {
-    consentPhase = "idle";
-    $("create-error").textContent = cameraErrorMessage(e);
-    $("consent-rec-label").textContent = "Tap Record to try again";
-    flashEl($("create-error"));
-    return;
-  }
   $("consent-video").srcObject = consentStream;
   $("consent-video").classList.remove("hidden");
   try {
@@ -1846,7 +1943,8 @@ $("consent-rec-btn").addEventListener("click", async () => {
   } catch (e) {
     consentPhase = "idle";
     if (consentStream) { consentStream.getTracks().forEach((t) => t.stop()); consentStream = null; }
-    $("create-error").textContent = "Camera preview did not start — close other camera apps, then tap Record again.";
+    $("create-error").textContent = "Camera preview did not start — close other camera apps, then tap Record again. Or use your iPhone Camera instead — button below.";
+    showNativeCaptureFallback();
     $("consent-rec-label").textContent = "Tap Record to try again";
     return;
   }
@@ -2187,31 +2285,43 @@ $("create-finish").addEventListener("click", async () => {
     if (name && name !== state.draft.name) {
       state.draft = await api("/api/clones/" + state.draft.id, { method: "PATCH", body: { name } });
     }
+    const nativeVideo = state.captureSource === "native_camera" && state.cloneVideoBlob;
+    let videoOk = true;
+    const uploadCloneVideo = async () => {
+      const vform = new FormData();
+      vform.append("file", state.cloneVideoBlob, "video." + extForMime(state.cloneVideoMime, "webm"));
+      vform.append("recorded_in_browser", state.captureSource === "browser" ? "true" : "false");
+      vform.append("capture_source", state.captureSource || "browser");
+      if (state.expressionWindows)
+        vform.append("expression_windows", JSON.stringify(state.expressionWindows));
+      btn.textContent = "Saving your face video… 0%";
+      await uploadProgress("/api/clones/" + state.draft.id + "/clone-video", vform,
+        (p) => { btn.textContent = "Saving your face video… " + p + "%"; });
+    };
+    /* Native Camera video goes up ONCE: the server watermarks
+       it, cuts the face bank, and extracts the voice sample
+       from the stored video — no double upload of a big file. */
+    if (nativeVideo) await uploadCloneVideo();
     const form = new FormData();
-    form.append("file", state.sampleBlob, "sample." + extForMime(state.sampleMime, "webm"));
+    if (nativeVideo) {
+      form.append("capture_source", "stored_clone_video");
+    } else {
+      form.append("file", state.sampleBlob, "sample." + extForMime(state.sampleMime, "webm"));
+      form.append("capture_source", state.captureSource || "browser");
+    }
     form.append("phrase", state.draft.consent_phrase);
-    form.append("recorded_in_browser", "true");
+    form.append("recorded_in_browser", state.captureSource === "browser" ? "true" : "false");
     form.append("language", guideLang());
     btn.textContent = "Saving your voice…";
     await uploadProgress("/api/clones/" + state.draft.id + "/voice-sample", form,
       (p) => { btn.textContent = "Saving your voice… " + p + "%"; });
-    /* Clone is active once voice+consent saved. Video upload
-       must never trap creation: show progress, and on failure
-       proceed — face can be re-recorded from Talk > More. */
-    let videoOk = true;
-    if (state.cloneVideoBlob) {
-      try {
-        const vform = new FormData();
-        vform.append("file", state.cloneVideoBlob, "video." + extForMime(state.cloneVideoMime, "webm"));
-        vform.append("recorded_in_browser", "true");
-        if (state.expressionWindows)
-          vform.append("expression_windows", JSON.stringify(state.expressionWindows));
-        btn.textContent = "Saving your face video… 0%";
-        await uploadProgress("/api/clones/" + state.draft.id + "/clone-video", vform,
-          (p) => { btn.textContent = "Saving your face video… " + p + "%"; });
-      } catch (e) { videoOk = false; }
+    /* Clone is active once voice+consent saved. Browser video
+       upload must never trap creation: on failure proceed —
+       face can be re-recorded from Talk > More. */
+    if (!nativeVideo && state.cloneVideoBlob) {
+      try { await uploadCloneVideo(); } catch (e) { videoOk = false; }
     }
-    state.draft = null; state.sampleBlob = null; state.cloneVideoBlob = null;
+    state.draft = null; state.sampleBlob = null; state.cloneVideoBlob = null; state.captureSource = "browser";
     $("consent-confirm").checked = false;
     $("consent-ack-circle").checked = false;
     $("consent-ack-watermark").checked = false;
@@ -2618,10 +2728,21 @@ window.addEventListener("pageshow", () => { speechPrimed = false; if (!unlockedA
    Maya's first reply could land on a locked iOS audio session.
    Capture phase runs inside the gesture; primeSpeech() is a
    no-op once unlocked. */
-document.addEventListener("pointerdown", () => primeSpeech(), true);
+/* Recording taps are EXEMPT: primeSpeech creates an AudioContext
+   and flips the iOS audio session to playback, which can make
+   the following getUserMedia throw InvalidStateError. The
+   Record tap must reach the camera first, untouched. */
+function primeSpeechUnlessRecording(e) {
+  const t = e && e.target;
+  if (t && t.closest && t.closest(
+      "#consent-rec-btn, #create-finish, #record-retake, " +
+      "#native-camera-btn, #native-audio-btn")) return;
+  primeSpeech();
+}
+document.addEventListener("pointerdown", primeSpeechUnlessRecording, true);
 /* A touch pointerdown is not a user activation; these are. */
 for (const type of ["pointerup", "touchend", "click", "keydown"])
-  document.addEventListener(type, () => primeSpeech(), true);
+  document.addEventListener(type, primeSpeechUnlessRecording, true);
 /* Mouth pulse: one pending removal timer per figure, ever. Word
    boundaries can arrive faster than the 110ms pulse; without this
    each boundary stacked its own timeout and an early one cut a
@@ -6953,7 +7074,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 131;
+const SHELL_VERSION = 132;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

@@ -58,16 +58,27 @@ def _clone(client, auth):
 
 def test_clone_video_round_trip_and_owner_only(client, auth, make_user):
     clone = _clone(client, auth)
-    webm = b"\x1a\x45\xdf\xa3" + b"\x00" * 20000
+    # Real video bytes: server watermark burn is fail-closed (v131),
+    # so fake containers are rightly refused.
+    import subprocess, tempfile, os
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, "v.mp4")
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                        "-i", "color=c=teal:s=320x240:r=10:d=2",
+                        "-f", "lavfi", "-i", "sine=frequency=220:d=2",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", "-shortest", path],
+                       check=True, timeout=60)
+        webm = open(path, "rb").read()
     r = client.post(
         f"/api/clones/{clone['id']}/clone-video",
-        files={"file": ("video.webm", io.BytesIO(webm), "video/webm")},
+        files={"file": ("video.mp4", io.BytesIO(webm), "video/mp4")},
         data={"recorded_in_browser": "true"}, headers=auth)
     assert r.status_code == 200, r.text
     assert r.json()["has_clone_video"] is True
     assert "clone_video_path" not in r.json()
     got = client.get(f"/api/clones/{clone['id']}/clone-video", headers=auth)
-    assert got.status_code == 200 and got.content == webm
+    assert got.status_code == 200 and got.content != webm  # watermarked
     other = make_user("other@example.com")
     denied = client.get(f"/api/clones/{clone['id']}/clone-video",
                         headers=other)

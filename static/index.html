@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TwinVisit">
-<link rel="stylesheet" href="/style.css?v=131">
+<link rel="stylesheet" href="/style.css?v=132">
 <link rel="preload" as="image" href="/avatar/maya.webp">
 <link rel="preload" as="image" href="/avatar/clone.webp">
 </head>
@@ -131,7 +131,7 @@
       <p id="demo-hint" class="chat-hint hidden">Tap to interrupt</p>
       <p class="demo-helper">Ask anything — news, advice, any language. Demo clone, not a real person.</p>
       <p id="demo-status" class="chat-status" aria-live="polite">Here with you</p>
-      <p id="demo-diag" class="chat-diag" aria-hidden="true"></p><span id="build-stamp" class="build-stamp">build v131</span>
+      <p id="demo-diag" class="chat-diag" aria-hidden="true"></p><span id="build-stamp" class="build-stamp">build v132</span>
       <span class="watermark">TwinVisit</span>
     </div>
     <div class="chat-scroll" id="demo-scroll">
@@ -238,6 +238,13 @@
       <label class="checkbox"><input id="record-quick" type="checkbox"> <span id="record-quick-label">Quick mode — calm face + reading only (about 35 seconds)</span></label>
       <audio id="sample-preview" controls class="hidden"></audio>
       <div id="consent-download"></div>
+      <div id="native-capture-fallback" class="native-capture hidden">
+        <p><strong>Camera still stuck?</strong> Use your iPhone Camera instead. Record yourself for about 35 seconds: first read the phrase above, then read the paragraph aloud. Come back here and it will be used for your face and voice.</p>
+        <button id="native-camera-btn" type="button" class="btn primary wide big">Use iPhone Camera instead</button>
+        <input id="native-camera-input" type="file" accept="video/*" capture="user" class="hidden" aria-label="Record with iPhone Camera">
+        <button id="native-audio-btn" type="button" class="btn small ghost">Use voice recorder instead (voice only)</button>
+        <input id="native-audio-input" type="file" accept="audio/*" capture class="hidden" aria-label="Record voice only">
+      </div>
       <button id="record-retake" class="btn small ghost hidden">↺ Retake recording</button>
     </div>
 
@@ -895,7 +902,7 @@
       <h2>World answers (only if a free AI key is connected)</h2>
       <p>By default your clone answers only from memories saved in your account, and nothing you ask leaves this server. If the owner of this TwinVisit connects a free AI key (Google Gemini or Groq) so the clone can answer questions about the world and today's news, then each question — together with the clone's saved memories, so personal answers stay grounded — is sent to that provider to form the reply, and today's headlines are read from public news feeds. No key connected means none of that happens. Your voice sample is never sent.</p>
       <h2>Consent and age</h2>
-      <p>Consent is a recorded attestation, not a voice verification. You record yourself in the browser speaking the clone's consent phrase and confirm that recording is you; the server checks that an in-browser recording arrived with the exact phrase text and that its bytes are real audio. On-server speech recognition may check whether the words of your phrase are heard and records the result. It cannot tell who is speaking, so this is a recorded attestation, not a voice verification. Real voice verification is a hard gate we would need before treating it as proof of identity. A clone activates on that attestation. Your sample is used only to build your own clone's voice, never sold, never used to train public models, and deleted with your clone. Accounts are for adults — you must confirm you are 18 or older to register. One trade-off, stated plainly: registering with an email that already has an account says so (HTTP 409), so sign-up can reveal whether an email is registered; that is accepted for this version, while sign-in returns one generic message and spends the same checking time either way.</p>
+      <p>Consent is a recorded attestation, not a voice verification. You record yourself speaking the clone's consent phrase — in the browser, or with your phone Camera if the browser camera fails — and confirm that recording is you; the server checks that the recording arrived with the exact phrase text and that its bytes are real audio. A phone-Camera video is watermarked on the server before it is saved. On-server speech recognition may check whether the words of your phrase are heard and records the result. It cannot tell who is speaking, so this is a recorded attestation, not a voice verification. Real voice verification is a hard gate we would need before treating it as proof of identity. A clone activates on that attestation. Your sample is used only to build your own clone's voice, never sold, never used to train public models, and deleted with your clone. Accounts are for adults — you must confirm you are 18 or older to register. One trade-off, stated plainly: registering with an email that already has an account says so (HTTP 409), so sign-up can reveal whether an email is registered; that is accepted for this version, while sign-in returns one generic message and spends the same checking time either way.</p>
       <h2>Sessions</h2>
       <p>Your sign-in token is kept in local storage so closing the app or tab does not sign you out; it is cleared when you sign out. While it is stored, what protects it is the app's defence against cross-site scripting: a strict Content Security Policy, and all user text shown only as plain text, never as markup.</p>
       <h2>Your family, memories and capsules</h2>
@@ -949,6 +956,6 @@
 </nav>
 
 <script src="/vendor/mediapipe-pose/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk"></script>
-<script src="/app.js?v=131"></script>
+<script src="/app.js?v=132"></script>
 </body>
 </html>
