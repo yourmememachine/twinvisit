@@ -7,9 +7,9 @@ HTML = (ROOT / "static/index.html").read_text()
 SW = (ROOT / "static/sw.js").read_text()
 
 def test_shell_112():
-    assert "SHELL_VERSION = 135" in MAIN and "SHELL_VERSION = 135" in JS
-    assert "twinvisit-shell-v135" in SW
-    assert "/app.js?v=135" in HTML and "/style.css?v=135" in HTML
+    assert "SHELL_VERSION = 136" in MAIN and "SHELL_VERSION = 136" in JS
+    assert "twinvisit-shell-v136" in SW
+    assert "/app.js?v=136" in HTML and "/style.css?v=136" in HTML
 
 def test_overlay_above_face_and_keyboard():
     # v109 block must override the old fullscreen display:none:

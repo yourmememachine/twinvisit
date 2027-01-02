@@ -156,7 +156,30 @@ function stopStreamTracks(stream) {
    capture streams are never registered: they hold no camera. */
 const knownMediaStreams = new Set();
 const knownRecorders = new Set();
+/* Mic guard (v136): streams holding a live microphone, so a tap
+   during recording/listening never flips the iOS audio session
+   to playback and cuts capture off. */
+const micStreams = new Set();
+function noteMicStream(stream) {
+  try {
+    if (stream && stream.getAudioTracks().length) micStreams.add(stream);
+  } catch (e) { /* not a media stream */ }
+  return stream;
+}
+function micIsLive() {
+  for (const stream of [...micStreams]) {
+    try {
+      if (stream.getAudioTracks().some((t) => t.readyState === "live"))
+        return true;
+    } catch (e) { /* drop it below */ }
+    micStreams.delete(stream);
+  }
+  try {
+    return !!(chatState.recognition || demoState.recognition);
+  } catch (e) { return false; /* states not initialised yet */ }
+}
 function trackMediaStream(stream) {
+  noteMicStream(stream);
   if (stream) knownMediaStreams.add(stream);
   return stream;
 }
@@ -321,7 +344,8 @@ function plainMediaPromise(opts = {}) {
   try {
     return navigator.mediaDevices.getUserMedia(
       wantVideo && wantAudio ? { video: true, audio: true }
-      : wantVideo ? { video: true } : { audio: true });
+      : wantVideo ? { video: true } : { audio: true })
+      .then(noteMicStream);
   } catch (e) { return Promise.reject(e); }
 }
 async function acquireMedia(opts) {
@@ -2746,7 +2770,12 @@ function primeSpeech() {
      silent on the owner's iPhone (v40), and direct WebAudio
      output obeys the silent switch. */
   try {
-    if (navigator.audioSession) navigator.audioSession.type = "playback";
+    /* A tap while the mic is live (stop button, mute, typing during
+       a call) must not flip iOS to playback: that can cut off
+       capture. Media taps are already exempt; this guards every
+       other tap that lands while recording/listening. */
+    if (navigator.audioSession && !micIsLive())
+      navigator.audioSession.type = "playback";
   } catch (e) { /* older iOS */ }
   try {
     if (!unlockedAudio) {
@@ -7147,7 +7176,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 135;
+const SHELL_VERSION = 136;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */
