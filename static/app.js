@@ -1815,7 +1815,7 @@ function createNextAction(message) {
    Audio-only capture is the last resort (voice now, face later). */
 function showNativeCaptureFallback() {
   const box = $("native-capture-fallback");
-  if (box) { box.classList.remove("hidden"); flashEl(box); }
+  if (box) { box.classList.add("attention"); box.scrollIntoView({behavior:"smooth",block:"center"}); flashEl(box); }
 }
 function acceptNativeCapture(file, kind) {
   if (!file) return;
@@ -7074,7 +7074,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 132;
+const SHELL_VERSION = 133;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */
@@ -7353,7 +7353,9 @@ const socialState = { me: null, keyPair: null, peer: null, group: null,
   iceQueue: [], remoteIceQueue: [], messages: new Map(),
   conversations: [], replyTo: null, editing: null, showArchived: false,
   typingSentAt: 0, attachmentUrls: new Map(), voiceRecorder: null,
-  restartSeqSeen: 0, restartAnsweredSeq: 0, ringTimer: null };
+  restartSeqSeen: 0, restartAnsweredSeq: 0, ringTimer: null,
+  callSeq: 0, callPollBusy: false, incomingPollBusy: false,
+  iceLocal: {}, iceRemote: {}, restartAttempts: 0, disconnectTimer: null };
 
 function b64encode(buf) {
   const bytes = new Uint8Array(buf); let out = "";
@@ -8378,10 +8380,31 @@ const SOCIAL_ICE = { iceServers: [
   { urls: ["turn:turn.bistri.com:80", "turn:turn.bistri.com:443"],
     username: "homeo", credential: "homeo" } ] };
 
+function socialCandidateType(candidate) {
+  const text = typeof candidate === "string" ? candidate
+    : (candidate && candidate.candidate) || "";
+  const m = / typ ([a-z]+)/.exec(text);
+  return m ? m[1] : "unknown";
+}
+function socialCallDetail() {
+  const fmt = (o) => Object.entries(o).map(([k, v]) => k + "×" + v).join(", ") || "none yet";
+  const pc = socialState.pc;
+  $("social-call-detail").textContent =
+    "Connection: " + (pc ? pc.connectionState : "—") +
+    " · ICE: " + (pc ? pc.iceConnectionState : "—") +
+    " · sent: " + fmt(socialState.iceLocal) +
+    " · received: " + fmt(socialState.iceRemote);
+}
+function socialSetCallState(stateName, status) {
+  const el = $("social-call-status");
+  el.dataset.state = stateName;
+  el.textContent = status;
+  socialCallDetail();
+}
 function socialCallUi(name, status, incoming) {
   $("social-call-overlay").classList.remove("hidden");
   $("social-call-name").textContent = name;
-  $("social-call-status").textContent = status;
+  socialSetCallState(incoming ? "ringing" : "connecting", status);
   $("social-call-accept").classList.toggle("hidden", !incoming);
   $("social-call-mute").classList.toggle("hidden", !!incoming);
   $("social-call-camera").classList.toggle("hidden", !!incoming);
@@ -8392,7 +8415,9 @@ function socialCallUi(name, status, incoming) {
 async function socialMakePeer() {
   const pc = new RTCPeerConnection(SOCIAL_ICE);
   socialState.pc = pc; socialState.iceAfter = 0;
-  socialState.remoteIceQueue = [];
+  socialState.iceQueue = []; socialState.remoteIceQueue = [];
+  socialState.iceLocal = {}; socialState.iceRemote = {};
+  socialState.restartAttempts = 0;
   pc.ontrack = (e) => {
     const remote = $("social-remote-video");
     if (remote.srcObject !== e.streams[0]) remote.srcObject = e.streams[0];
@@ -8400,25 +8425,46 @@ async function socialMakePeer() {
   };
   pc.onicecandidate = (e) => {
     if (!e.candidate) return;
-    const send = () => api("/api/social/calls/" + socialState.call.id + "/ice",
-      { method: "POST", body: { candidate: JSON.stringify(e.candidate) } })
-      .catch(() => {});
+    const type = socialCandidateType(e.candidate);
+    socialState.iceLocal[type] = (socialState.iceLocal[type] || 0) + 1;
+    const candidateJson = JSON.stringify(e.candidate);
+    const send = () => {
+      if (socialState.pc !== pc || !socialState.call || !socialState.call.id) return;
+      api("/api/social/calls/" + socialState.call.id + "/ice",
+        { method: "POST", body: { candidate: candidateJson } }).catch(() => {});
+    };
+    socialCallDetail();
     if (socialState.call && socialState.call.id) send();
     else socialState.iceQueue.push(send);
   };
   pc.oniceconnectionstatechange = () => {
+    if (socialState.pc !== pc) return;
     if (["connected", "completed"].includes(pc.iceConnectionState)) {
-      $("social-call-status").textContent = "Connected";
+      socialSetCallState("connected", "Connected");
       clearTimeout(socialState.ringTimer);
-    }
+      clearTimeout(socialState.disconnectTimer);
+    } else if (pc.iceConnectionState === "checking")
+      socialSetCallState("connecting", "Connecting…");
+    else if (pc.iceConnectionState === "disconnected")
+      socialSetCallState("reconnecting", "Reconnecting…");
+    else if (pc.iceConnectionState === "failed") socialRestartIce();
+    else socialCallDetail();
   };
   pc.onconnectionstatechange = () => {
+    if (socialState.pc !== pc) return;
     if (pc.connectionState === "connected") {
-      $("social-call-status").textContent = "Connected";
+      socialSetCallState("connected", "Connected");
       clearTimeout(socialState.ringTimer);
+      clearTimeout(socialState.disconnectTimer);
     }
-    if (pc.connectionState === "disconnected")
-      $("social-call-status").textContent = "Reconnecting…";
+    if (pc.connectionState === "disconnected") {
+      socialSetCallState("reconnecting", "Reconnecting…");
+      clearTimeout(socialState.disconnectTimer);
+      socialState.disconnectTimer = setTimeout(() => {
+        if (socialState.pc === pc && pc.connectionState !== "connected")
+          socialRestartIce();
+      }, 8000);
+    }
     if (pc.connectionState === "failed") socialRestartIce();
   };
   return pc;
@@ -8428,11 +8474,17 @@ async function socialRestartIce() {
   const pc = socialState.pc;
   if (!call || !pc) return;
   if (call.incoming) {
-    $("social-call-status").textContent = "Reconnecting…";
+    socialSetCallState("reconnecting", "Reconnecting…");
     return;  // caller drives the restart offer
   }
+  if (socialState.restartAttempts >= 2) {
+    socialSetCallState("failed",
+      "Failed — network/relay could not connect. Try Wi-Fi or call again.");
+    return;
+  }
+  socialState.restartAttempts++;
   try {
-    $("social-call-status").textContent = "Reconnecting…";
+    socialSetCallState("reconnecting", "Reconnecting…");
     const offer = await pc.createOffer({ iceRestart: true });
     await pc.setLocalDescription(offer);
     const out = await api("/api/social/calls/" + call.id + "/restart",
@@ -8440,8 +8492,8 @@ async function socialRestartIce() {
         offer: JSON.stringify(offer) } });
     socialState.restartSeqSeen = out.restart_seq;
   } catch (e) {
-    $("social-call-status").textContent =
-      "Could not reconnect — the free relay may be busy. Try again.";
+    socialSetCallState("failed",
+      "Failed — could not reconnect; the free relay may be busy. Try again.");
   }
 }
 async function socialGetMedia(kind) {
@@ -8464,14 +8516,15 @@ function socialPollCall() {
   clearInterval(socialState.callTimer);
   socialState.callTimer = setInterval(async () => {
     const call = socialState.call;
-    if (!call) return;
+    if (!call || socialState.callPollBusy) return;
+    socialState.callPollBusy = true;
     try {
       const out = await api("/api/social/calls/" + call.id);
       const c = out.call;
       if (c.answer && socialState.pc && !socialState.pc.remoteDescription) {
         await socialState.pc.setRemoteDescription(JSON.parse(c.answer));
         await socialApplyRemoteIce();
-        $("social-call-status").textContent = "Connecting…";
+        socialSetCallState("connecting", "Connecting…");
       }
       // ICE restart handshake.
       if (call.incoming && c.restart_offer &&
@@ -8495,9 +8548,9 @@ function socialPollCall() {
         await socialApplyRemoteIce();
       }
       if (["declined", "ended", "missed", "cancelled"].includes(c.status)) {
-        $("social-call-status").textContent =
+        socialSetCallState(c.status,
           c.status === "declined" ? "Declined"
-          : c.status === "missed" ? "No answer" : "Call ended";
+          : c.status === "missed" ? "No answer" : "Call ended");
         setTimeout(() => endSocialCall(false), 900);
         return;
       }
@@ -8507,6 +8560,9 @@ function socialPollCall() {
         socialState.iceAfter = Math.max(socialState.iceAfter, item.id);
         if (socialState.pc) {
           const candidate = JSON.parse(item.candidate);
+          const rtype = socialCandidateType(candidate);
+          socialState.iceRemote[rtype] = (socialState.iceRemote[rtype] || 0) + 1;
+          socialCallDetail();
           if (socialState.pc.remoteDescription) {
             try { await socialState.pc.addIceCandidate(candidate); }
             catch (e) { /* stale candidate */ }
@@ -8514,11 +8570,13 @@ function socialPollCall() {
         }
       }
     } catch (e) { /* retry next tick */ }
+    finally { socialState.callPollBusy = false; }
   }, 1200);
 }
 async function startSocialCall(kind) {
-  if (!socialState.peer) return;
+  if (!socialState.peer || socialState.call) return;
   const peer = socialState.peer;
+  const seq = ++socialState.callSeq;
   try {
     socialCallUi("@" + peer.username, "Calling…", false);
     const stream = await socialGetMedia(kind);
@@ -8529,7 +8587,12 @@ async function startSocialCall(kind) {
     const out = await api("/api/social/calls", { method: "POST",
       body: { to_username: peer.username, kind,
               offer: JSON.stringify(offer) } });
+    if (seq !== socialState.callSeq) {
+      api("/api/social/calls/" + out.id + "/end", { method: "POST" }).catch(() => {});
+      return;
+    }
     socialState.call = { id: out.id, kind, peer: peer.username };
+    socialSetCallState("ringing", "Ringing…");
     socialState.iceQueue.forEach((send) => send());
     socialState.iceQueue = [];
     socialState.restartSeqSeen = 0; socialState.restartAnsweredSeq = 0;
@@ -8537,16 +8600,16 @@ async function startSocialCall(kind) {
     socialState.ringTimer = setTimeout(() => {
       if (socialState.call && socialState.pc &&
           socialState.pc.connectionState !== "connected") {
-        $("social-call-status").textContent = "No answer";
+        socialSetCallState("missed", "No answer");
         setTimeout(() => endSocialCall(true), 900);
       }
     }, 60000);
     socialPollCall();
   } catch (e) {
-    $("social-call-status").textContent = e.message &&
+    socialSetCallState("failed", "Failed — " + (e.message &&
       e.message.includes("can't be made")
       ? e.message
-      : cameraErrorMessage(e);
+      : cameraErrorMessage(e)));
     setTimeout(() => endSocialCall(true), 1800);
   }
 }
@@ -8567,14 +8630,16 @@ async function acceptSocialCall() {
     socialState.restartSeqSeen = 0; socialState.restartAnsweredSeq = 0;
     socialPollCall();
   } catch (e) {
-    $("social-call-status").textContent = cameraErrorMessage(e);
-    setTimeout(() => endSocialCall(true), 1600);
+    socialSetCallState("failed", "Failed — " + cameraErrorMessage(e));
+    setTimeout(() => endSocialCall(true), 2600);
   }
 }
 function endSocialCall(notify) {
+  socialState.callSeq++;
   const call = socialState.call;
   clearInterval(socialState.callTimer); socialState.callTimer = null;
   clearTimeout(socialState.ringTimer);
+  clearTimeout(socialState.disconnectTimer);
   if (notify && call) {
     const path = call.incoming && !socialState.pc ? "/decline" : "/end";
     api("/api/social/calls/" + call.id + path, { method: "POST" }).catch(() => {});
@@ -8592,7 +8657,8 @@ function endSocialCall(notify) {
 function startIncomingCallPolling() {
   if (socialState.incomingTimer) return;
   socialState.incomingTimer = setInterval(async () => {
-    if (!state.user || socialState.call) return;
+    if (!state.user || socialState.call || socialState.incomingPollBusy) return;
+    socialState.incomingPollBusy = true;
     try {
       const out = await api("/api/social/calls/incoming");
       if (out.call) {
@@ -8607,8 +8673,41 @@ function startIncomingCallPolling() {
         }, 60000);
       }
     } catch (e) { /* signed out or offline */ }
+    finally { socialState.incomingPollBusy = false; }
   }, 3000);
 }
+async function socialTestCallSetup() {
+  const note = $("social-test-call-note");
+  if (socialState.peer) {
+    note.textContent = "Placing an audio test call to @" + socialState.peer.username + "…";
+    return startSocialCall("audio");
+  }
+  note.textContent = "Checking microphone and relay…";
+  let stream = null, pc = null;
+  try {
+    stream = await forceReleaseAndAcquire({ audio: true, video: false });
+    pc = new RTCPeerConnection(SOCIAL_ICE);
+    stream.getTracks().forEach((t) => pc.addTrack(t, stream));
+    const types = {};
+    pc.onicecandidate = (e) => {
+      if (!e.candidate) return;
+      const t = socialCandidateType(e.candidate);
+      types[t] = (types[t] || 0) + 1;
+    };
+    await pc.setLocalDescription(await pc.createOffer());
+    await new Promise((r) => setTimeout(r, 6000));
+    const found = Object.entries(types).map(([k, v]) => k + "×" + v).join(", ") || "none";
+    note.textContent = "Microphone OK. Network candidates: " + found + ". " +
+      (types.relay ? "Relay (TURN) reachable ✓ — calls should connect on strict networks."
+        : "No relay candidate here — direct calls may still work; strict mobile networks may fail.");
+  } catch (e) {
+    note.textContent = "Call test failed — " + cameraErrorMessage(e);
+  } finally {
+    if (pc) pc.close();
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+  }
+}
+$("social-test-call-btn").addEventListener("click", socialTestCallSetup);
 $("social-call-audio").addEventListener("click", () => startSocialCall("audio"));
 $("social-call-video").addEventListener("click", () => startSocialCall("video"));
 $("social-call-accept").addEventListener("click", acceptSocialCall);

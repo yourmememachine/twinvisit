@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TwinVisit">
-<link rel="stylesheet" href="/style.css?v=132">
+<link rel="stylesheet" href="/style.css?v=133">
 <link rel="preload" as="image" href="/avatar/maya.webp">
 <link rel="preload" as="image" href="/avatar/clone.webp">
 </head>
@@ -45,7 +45,6 @@
           <select id="landing-language" aria-label="Your language"></select>
         </label>
       </div>
-      <p class="fine center">10 minutes free · Plus $5/month billed annually · <button class="linklike" data-go="plans">See plans</button></p>
       <div id="install-hint" class="install-hint hidden">
         <img src="/icons/icon-192.png" alt="">
         <p><strong>Keep TwinVisit on your home screen</strong><span id="install-hint-text">Add it like an app — no store, no download.</span></p>
@@ -53,7 +52,6 @@
         <button id="install-dismiss" class="btn small ghost" aria-label="Dismiss install hint">✕</button>
       </div>
       <div class="landing-footer">
-        <p>Made for the people who matter.</p>
         <div class="row">
           <button class="btn small ghost" data-go="privacy">Privacy notice</button>
         </div>
@@ -119,8 +117,6 @@
 
   <!-- Demo: a fictional sample clone, no sign-up -->
   <section id="view-demo" class="view hidden">
-    <h1>Meet Maya</h1>
-    <p class="demo-label">Demo — a sample clone, not a real person</p>
     <div id="maya-tabs" role="tablist" aria-label="Maya chat or call"><button id="maya-tab-chat" role="tab" aria-selected="false">💬 Chat</button><button id="maya-tab-call" role="tab" aria-selected="true" class="on">📞 Call</button></div>
     <div class="talk-stage" id="demo-stage" role="button" aria-label="Maya, the demo clone. Tap to interrupt while she is speaking.">
       <div class="demo-topbar"><img class="maya-header-avatar" src="/avatar/maya.webp" alt="" draggable="false"><span class="maya-header-text"><strong>Maya</strong><small>Demo clone · <span id="demo-memory-indicator">Memory on</span></small></span><select id="demo-language" aria-label="Maya language"><option value="en-US">English</option><option value="hi-IN">हिन्दी</option><option value="te-IN">తెలుగు</option><option value="es-ES">Español</option><option value="fr-FR">Français</option><option value="zh-CN">中文</option></select><button id="demo-more" class="demo-pill btnlike" aria-expanded="false">More</button></div>
@@ -129,18 +125,15 @@
       <div class="talk-avatar" data-character="maya" id="demo-avatar" aria-hidden="true"><img class="face face-base" src="/avatar/maya.webp" alt="" draggable="false"><img class="face face-talk" src="/avatar/maya-talk.webp" alt="" draggable="false"><img class="face face-blink" src="/avatar/maya-blink.webp" alt="" draggable="false"></div>
       <div class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></div>
       <p id="demo-hint" class="chat-hint hidden">Tap to interrupt</p>
-      <p class="demo-helper">Ask anything — news, advice, any language. Demo clone, not a real person.</p>
       <p id="demo-status" class="chat-status" aria-live="polite">Here with you</p>
-      <p id="demo-diag" class="chat-diag" aria-hidden="true"></p><span id="build-stamp" class="build-stamp">build v132</span>
+      <p id="demo-diag" class="chat-diag" aria-hidden="true"></p><span id="build-stamp" class="build-stamp hidden">build v133</span>
       <span class="watermark">TwinVisit</span>
     </div>
     <div class="chat-scroll" id="demo-scroll">
-    <p class="fine">This is a demo with a made-up person — Maya remembers only what you share here (name, language, facts) so she can greet you next visit, and your chat with her is kept on this device so she remembers your conversation — deletable any time with Forget me, never sold. Your questions and these details may be sent to an AI provider to write her reply. In the real app, this would be your own clone, made by you, only for people you choose. Maya speaks with her own server voice — tap Voice to mute her — and your camera is off unless you turn it on.</p>
+    <p class="fine center">Demo clone · chat kept on this device · <button class="linklike" data-go="privacy">Privacy</button></p>
     <div id="demo-starters" class="chat-starters" aria-label="Ways to start"></div>
     <ul id="demo-messages" class="list chat-list"></ul>
-    <p class="fine center">Demo — a sample clone, not a real person. Your own clone takes about a minute to make.</p>
     </div>
-    <button id="demo-forget" class="btn small ghost">Forget me</button>
     <div id="demo-more-sheet" class="more-sheet hidden">
       <div class="more-grid">
       <button id="demo-mute" class="call-btn" aria-pressed="false"><span class="call-ico">🎤</span><span>Mute</span></button>
@@ -149,6 +142,7 @@
       <button id="demo-camera-toggle" class="call-btn" aria-pressed="false"><span class="call-ico">📷</span><span>Camera</span></button>
       <button id="demo-test-sound" class="call-btn"><span class="call-ico">🔔</span><span>Test sound</span></button>
       <button id="demo-create" class="call-btn"><span class="call-ico">✨</span><span>Create my Twin</span></button>
+      <button id="demo-forget" class="call-btn"><span class="call-ico">🗑️</span><span>Forget me</span></button>
       </div>
     </div>
     <div class="call-controls" role="group" aria-label="Call controls">
@@ -169,7 +163,7 @@
   <!-- Home -->
   <section id="view-home" class="view hidden">
     <h1 id="home-greeting" class="home-greeting">Hello</h1>
-    <p id="home-sub" class="home-sub">Your mirror is here.</p>
+    <p id="home-sub" class="home-sub hidden">Your mirror is here.</p>
     <div id="home-clone-card"></div>
     <button id="home-primary" class="btn primary action wide-action home-primary">Create my Twin<span>One guided recording — about a minute</span></button>
     <button id="home-record-face" class="btn ghost wide-action hidden home-record-link">Improve my Twin<span>Re-record your face and voice — clearer every time</span></button>
@@ -197,7 +191,7 @@
 
     <div class="card">
       <h2>Say this on camera</h2>
-      <p>Before you record, read this plainly: this one recording creates a representation of your appearance and voice. It is your consent and your voice sample in a single take. The recording — face and voice, watermark burned in — is saved in your account only, so your twin can talk back with your own voice and video. Only you can access it, and deleting your clone deletes it. The server checks the phrase text and that the recording is real audio, and may use speech recognition to check for the phrase words — it does not verify that the voice is yours.</p>
+      <p>One recording creates your clone — face, voice, watermark always on. Only you can access or delete it.</p>
       <div id="record-language-row" class="record-language-row">
         <label class="flush"><span id="record-language-label">Your language</span>
           <select id="record-language" aria-label="Recording language"></select>
@@ -227,24 +221,24 @@
         <span id="consent-rec-label" class="record-label">Record</span>
         <span id="consent-timer" class="record-timer" aria-live="polite"></span>
       </div>
+      <div id="native-capture-fallback" class="native-capture">
+        <p class="fine center">Or record with your phone camera — about 35 seconds: read the phrase above, then the paragraph aloud.</p>
+        <button id="native-camera-btn" type="button" class="btn secondary wide">Use iPhone Camera instead</button>
+        <input id="native-camera-input" type="file" accept="video/*" capture="user" class="hidden" aria-label="Record with iPhone Camera">
+        <button id="native-audio-btn" type="button" class="btn small ghost">Use voice recorder instead (voice only)</button>
+        <input id="native-audio-input" type="file" accept="audio/*" capture class="hidden" aria-label="Record voice only">
+      </div>
       <div id="mic-meter" class="mic-meter hidden" aria-live="polite">
         <span id="mic-meter-label">Say hello — the meter should move</span>
         <div class="mic-meter-track"><div id="mic-meter-fill"></div></div>
       </div>
       <p id="guide-stop-note" class="fine center">You can stop at any time — nothing is saved until you finish.</p>
       <p id="record-prompt" class="phrase hidden" aria-live="polite"></p>
-      <p class="fine" id="record-guide-note">Face the light, phone at eye level about an arm's length away, your face filling the oval. First look calmly at the camera, then read this paragraph aloud, then follow the expression prompts: "Hello, it is really good to see you. I am listening to you, tell me everything. I am proud of you, today and always. That is a good one, you make me smile. It is okay, I am right here with you."</p>
-      <p id="sample-status" class="fine center">One guided recording (about a minute) does it all — your consent, your voice, and your real face and expressions for video calls with your twin. Follow the prompts; it stops by itself.</p>
+      <p class="fine" id="record-guide-note">Face the light, phone at eye level. Read aloud, then follow the prompts.</p>
+      <p id="sample-status" class="fine center">One guided recording. It stops by itself.</p>
       <label class="checkbox"><input id="record-quick" type="checkbox"> <span id="record-quick-label">Quick mode — calm face + reading only (about 35 seconds)</span></label>
       <audio id="sample-preview" controls class="hidden"></audio>
       <div id="consent-download"></div>
-      <div id="native-capture-fallback" class="native-capture hidden">
-        <p><strong>Camera still stuck?</strong> Use your iPhone Camera instead. Record yourself for about 35 seconds: first read the phrase above, then read the paragraph aloud. Come back here and it will be used for your face and voice.</p>
-        <button id="native-camera-btn" type="button" class="btn primary wide big">Use iPhone Camera instead</button>
-        <input id="native-camera-input" type="file" accept="video/*" capture="user" class="hidden" aria-label="Record with iPhone Camera">
-        <button id="native-audio-btn" type="button" class="btn small ghost">Use voice recorder instead (voice only)</button>
-        <input id="native-audio-input" type="file" accept="audio/*" capture class="hidden" aria-label="Record voice only">
-      </div>
       <button id="record-retake" class="btn small ghost hidden">↺ Retake recording</button>
     </div>
 
@@ -264,7 +258,6 @@
 
   <!-- Talk to my clone -->
   <section id="view-chat" class="view hidden">
-    <h1>Talk to my clone</h1>
     <div class="talk-stage" id="chat-stage" role="button" aria-label="Your clone. Tap to interrupt while it is speaking.">
       <span class="stage-name" id="chat-stage-name">Your clone</span><button id="chat-more" class="chat-more-pill" aria-expanded="false" aria-label="More options">More</button><span class="call-timer hidden" id="chat-timer" aria-hidden="true">00:00</span><span class="emo-label hidden" id="chat-emo"></span>
       <video id="chat-camera" class="chat-camera hidden" autoplay playsinline muted></video>
@@ -284,16 +277,14 @@
       <button id="chat-new" class="btn small ghost">New talk</button>
       <button id="chat-record-face" class="btn small primary hidden">🎥 Record my face</button>
     </div>
-    <p class="fine">Your clone answers from the memories you saved — and, once a free brain key is connected, any question about the world and today's news too. Voice is your timbre; emotion and accent come from the base voice, and the face is your real still frame with a moving mouth. Teach it more under My clones. Your camera is off unless you tap Camera, and it is never recorded.</p>
     <label>Clone
       <select id="chat-clone-select"></select>
     </label>
-    <div id="chat-starters" class="chat-starters" aria-label="Ways to start"></div>
+    <div id="chat-starters" class="chat-starters hidden" aria-label="Ways to start"></div>
     <ul id="chat-messages" class="list chat-list"></ul>
     <p id="chat-error" class="error" role="alert"></p>
     <details class="card" id="chat-past-card">
       <summary>Past talks</summary>
-      <p class="fine">Your talks with your clone, saved in your account only. Tap one to read it again, or delete it.</p>
       <ul id="chat-past" class="list"></ul>
     </details>
     </div>
@@ -312,7 +303,6 @@
         <button id="chat-captions" class="call-btn" aria-pressed="false"><span class="call-ico">💬</span><span>Captions off</span></button>
         <button id="chat-lines" class="call-btn"><span class="call-ico">✍️</span><span>Say a line</span></button>
       </div>
-      <p class="fine">No sound? Check your phone volume and silent switch, then tap Test sound. A slow connection makes your Twin pause longer before answering.</p>
       <p id="chat-diag" class="chat-diag" aria-live="polite"></p>
     </div>
     <button id="chat-hear" class="btn primary wide hidden">🔊 Tap to hear your clone's voice</button>
@@ -327,7 +317,6 @@
   <!-- Mirror -->
   <section id="view-mirror" class="view hidden">
     <h1>Mirror</h1>
-    <p class="lede">Move naturally. Your mirror follows.</p>
     <label>Clone
       <select id="mirror-clone-select"></select>
     </label>
@@ -344,7 +333,7 @@
         <span class="watermark">TwinVisit</span>
       </div>
     </div>
-    <p id="mirror-status" class="fine">Your camera is off. When you tap Start camera, your browser will ask permission — your picture stays on this device, and recordings carry the watermark in every frame, always on, no off switch.</p>
+    <p id="mirror-status" class="fine">Camera off. Recordings stay on this device, watermark always on.</p>
     <div class="mirror-controls">
       <button id="mirror-record" class="mirror-record-btn" aria-label="Record session">
         <span class="record-dot"></span>
@@ -369,10 +358,8 @@
       <span class="stage-name" id="talk-stage-name">Your clone</span>
       <div class="talk-avatar" data-character="clone" id="talk-avatar" aria-hidden="true"><img class="face face-base" src="/avatar/clone.webp" alt="" draggable="false"><img class="face face-smile" src="/avatar/clone-smile.webp" alt="" draggable="false"><img class="face face-talk" src="/avatar/clone-talk.webp" alt="" draggable="false"><img class="face face-blink" src="/avatar/clone-blink.webp" alt="" draggable="false"></div>
       <p id="talk-caption" class="talk-caption">Your clone is ready.</p>
-      <p class="chat-status">Here with you</p>
       <span class="watermark">TwinVisit</span>
     </div>
-    <p class="fine">Voice is your timbre from your sample; emotion and accent come from the base voice. Face is your real still frame with a moving mouth. Your cloned voice covers English, Spanish, French, Hindi, Telugu and Chinese; other languages use your device's voice for that language. A labelled backup voice is used only if that route ever fails.</p>
     <label>Language
       <select id="talk-language"></select>
     </label>
@@ -512,7 +499,7 @@
   <!-- Live Talk -->
   <section id="view-live" class="view hidden">
     <h1>Live Talk</h1>
-    <p class="lede">Your clone, live with one person from your family. Rooms use each device's built-in voice, not your own cloned voice, and camera pictures stay on each device, never uploaded. This is not a streamed video call.</p>
+    <p class="lede">Your clone, live with family.</p>
 
     <div id="live-setup" class="card">
       <h2>Start a room</h2>
@@ -525,7 +512,6 @@
       <p id="precall-summary" class="precall-summary">Choose who is joining, and your clone will be part of the conversation — clearly labelled, always.</p>
       <div class="card nested">
         <h2>First time together?</h2>
-        <p class="fine">You both confirm once: this is your clone, and your guest knows they are talking with an AI twin. The clone always carries its "AI Twin" badge.</p>
         <p id="lobby-status" class="fine">Pick a clone and a guest to see the lobby status.</p>
         <button id="lobby-confirm" class="btn">Record my confirmation</button>
       </div>
@@ -569,7 +555,6 @@
 
       <div id="room-owner-tools">
         <h2>Whisper Mode</h2>
-        <p class="fine">Type a line — your clone says it at once. You stay off camera.</p>
         <label>Line for the clone
           <input id="whisper-text" type="text" maxlength="500" placeholder="Type what the clone should say">
         </label>
@@ -597,9 +582,7 @@
           <button id="guest-send" class="btn primary">Send</button>
           <button id="guest-talk-btn" class="btn">Hold to talk</button>
         </div>
-        <p class="fine">Your words travel as the typed message above; this room does not stream your voice.</p>
         <h2>How are you feeling?</h2>
-        <p class="fine">Tap a mood and the clone softens or brightens how it speaks, and answers out loud.</p>
         <div class="row" id="mood-row">
           <button class="btn small chip" data-mood="calm">Calm</button>
           <button class="btn small chip" data-mood="happy">Happy</button>
@@ -615,7 +598,6 @@
 
       <div>
         <h2>Show &amp; tell</h2>
-        <p class="fine">Show your camera or a photo on your own screen, with a caption. The clone cannot see the picture — there is no machine vision in this room.</p>
         <div class="pane">
           <video id="showtell-video" autoplay playsinline muted class="hidden"></video>
           <img id="showtell-img" class="hidden" alt="What you are showing">
@@ -676,7 +658,7 @@
   <!-- Circle -->
   <section id="view-connections" class="view hidden">
     <h1>Family</h1>
-    <p class="lede">The people you choose. Only they can talk with your clone — invite by their exact email, and nobody is added without a yes.</p>
+    <p class="lede">Only people you approve.</p>
     <div class="card">
       <h2>Invite someone</h2>
       <label>Their account email <input id="conn-email" type="email" autocomplete="off" placeholder="family@example.com"></label>
@@ -714,7 +696,7 @@
 
   <!-- Vault & settings -->
   <section id="view-settings" class="view hidden">
-    <h1>Family Vault</h1>
+    <h1>Settings</h1>
     <div class="card">
       <h2>Your plan</h2>
       <p id="settings-plan-line" class="fine">Free — 10 minutes of talk included. Plus from $5/month billed annually.</p>
@@ -726,7 +708,6 @@
       <p id="vault-state" class="fine"></p>
       <button id="vault-attest" class="btn primary">Record my attestation</button>
       <p id="vault-error" class="error" role="alert"></p>
-      <p class="fine">Honestly: your data is protected by your account and password. The app adds no extra encryption layer, and does not claim to.</p>
     </div>
     <div class="card">
       <h2>Export my vault</h2>
@@ -825,9 +806,14 @@
         <span>Notifications</span>
         <button id="social-push-btn" class="btn small">Turn on</button>
       </div>
-      <p class="fine" id="social-push-note">Get told about new messages and calls when TwinVisit is closed. On iPhone, add TwinVisit to your Home Screen first — notifications only work in the installed app.</p>
+      <p class="fine" id="social-push-note">On iPhone, add TwinVisit to your Home Screen first.</p>
       <label class="social-toggle"><input type="checkbox" id="social-presence-toggle" checked> Show online &amp; last seen</label>
       <label class="social-toggle"><input type="checkbox" id="social-receipts-toggle" checked> Read receipts (blue ticks)</label>
+      <div class="social-setting-row">
+        <span>Call test</span>
+        <button id="social-test-call-btn" class="btn small" type="button">Test audio call</button>
+      </div>
+      <p class="fine" id="social-test-call-note">Open a chat first to place an audio test call, or tap here to check microphone + relay connection.</p>
         </div>
         <ul id="social-conversations" class="list"></ul>
         <ul id="social-groups" class="list"></ul>
@@ -876,7 +862,8 @@
     <video id="social-local-video" autoplay playsinline muted></video>
     <div class="social-call-info">
       <div id="social-call-name">Call</div>
-      <div id="social-call-status">Calling…</div>
+      <div id="social-call-status" data-state="idle">Calling…</div>
+      <div id="social-call-detail" class="fine" aria-live="polite"></div>
     </div>
     <div class="social-call-controls">
       <button id="social-call-accept" class="btn primary hidden">Accept</button>
@@ -956,6 +943,6 @@
 </nav>
 
 <script src="/vendor/mediapipe-pose/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk"></script>
-<script src="/app.js?v=132"></script>
+<script src="/app.js?v=133"></script>
 </body>
 </html>

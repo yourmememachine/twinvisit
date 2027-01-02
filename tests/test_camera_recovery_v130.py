@@ -52,6 +52,6 @@ def test_audio_unlock_untouched_by_release():
 
 
 def test_shell_132():
-    assert "SHELL_VERSION = 132" in (ROOT / "app/main.py").read_text()
-    assert "SHELL_VERSION = 132" in JS
-    assert "twinvisit-shell-v132" in (ROOT / "static/sw.js").read_text()
+    assert "SHELL_VERSION = 133" in (ROOT / "app/main.py").read_text()
+    assert "SHELL_VERSION = 133" in JS
+    assert "twinvisit-shell-v133" in (ROOT / "static/sw.js").read_text()

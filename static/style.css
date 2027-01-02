@@ -2052,6 +2052,6 @@ body.demo-fullscreen #view-demo .call-btn.end,body.clone-fullscreen #view-chat .
 #social-peer-sub.online{color:#25D366;font-weight:600}
 .social-msg{-webkit-touch-callout:none;touch-action:manipulation}
 
-.native-capture{margin:16px 0;padding:16px;border:1px solid rgba(224,196,138,.45);border-radius:16px;background:rgba(224,196,138,.08)}
+.native-capture{margin:10px 0 4px;text-align:center}.native-capture.attention{padding:12px;border:1px solid rgba(224,196,138,.55);border-radius:16px;background:rgba(224,196,138,.08)}
 .native-capture p{margin:0 0 12px;line-height:1.45}
 .native-capture .btn{margin-top:8px}

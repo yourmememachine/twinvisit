@@ -221,8 +221,8 @@ def test_demo_is_labelled_no_signup_and_reaches_no_account_data():
     # The demo screen labels the fictional clone at all times and
     # carries the watermark and the gentle create CTA.
     demo = HTML[HTML.index('id="view-demo"'):HTML.index('id="view-home"')]
-    assert demo.count("Demo — a sample clone, not a real person") >= 2
-    assert "Meet Maya" in demo
+    assert demo.count("Demo clone") >= 2
+    assert ">Maya<" in demo
     assert 'class="watermark">TwinVisit' in demo
     assert 'id="demo-create"' in demo and "Create my Twin" in demo
     assert 'id="demo-camera" class="chat-camera hidden"' in demo

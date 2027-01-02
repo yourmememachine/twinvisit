@@ -5,9 +5,9 @@ HTML = (ROOT/"static/index.html").read_text(); JS=(ROOT/"static/app.js").read_te
 CSS=(ROOT/"static/style.css").read_text(); BRAIN=(ROOT/"app/brain.py").read_text()
 
 def test_shell_120():
-    assert "SHELL_VERSION = 123" in (ROOT/"app/main.py").read_text()
-    assert "SHELL_VERSION = 123" in JS
-    assert "twinvisit-shell-v132" in (ROOT/"static/sw.js").read_text()
+    assert "SHELL_VERSION = 133" in (ROOT/"app/main.py").read_text()
+    assert "SHELL_VERSION = 133" in JS
+    assert "twinvisit-shell-v133" in (ROOT/"static/sw.js").read_text()
 
 def test_tabs_and_home_icon():
     for i in ("maya-tab-chat","maya-tab-call","welcome-chat","home-maya-chat"):
