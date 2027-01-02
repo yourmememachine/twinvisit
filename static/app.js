@@ -624,7 +624,13 @@ function extForMime(mime, fallback) {
 }
 function makeRecorder(stream, kind) {
   const mime = pickMime(kind);
-  const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+  const opts = kind === "video"
+    ? { videoBitsPerSecond: 2500000, audioBitsPerSecond: 128000 }
+    : { audioBitsPerSecond: 128000 };
+  if (mime) opts.mimeType = mime;
+  let rec;
+  try { rec = new MediaRecorder(stream, opts); }
+  catch (e) { rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream); }
   knownRecorders.add(rec);
   rec.addEventListener("stop", () => knownRecorders.delete(rec));
   return { rec, mime: rec.mimeType || mime };
@@ -887,7 +893,6 @@ function renderHome() {
       "Video call — your face, your voice, any language";
     primary.onclick = () => { primeSpeech(); show("chat"); };
     improve.classList.remove("hidden");
-    renderRecentMoments(act);
     return;
   }
   title.textContent = state.clones.length ? "Almost there" : "No Twin yet";
@@ -901,11 +906,6 @@ function renderHome() {
     "One guided recording — about a minute";
   primary.onclick = () => show("create");
   improve.classList.add("hidden");
-  $("home-recent").innerHTML = "";
-  const p = document.createElement("p");
-  p.className = "fine";
-  p.textContent = "Your recent talks with your Twin will rest here.";
-  $("home-recent").appendChild(p);
 }
 
 /* Home portrait: the owner's real neutral frame from the face
@@ -1702,7 +1702,7 @@ $("consent-ack-watermark").addEventListener("change", updateCreateFinish);
    function declarations hoist, so it is available here), and the
    canvas is what gets recorded — never the raw camera stream. */
 const consentCanvas = document.createElement("canvas");
-consentCanvas.width = 960; consentCanvas.height = 720;
+consentCanvas.width = 720; consentCanvas.height = 960; // portrait: matches preview, no forehead/chin crop
 let consentDrawing = false;
 
 function drawConsentFrame() {
@@ -1722,6 +1722,27 @@ function drawConsentFrame() {
 
 let consentStream = null, consentRecorder = null, sampleRecorder = null;
 let consentTimer = null, consentCounting = false;
+let consentPhase = "idle"; // idle|acquiring|countdown|recording|stopping|checking
+let consentTakeSeq = 0, consentDiscardTake = 0, consentAutoRetakes = 0;
+function abortConsentTake(message) {
+  if (consentPhase !== "recording" && consentPhase !== "countdown" && consentPhase !== "acquiring") return;
+  consentDiscardTake = consentTakeSeq;
+  consentPhase = "idle"; consentCounting = false; consentDrawing = false;
+  clearInterval(consentTimer); consentTimer = null;
+  try { if (consentRecorder && consentRecorder.state === "recording") consentRecorder.stop(); } catch (e) {}
+  try { if (sampleRecorder && sampleRecorder.state === "recording") sampleRecorder.stop(); } catch (e) {}
+  if (consentStream) { consentStream.getTracks().forEach((t) => t.stop()); consentStream = null; }
+  stopMicMeter(); setConsentRecordingUi(false, "Record again");
+  state.sampleBlob = null; state.cloneVideoBlob = null; state.expressionWindows = null;
+  $("consent-video").classList.add("hidden");
+  $("guide-banner").classList.add("hidden");
+  if (message) $("create-error").textContent = message;
+  updateCreateFinish();
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && consentPhase === "recording")
+    abortConsentTake("Recording interrupted — tap Record again and stay on this screen.");
+});
 
 function setConsentRecordingUi(recording, label) {
   $("consent-rec-btn").classList.toggle("recording", recording);
@@ -1783,18 +1804,30 @@ function createNextAction(message) {
 
 $("consent-rec-btn").addEventListener("click", async () => {
   $("create-error").textContent = "";
-  if (consentCounting) return;
-  if (consentRecorder && consentRecorder.state === "recording") {
-    consentRecorder.stop();
-    if (sampleRecorder && sampleRecorder.state === "recording") sampleRecorder.stop();
+  if (consentPhase === "acquiring" || consentPhase === "countdown" || consentPhase === "stopping" || consentPhase === "checking") return;
+  if (consentPhase === "recording" && consentRecorder && consentRecorder.state === "recording") {
+    consentPhase = "stopping";
+    try { consentRecorder.stop(); } catch (e) {}
+    try { if (sampleRecorder && sampleRecorder.state === "recording") sampleRecorder.stop(); } catch (e) {}
     return;
   }
+  const takeId = ++consentTakeSeq;
+  consentPhase = "acquiring";
+  state.sampleBlob = null; state.cloneVideoBlob = null; state.expressionWindows = null;
+  $("consent-rec-label").textContent = "Getting camera…";
+  try { const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC && !audioCtx) audioCtx = new AC();
+    if (audioCtx && audioCtx.resume) audioCtx.resume().catch(() => {});
+    if (typeof setAudioSession === "function") setAudioSession("play-and-record");
+  } catch (e) {}
+  updateCreateFinish();
   if (!state.draft) { $("create-error").textContent = "One moment — getting your phrase ready."; return; }
   try {
     const oldConsent = consentStream, oldMirror = state.mirrorStream;
     consentStream = null; state.mirrorStream = null;
     consentStream = await forceReleaseAndAcquire({ stopFirst: [oldConsent, oldMirror] });
   } catch (e) {
+    consentPhase = "idle";
     $("create-error").textContent = cameraErrorMessage(e);
     $("consent-rec-label").textContent = "Tap Record to try again";
     flashEl($("create-error"));
@@ -1802,6 +1835,22 @@ $("consent-rec-btn").addEventListener("click", async () => {
   }
   $("consent-video").srcObject = consentStream;
   $("consent-video").classList.remove("hidden");
+  try {
+    await $("consent-video").play();
+    const readyDeadline = Date.now() + 3000;
+    while (Date.now() < readyDeadline &&
+           !($("consent-video").readyState >= 2 && $("consent-video").videoWidth > 0))
+      await new Promise((r) => setTimeout(r, 100));
+    if (!($("consent-video").readyState >= 2 && $("consent-video").videoWidth > 0))
+      throw new Error("preview-not-ready");
+  } catch (e) {
+    consentPhase = "idle";
+    if (consentStream) { consentStream.getTracks().forEach((t) => t.stop()); consentStream = null; }
+    $("create-error").textContent = "Camera preview did not start — close other camera apps, then tap Record again.";
+    $("consent-rec-label").textContent = "Tap Record to try again";
+    return;
+  }
+  if (takeId !== consentTakeSeq || consentDiscardTake === takeId) return;
   startMicMeter(consentStream); // RMS meter before recording starts
   /* A gentle countdown, so the first words are never clipped:
      settle into the frame, breathe, then read. */
@@ -1821,7 +1870,7 @@ $("consent-rec-btn").addEventListener("click", async () => {
     if (mean < 35) $("create-error").textContent = guideText().tooDark;
     else if (mean > 235) $("create-error").textContent = guideText().tooBright;
   } catch (e) { /* gate is advisory only */ }
-  consentCounting = true;
+  consentPhase = "countdown"; consentCounting = true;
   const countdown = $("consent-countdown");
   countdown.classList.remove("hidden");
   for (const n of ["3", "2", "1"]) {
@@ -1830,6 +1879,7 @@ $("consent-rec-btn").addEventListener("click", async () => {
   }
   countdown.classList.add("hidden");
   consentCounting = false;
+  if (takeId !== consentTakeSeq || consentDiscardTake === takeId) return;
   /* The video recorder only ever gets the painted consent canvas.
      There is no raw-feed fallback: if this browser cannot record
      the canvas, recording is refused outright (with the reason
@@ -1845,15 +1895,17 @@ $("consent-rec-btn").addEventListener("click", async () => {
   }
   if (!stream) {
     $("create-error").textContent = "Recording is off in this browser: it cannot record the marked consent view, and TwinVisit never records without the watermark burned in. Try a current Safari or Chrome.";
-    stopMicMeter();
+    consentPhase = "idle"; stopMicMeter();
     consentStream.getTracks().forEach((t) => t.stop()); consentStream = null;
     return;
   }
   const { rec, mime } = makeRecorder(stream, "video");
+  rec.onerror = () => abortConsentTake("Recording stopped — tap Record again.");
   consentRecorder = rec;
   const chunks = [];
   rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
   rec.onstop = () => {
+    if (consentDiscardTake === takeId) return;
     consentDrawing = false;
     // Kept on this device only; offer a download so the user keeps it.
     const ext = extForMime(mime, "webm");
@@ -1883,7 +1935,10 @@ $("consent-rec-btn").addEventListener("click", async () => {
   sampleRecorder = made.rec; state.sampleMime = made.mime;
   const sampleChunks = [];
   sampleRecorder.ondataavailable = (ev) => { if (ev.data && ev.data.size) sampleChunks.push(ev.data); };
+  sampleRecorder.onerror = () => abortConsentTake("Recording stopped — tap Record again.");
   sampleRecorder.onstop = () => {
+    if (consentDiscardTake === takeId) return;
+    consentPhase = "checking";
     state.sampleBlob = new Blob(sampleChunks, { type: state.sampleMime || "audio/webm" });
     /* Safari empty-audio guard: second recorder can yield 0 bytes
        while guided MP4 has AAC voice. Use video blob; server
@@ -1904,7 +1959,7 @@ $("consent-rec-btn").addEventListener("click", async () => {
     $("guide-banner").classList.add("hidden");
     $("record-retake").classList.remove("hidden");
     $("sample-status").textContent = guideText().checking;
-    checkSampleQuality(state.sampleBlob);
+    checkSampleQuality(state.sampleBlob, takeId);
     stopMicMeter();
     setConsentRecordingUi(false, "Record again");
     if (consentStream) { consentStream.getTracks().forEach((t) => t.stop()); consentStream = null; }
@@ -1913,8 +1968,10 @@ $("consent-rec-btn").addEventListener("click", async () => {
   };
   consentDrawing = true;
   drawConsentFrame();
-  startRecorder(rec);
-  startRecorder(sampleRecorder);
+  try { startRecorder(rec); startRecorder(sampleRecorder); }
+  catch (e) { abortConsentTake("Recording could not start — tap Record again."); return; }
+  consentPhase = "recording";
+  try { if (navigator.wakeLock) navigator.wakeLock.request("screen").catch(() => {}); } catch (e) {}
   setConsentRecordingUi(true, "Stop");
   /* Guided enrollment: big preview, ONE instruction at a time.
      Neutral -> read aloud (script on screen) -> expressions in
@@ -1948,7 +2005,7 @@ $("consent-rec-btn").addEventListener("click", async () => {
   $("record-retake").classList.add("hidden");
   const startedAt = Date.now();
   const elapsed = () => (Date.now() - startedAt) / 1000;
-  let stepIdx = -1, stepStart = 0, baseline = null, changedAt = 0, steadySince = 0;
+  let stepIdx = -1, stepStart = 0, baseline = null, changedAt = 0, steadySince = 0, silentRepeats = 0;
   /* Voice auto-detect: live mic level while reading. A read step
      only counts when real speech is heard; silence extends the
      step with a plain hint instead of accepting a dead sample. */
@@ -2035,6 +2092,10 @@ $("consent-rec-btn").addEventListener("click", async () => {
   };
   advance();
   const tick = () => {
+    if (elapsed() > 90) { advance(); stepIdx = steps.length; 
+      try { consentRecorder.stop(); } catch (e) {}
+      try { if (sampleRecorder.state === "recording") sampleRecorder.stop(); } catch (e) {}
+      return; }
     if (stepIdx >= steps.length) return;
     const step = steps[stepIdx];
     const inStep = elapsed() - stepStart;
@@ -2075,8 +2136,9 @@ $("consent-rec-btn").addEventListener("click", async () => {
          sample can never become the clone voice. */
       const isLastRead = step.name === "read" &&
         (stepIdx + 1 >= steps.length || steps[stepIdx + 1].name !== "read");
-      if (isLastRead && micAnalyser && readTicks > 20 &&
+      if (isLastRead && micAnalyser && audioCtx && audioCtx.state === "running" && silentRepeats < 2 && readTicks > 20 &&
           voicedTicks / readTicks < 0.12) {
+        silentRepeats++;
         voicedTicks = 0; readTicks = 0;
         stepStart = elapsed();
         $("guide-instruction").textContent = gt.noVoice;
@@ -2182,9 +2244,11 @@ $("create-finish").addEventListener("click", async () => {
    the clone a voice. Decode locally, measure voiced frames,
    and ask for a re-record with a clear reason instead of
    building a weak clone. */
-async function checkSampleQuality(blob) {
+async function checkSampleQuality(blob, takeId) {
+  const stale = () => takeId && takeId !== consentTakeSeq;
+  if (stale()) return;
   if (!blob || blob.size < MIN_RECORDING_BYTES) {
-    state.sampleBlob = null;
+    consentPhase = "idle"; state.sampleBlob = null;
     $("sample-status").textContent = guideText().silence;
     updateCreateFinish();
     setTimeout(() => {
@@ -2209,19 +2273,23 @@ async function checkSampleQuality(blob) {
       if (rms > 0.02) voiced++;
     }
     const ratio = frames ? voiced / frames : 0;
+    if (stale()) return;
     if (buf.duration < 8 || ratio < 0.15) {
-      state.sampleBlob = null;
+      consentPhase = "idle"; state.sampleBlob = null;
       $("sample-status").textContent = guideText().silence;
       updateCreateFinish();
       /* Automatic retake: only a clean, loud sample is accepted. */
-      setTimeout(() => {
-        if (!state.sampleBlob && !$("view-create").classList.contains("hidden"))
-          $("consent-rec-btn").click();
-      }, 2500);
+      if (consentAutoRetakes < 1) { consentAutoRetakes++;
+        setTimeout(() => {
+          if (consentPhase === "idle" && !state.sampleBlob && !$("view-create").classList.contains("hidden"))
+            $("consent-rec-btn").click();
+        }, 2500); }
       return;
     }
+    consentPhase = "idle"; consentAutoRetakes = 0;
     $("sample-status").textContent = guideText().good;
   } catch (e) {
+    consentPhase = "idle";
     $("sample-status").textContent = guideText().recorded;
   }
   updateCreateFinish();
@@ -3537,7 +3605,7 @@ const BANK_EXPRESSION = {
 };
 let bankExprFrom = "neutral", bankExprTo = "neutral", bankExprAt = 0;
 function bankSetExpression(name) {
-  const mapped = BANK_EXPRESSION[name] || "neutral";
+  const mapped = "neutral"; // base face only: lips + blink, no expression jumps
   if (mapped !== bankExprTo) {
     bankExprFrom = bankExprTo; bankExprTo = mapped;
     bankExprAt = performance.now();
@@ -3617,10 +3685,13 @@ function drawBankFace(ctx, w, h, level) {
     const idx = visemeIndex(level, bank.visemes.length);
     patch(bank.visemes[idx], masks.mouth, 0.9);
   }
-  const blinkPhase = performance.now() % 3400;
-  if (blinkPhase < 150 && bank.images.blink)
+  if (!drawBankFace._nextBlink) drawBankFace._nextBlink = performance.now() + 2600 + Math.random() * 2400;
+  const blinkPhase = performance.now() - (drawBankFace._nextBlink - 150);
+  if (blinkPhase >= 150) drawBankFace._nextBlink = performance.now() + 2600 + Math.random() * 2400;
+  if (blinkPhase >= 0 && blinkPhase < 150 && bank.images.blink)
     patch(bank.images.blink, masks.eyes, Math.sin(blinkPhase / 150 * Math.PI) * 0.9);
   ctx.restore();
+  paintWatermark(ctx, w, h); // burned into canvas itself, not only HTML plate
   return true;
 }
 
@@ -3652,6 +3723,7 @@ function setExpression(name) {
   if (!EXPRESSION_BANK[name]) name = "idle";
   currentExpression = name;
   bankSetExpression(name);
+  return; // still face only; never seek/loop enrollment video
   const dur = video.duration;
   if (!dur || !isFinite(dur)) return;
   const scale = dur / 35;
@@ -3673,12 +3745,6 @@ document.addEventListener("DOMContentLoaded", () => {
       try { video.currentTime = start; } catch (e) { /* ignore */ }
     }
   });
-  setInterval(() => {
-    const stage = $("chat-stage");
-    if (!stage || $("view-chat").classList.contains("hidden")) return;
-    stage.classList.add("blink");
-    setTimeout(() => stage.classList.remove("blink"), 160);
-  }, 3400);
 });
 
 /* Canvas portrait renderer: draws the owner's expression-bank
@@ -3739,20 +3805,12 @@ function startPortraitRenderer() {
       video.style.visibility = "hidden";
       return;
     }
-    const blink = $("chat-stage").classList.contains("blink") ? 0.985 : 1;
     try {
-      ctx.save();
-      ctx.scale(1, blink);
-      /* upper face (eyes/brows) unwarped */
-      const split = 0.62;
-      ctx.drawImage(video, sx, sy, sw, sh * split,
-        0, 0, w, h * split);
-      /* mouth/jaw region: gentle vertical stretch with voice
-         level so lips part as he speaks */
-      const stretch = 1 + level * 0.06;
-      ctx.drawImage(video, sx, sy + sh * split, sw, sh * (1 - split),
-        0, h * split, w, h * (1 - split) * stretch);
-      ctx.restore();
+      // Bank still building/failed: frozen neutral frame only.
+      // Never loop the enrollment video (head motion = dancing).
+      if (!video.paused) { try { video.pause(); } catch (e) {} }
+      ctx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
+      paintWatermark(ctx, w, h);
       canvas.classList.remove("hidden");
       video.style.visibility = "hidden";
     } catch (e) {
@@ -4411,6 +4469,7 @@ function listenOnce(opts) {
    + server ASR when recognition is unavailable/refused, so the
    loop never dead-ends at a composer or Dictation setting. */
 let demoContinuous = false;
+let demoTurnSeq = 0, demoAbortCtl = null;
 let demoContinuousTimer = null;
 let chatContinuous = false;
 let chatContinuousTimer = null;
@@ -4650,8 +4709,7 @@ async function saveDemoMemory(patch) {
   return demoMemory;
 }
 function learnFromDemoText(text, lang) {
-  const patch = { language: lang || "en-US",
- };
+  const patch = {}; // picker language stays; detection never overwrites it
   const name = text.match(/my name is ([A-Za-z][A-Za-z'-]{0,30}(?: [A-Za-z][A-Za-z'-]{0,30})?)(?: and |,|\.|$)/i);
   if (name) patch.name = name[1].trim().replace(/[.!?]+$/, "");
   if (/\b(i like|i love|i live|i work|i am from|i'm from|my favourite|my favorite|my job|my family|i have a|i have an)\b/i.test(text)) {
@@ -4921,7 +4979,7 @@ async function fetchDemoSentence(sentence, lang) {
       const audio = await fetchWithTimeout("/api/demo/voice-audio/" + job.key, {}, 5000);
       if (audio.ok) return await audio.arrayBuffer();
       if (audio.status !== 404) return null; // 410 = the job failed
-      await chatSleep(400);
+      await chatSleep(150);
     }
   } catch (e) { /* caller shows the text */ }
   return null;
@@ -4979,7 +5037,13 @@ async function demoSpeakReply(answer, startedAt, lang, skipBubbles, serverEmotio
     try { bytes = current ? await current : null; } catch (e) { bytes = null; }
     if (token !== demoState.speakToken) return;
     if (demoState.noVoice) {
-      // No Maya voice for this language. A status line, never her words.
+      // Punjabi etc: labelled device voice beats silence in Call.
+      if (voiceForLanguage(lang)) {
+        demoState.noVoice = false;
+        await speak(sentence, null, lang, true);
+        if (token !== demoState.speakToken) return;
+        continue;
+      }
       setDemoMode("idle");
       $("demo-status").textContent = "Maya has no voice for this language yet.";
       await chatSleep(4000);
@@ -5025,14 +5089,16 @@ async function demoSpeakReply(answer, startedAt, lang, skipBubbles, serverEmotio
 }
 
 function interruptDemo() {
+  demoTurnSeq++;
+  if (demoAbortCtl) { try { demoAbortCtl.abort(); } catch (e) {} demoAbortCtl = null; }
   stopCloneAudio();
   clearDemoTyping();
   clearMouthPulse("demo-avatar");
   // As in interruptChat: a tap-to-hear line can play while idle,
   // and end/leave must silence it too.
   if ("speechSynthesis" in window) speechSynthesis.cancel();
-  if (demoState.mode !== "speaking" && demoState.mode !== "thinking") return false;
   demoState.speakToken += 1;
+  if (demoState.mode !== "speaking" && demoState.mode !== "thinking") return false;
   setDemoMode("listening");
   return true;
 }
@@ -5044,12 +5110,14 @@ function demoSend(textOverride, spokenOverride, opts) {
   if (!text) return;
   clearDemoTyping();
   forceClearInput("demo-text"); // clear box after send, all layouts
+  const turnId = ++demoTurnSeq;
   userEmotion.demo = emotionFor(text);
   setEmotion("demo", userEmotion.demo);
-  demoBubble(text, true);
+  const callVoice = speakReply && typeof mayaMode !== "undefined" && mayaMode === "call";
+  if (!callVoice) demoBubble(text, true);
   setDemoMode("thinking");
   const imageAsk = /\b(image|picture|photo|pic|draw|paint|sketch|illustrat|poster|logo|wallpaper|bomma|chitram)\b/i.test(text);
-  const thinkingLi = demoBubble(imageAsk ? "Making your image…" : "Maya is thinking…", false); // <0.1s first response
+  const thinkingLi = callVoice ? null : demoBubble(imageAsk ? "Making your image…" : "Maya is thinking…", false);
   const picked = $("demo-language") ? $("demo-language").value : "en-US";
   // Romanized Telugu/Hindi typed with picker on English must still
   // answer in that language: detection wins, picker is fallback.
@@ -5057,13 +5125,12 @@ function demoSend(textOverride, spokenOverride, opts) {
   // Picker wins (owner order): a chosen language is never
   // overridden by detection. Detection only helps when the
   // picker sits on English and another language is typed.
-  const lang = spokenOverride ||
-    (picked !== "en-US" ? picked : detected);
+  const lang = picked !== "en-US" ? picked : (spokenOverride || detected); // picker wins
   learnFromDemoText(text, lang);
   return (async () => {
     let answer = null, answerLang = lang, answerEmotion = null;
     try {
-      const ctl = new AbortController();
+      const ctl = new AbortController(); demoAbortCtl = ctl;
       const killer = setTimeout(() => ctl.abort(), imageAsk ? 120000 : 16000); // image made server-side first (v119)
       const res = await fetch("/api/demo/chat/stream", {
         method: "POST", headers: demoMemoryHeaders(),
@@ -5091,6 +5158,7 @@ function demoSend(textOverride, spokenOverride, opts) {
         answerEmotion = out.emotion || null;
         answerLang = out.language || lang || detectLanguage(text) || "en-US"; }
     } catch (e) { /* localized fallback below */ }
+    if (turnId !== demoTurnSeq) return; // End/Chat during thinking: no resurrection
     const finalAnswer = answer || demoReply(text, answerLang);
     if (thinkingLi) { if (answer) showMayaReply(finalAnswer, thinkingLi); else thinkingLi.remove(); }
     pushDemoHistory(text, finalAnswer);
@@ -5300,7 +5368,7 @@ async function openMaya(mode) {
       (fact ? " Last time you told me: " + fact + "." : "") + " Ask me something."
     : "Hello! I'm Maya, a sample clone. Ask me something.");
   if (mode === "chat") { if (!$("demo-messages").children.length) demoBubble(greet, false); }
-  else demoSpeakReply(greet, Date.now(), greetByLang[pickerLang] ? pickerLang : "en-US");
+  else demoSpeakReply(greet, Date.now(), greetByLang[pickerLang] ? pickerLang : "en-US", true);
 }
 $("welcome-demo").addEventListener("click", () => openMaya("call"));
 $("welcome-chat").addEventListener("click", () => openMaya("chat"));
@@ -6885,7 +6953,7 @@ document.addEventListener("focusout", (ev) => {
 
 /* The service worker caches only the static shell (see sw.js) so
    the installed app opens instantly. Account data is never cached. */
-const SHELL_VERSION = 130;
+const SHELL_VERSION = 131;
 { const bs = document.getElementById("build-stamp");
   if (bs) bs.textContent = "build v" + SHELL_VERSION; }
 /* A reload is safe only on screens with nothing to lose. */

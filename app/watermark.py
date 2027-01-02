@@ -14,7 +14,7 @@ _VF = ("scale='min(720,iw)':-2,"
 
 
 def enabled() -> bool:
-    return os.environ.get("TWINVISIT_SERVER_WATERMARK", "1") != "0"
+    return True  # no off switch
 
 
 def burn(src: Path, dst: Path) -> bool:

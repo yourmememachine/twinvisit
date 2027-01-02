@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TwinVisit">
-<link rel="stylesheet" href="/style.css?v=109">
+<link rel="stylesheet" href="/style.css?v=131">
 <link rel="preload" as="image" href="/avatar/maya.webp">
 <link rel="preload" as="image" href="/avatar/clone.webp">
 </head>
@@ -41,74 +41,17 @@
         <button id="welcome-demo" class="btn demo-quiet">See how it works</button>
         <button id="welcome-chat" class="maya-chat-icon" aria-label="Chat with Maya by message" title="Chat with Maya">💬<span>Chat</span></button>
         <p class="center">Already have an account? <button id="welcome-signin" class="linklike">Sign in</button></p>
-        <ul class="trust-row" aria-label="Private by default, you control family access, any language">
-          <li><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Private</li>
-          <li><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17.5" cy="9" r="2.5"/><path d="M16 14.2c2.9.3 5 2.7 5 5.8"/></svg>Family you choose</li>
-          <li><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3Z"/></svg>Any language</li>
-        </ul>
         <label class="landing-language">Your language
           <select id="landing-language" aria-label="Your language"></select>
         </label>
       </div>
-      <section class="pricing" aria-labelledby="pricing-heading">
-        <h2 id="pricing-heading">Start free. Continue for $5/month billed annually.</h2>
-        <p class="pricing-free-banner" id="pricing-free-banner">10 minutes free — talk with your Twin, no card needed</p>
-        <div class="pricing-grid three">
-          <article class="price-card">
-            <h3>Free</h3>
-            <p class="price">$0</p>
-            <ul>
-              <li><strong>10 minutes of talk free</strong></li>
-              <li>1 Twin</li>
-              <li>1 family member</li>
-              <li>10 memories</li>
-              <li>26 languages (cloned voice in 6)</li>
-            </ul>
-            <button class="btn wide" id="pricing-start-free">Start free</button>
-          </article>
-          <article class="price-card featured">
-            <h3>Plus</h3>
-            <p class="price">$5<span>/month billed annually</span></p>
-            <p class="fine">$59.99/year, or $7.99 month to month</p>
-            <ul>
-              <li><strong>300 talk minutes every month</strong></li>
-              <li>1 Twin</li>
-              <li>Family access for 2</li>
-              <li>Unlimited memories*</li>
-              <li>26 languages (cloned voice in 6)</li>
-            </ul>
-            <button class="btn primary wide" id="pricing-get-plus">Get Plus</button>
-          </article>
-          <article class="price-card">
-            <h3>Legacy Family</h3>
-            <p class="price">$10<span>/month billed annually</span></p>
-            <p class="fine">$119.99/year, or $14.99 month to month</p>
-            <ul>
-              <li><strong>900 shared talk minutes every month</strong></li>
-              <li>Up to 3 Twins</li>
-              <li>Family access for 6</li>
-              <li>Unlimited memories*</li>
-              <li>26 languages (cloned voice in 6)</li>
-            </ul>
-            <button class="btn wide" id="pricing-get-legacy">Get Legacy Family</button>
-          </article>
-        </div>
-        <p class="fine center">Need more time? Extra minutes are $4.99 per 100.</p>
-        <p class="fine center" id="pricing-note">Prices in USD. Cancel anytime — you keep your plan until the period ends. Export your memories anytime from the Family Vault, on every plan. *Fair storage limits apply.</p>
-      </section>
+      <p class="fine center">10 minutes free · Plus $5/month billed annually · <button class="linklike" data-go="plans">See plans</button></p>
       <div id="install-hint" class="install-hint hidden">
         <img src="/icons/icon-192.png" alt="">
         <p><strong>Keep TwinVisit on your home screen</strong><span id="install-hint-text">Add it like an app — no store, no download.</span></p>
         <button id="install-btn" class="btn small primary hidden">Install</button>
         <button id="install-dismiss" class="btn small ghost" aria-label="Dismiss install hint">✕</button>
       </div>
-      <details class="card align-left">
-        <summary>How it works</summary>
-        <p>1. Create your account. We email you a 5-digit code to finish.</p>
-        <p>2. Say one short phrase on camera. That single recording is your consent and your voice sample.</p>
-        <p>3. Your clone is ready — mirror yourself, talk with it, or bring it live to your family.</p>
-        <p class="fine">Only you can make your clone, and only people you accept can ever talk with it. Every recording carries the TwinVisit watermark, always on, with no off switch. Voice is your timbre from your sample; emotion and accent come from the base voice. Face is your real still frame with a moving mouth.</p>
-      </details>
       <div class="landing-footer">
         <p>Made for the people who matter.</p>
         <div class="row">
@@ -188,7 +131,7 @@
       <p id="demo-hint" class="chat-hint hidden">Tap to interrupt</p>
       <p class="demo-helper">Ask anything — news, advice, any language. Demo clone, not a real person.</p>
       <p id="demo-status" class="chat-status" aria-live="polite">Here with you</p>
-      <p id="demo-diag" class="chat-diag" aria-hidden="true"></p><span id="build-stamp" class="build-stamp">build v90</span>
+      <p id="demo-diag" class="chat-diag" aria-hidden="true"></p><span id="build-stamp" class="build-stamp">build v131</span>
       <span class="watermark">TwinVisit</span>
     </div>
     <div class="chat-scroll" id="demo-scroll">
@@ -231,32 +174,10 @@
     <button id="home-primary" class="btn primary action wide-action home-primary">Create my Twin<span>One guided recording — about a minute</span></button>
     <button id="home-record-face" class="btn ghost wide-action hidden home-record-link">Improve my Twin<span>Re-record your face and voice — clearer every time</span></button>
     <div class="home-secondary-grid" aria-label="More">
-      <button class="btn action" data-go="connections">Family<span>People you chose</span></button>
-      <button class="btn action" data-go="clones">Memories<span>Stories your Twin knows</span></button>
-      <button class="btn action" data-go="settings">Settings<span>Vault &amp; privacy</span></button>
+      <button class="btn action" data-go="clones">Memories</button>
+      <button class="btn action" data-go="settings">Settings</button>
     </div>
     <button id="home-maya-chat" class="maya-chat-icon home" aria-label="Chat with Maya by message" title="Chat with Maya">💬<span>Chat with Maya</span></button>
-    <button id="home-messages" class="btn action wide-action" data-go="social">Messages<span>Encrypted chats &amp; calls with your people</span></button>
-    <button id="home-plan" class="btn action wide-action">Plans<span id="home-plan-line">10 minutes free · Plus from $5/month billed annually</span></button>
-    <div class="card" id="home-recent-card">
-      <h2>Recent moments</h2>
-      <div id="home-recent"><p class="fine">Your recent talks with your Twin will rest here.</p></div>
-    </div>
-    <div class="card privacy-reminder">
-      <svg class="lock" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
-      <p>Private by design. Only people you approve can talk with your clone, every recording carries its watermark, and you can delete everything at any time.</p>
-    </div>
-    <details class="card">
-      <summary>Trust &amp; privacy</summary>
-      <p><strong>Consent is a recorded attestation.</strong> A clone activates when you record yourself in the browser reading that clone's consent phrase and confirm the recording is you. The server checks the submitted phrase and that the recording is real audio. On-server speech recognition may check whether the words of your phrase are heard and records the result. It cannot tell who is speaking, so this is a recorded attestation, not a voice verification. Real voice verification is a hard gate we would need before treating it as proof of identity. Your sample is used only to make your own clone's voice.</p>
-      <p><strong>Your recordings stay yours.</strong> Mirror sessions stay on your device. Your 30-second clone recording is saved in your account only — it is what lets your twin answer in your own voice and video — and deleting your clone or account deletes it.</p>
-      <p><strong>Voice samples are private.</strong> The one short sample per clone is stored only in your account, capped at 5 MB, and no other account can open it.</p>
-      <p><strong>Delete means delete.</strong> Deleting a clone wipes its sample and talk lines; deleting your account wipes everything — every row and every file.</p>
-      <p><strong>Your data is not for sale.</strong> Nothing you record or type here is sold or shared. Accounts are for adults (18+) only.</p>
-      <p><strong>Built to be recognised as a clone.</strong> Every recording — session recordings and the consent camera recording alike — carries the TwinVisit watermark burned into the picture itself — a solid mark in the corner, a mark across the centre, and the name tiled faintly over the whole frame — painted into every frame as it records. It is always on: there is no setting to turn it off or remove it inside the app, and if a browser cannot record the marked view, recording is refused rather than made unmarked. Passwords are stored only as strong salted hashes, and sign-in sessions expire.</p>
-      <p class="fine">Honest scope: voice is your timbre; emotion and accent come from the base voice. Face is your real still frame with a moving mouth. A labelled backup voice is used only if the cloned route ever fails.</p>
-      <button class="btn small" data-go="privacy">Privacy notice</button>
-    </details>
   </section>
 
   <!-- Create: one screen, three gentle sections -->
@@ -1028,6 +949,6 @@
 </nav>
 
 <script src="/vendor/mediapipe-pose/pose.js" integrity="sha384-qcJQ+n/ZcF15Xu2EoRupB4Av+GEAGeW0Td1mp2A90u0NdNLzLYQVMUq1Ax1YAHqk"></script>
-<script src="/app.js?v=109"></script>
+<script src="/app.js?v=131"></script>
 </body>
 </html>

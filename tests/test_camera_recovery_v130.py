@@ -51,7 +51,7 @@ def test_audio_unlock_untouched_by_release():
     assert ".src" not in body.replace("v.srcObject", "")
 
 
-def test_shell_130():
-    assert "SHELL_VERSION = 130" in (ROOT / "app/main.py").read_text()
-    assert "SHELL_VERSION = 130" in JS
-    assert "twinvisit-shell-v130" in (ROOT / "static/sw.js").read_text()
+def test_shell_131():
+    assert "SHELL_VERSION = 131" in (ROOT / "app/main.py").read_text()
+    assert "SHELL_VERSION = 131" in JS
+    assert "twinvisit-shell-v131" in (ROOT / "static/sw.js").read_text()
